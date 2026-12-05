@@ -177,6 +177,34 @@ struct ChecksumSessionTests {
         #expect(session.postProcessReady == 1, "only the first, clean check armed it")
     }
 
+    /// Opened through a symlink, the window stands for the file the link points to (opening
+    /// goes through a bookmark, which resolves the link): its folder is the one checked and
+    /// the one a grant would be asked for.
+    @Test func aSymlinkedChecksumFileOpensAsTheFileItPointsTo() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let real = folder.appendingPathComponent("real", isDirectory: true)
+        let opened = folder.appendingPathComponent("opened", isDirectory: true)
+        try FileManager.default.createDirectory(at: real, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: opened, withIntermediateDirectories: true)
+        let target = try mixedSet(in: real)
+        // Files beside the link that would all match: they must not be the ones checked.
+        for name in ["good.bin", "bad.bin", "missing.bin"] {
+            try Data("x".utf8).write(to: opened.appendingPathComponent(name))
+        }
+        try Data("good.bin \(crc("x"))\nbad.bin \(crc("x"))\nmissing.bin \(crc("x"))\n".utf8)
+            .write(to: opened.appendingPathComponent("other.sfv"))
+        let link = opened.appendingPathComponent("set.sfv")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        let session = await openAndCheck(link)
+        // Not `resolvingSymlinksInPath()` on the anchor: that would hide which folder it names.
+        #expect(
+            session.anchorURL?.deletingLastPathComponent().resolvingSymlinksInPath()
+                == real.resolvingSymlinksInPath())
+        #expect(session.docStatus == .checksumMismatch(ChecksumTally(damaged: 1, missing: 1)))
+    }
+
     @Test func cancellingTheCheckEndsCancelled() async throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }
