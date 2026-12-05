@@ -377,7 +377,11 @@ public struct SetWindow: View {
             ensureFolderGrant(),
             let run = ExtractionRunSupport.makeRun(
                 model: model, retryAfterFailure: retryAfterFailure)
-        else { return }
+        else {
+            // A wrong-password retry that never started is the run's end after all.
+            if retryAfterFailure { session.abandonPasswordRetry() }
+            return
+        }
         session.requestExtract(
             using: extractor, options: run.options,
             password: run.password,

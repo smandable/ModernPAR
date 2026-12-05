@@ -434,6 +434,19 @@ public final class OperationSession {
         log.append(message)
     }
 
+    /// The window could not start the retry a wrong password asked for — the destination
+    /// panel or the folder grant was cancelled — so the failed extraction is the outcome after
+    /// all. Records it as a finished, non-retried run (the completion notice and the queue
+    /// settle on it) and leaves `.passwordNeeded` as the error, like a declined prompt, so
+    /// nothing reads the run as still retrying.
+    public func abandonPasswordRetry() {
+        guard lastError == .badPassword, !isBusy else { return }
+        lastError = .passwordNeeded
+        log.append("Extraction stopped: no new password attempt was started.")
+        recordRunEnd(wasCancelled: false, triggersPostProcess: false, willRetry: false)
+        runEnded += 1
+    }
+
     /// Appends an informational line to the output pane (post-process decisions, etc.).
     public func note(_ line: String) {
         log.append(line)
