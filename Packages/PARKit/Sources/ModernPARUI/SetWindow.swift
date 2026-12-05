@@ -31,12 +31,15 @@ public struct SetWindow: View {
             // host the Finder open-with handler too — claimed documents open proper
             // verify/extract windows; a create window never ingests a .par2 itself.
             // (Phase 7 review)
-            CreateSetView(session: session, kind: route?.createsPar1 == true ? .par1 : .par2)
-                .environment(model)
-                .background(
-                    OpenFilesClaimant(
-                        model: model, session: session, route: route,
-                        openFirst: { openWindow(value: model.makeRoute(opening: $0)) }))
+            CreateSetView(
+                session: session, kind: route?.createsPar1 == true ? .par1 : .par2,
+                routeID: route?.id
+            )
+            .environment(model)
+            .background(
+                OpenFilesClaimant(
+                    model: model, session: session, route: route,
+                    openFirst: { openWindow(value: model.makeRoute(opening: $0)) }))
         } else {
             verifyExtractBody
         }
@@ -527,6 +530,7 @@ public struct SetWindow: View {
 /// cold launch via double-click doesn't leave an extra empty window behind.
 struct OpenFilesClaimant: View {
     @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismiss) private var dismiss
     let model: AppModel
     let session: OperationSession
     let route: SessionRoute?
@@ -547,6 +551,24 @@ struct OpenFilesClaimant: View {
                     }
                     for url in remaining {
                         openWindow(value: model.makeRoute(opening: url))
+                    }
+                }
+                // Finder service "Create PAR2 Set": a create window decides itself whether it
+                // can take the files (`CreateSourcesInbox`); any other window opens a new
+                // create window — and a pristine one closes, so a cold launch by the service
+                // leaves only the create window behind. (GitHub issue #1)
+                OpenFilesBroker.installCreateHandler { urls in
+                    if route?.mode == .createSet, let id = route?.id,
+                        model.openCreateWindowIDs.contains(id)
+                    {
+                        model.stageCreateSources(urls, for: id)
+                        return
+                    }
+                    openWindow(value: model.makeCreateRoute(staging: urls))
+                    if isPristine, session.parSet == nil, session.anchorURL == nil,
+                        !session.isBusy
+                    {
+                        dismiss()
                     }
                 }
             }

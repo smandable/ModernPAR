@@ -33,9 +33,10 @@ public enum FolderAccessStore {
     }
 }
 
-/// Bridges Finder open-with / dock-drop URLs from the AppKit delegate (App target) to the
-/// SwiftUI layer (package): events can arrive before any view exists at cold launch, so URLs
-/// buffer until a window installs the handler. (ROADMAP Phase 3)
+/// Bridges Finder open-with / dock-drop URLs — and the Finder services' selections — from
+/// AppKit (App target delegate, `FinderServicesProvider`) to the SwiftUI layer (package):
+/// events can arrive before any view exists at cold launch, so URLs buffer until a window
+/// installs the handler. (ROADMAP Phase 3; GitHub issue #1)
 @MainActor
 public enum OpenFilesBroker {
     private static var handler: (([URL]) -> Void)?
@@ -59,6 +60,33 @@ public enum OpenFilesBroker {
             handler(urls)
         } else {
             pendingURLs.append(contentsOf: urls)
+        }
+    }
+
+    /// Whether a window has installed the handlers yet. False only between launch and the
+    /// first window appearing — and for good when the app was launched by a Finder service,
+    /// which (unlike an open-with launch) creates no window by itself.
+    public static var hasHandler: Bool { handler != nil }
+
+    // MARK: Create requests (Finder service "Create PAR2 Set with ModernPAR")
+
+    private static var createHandler: (([URL]) -> Void)?
+    private static var pendingCreates: [[URL]] = []
+
+    /// Same buffering contract as `installHandler`, for files to stage in a new PAR2 create
+    /// window. Each delivery is one selection and becomes one window.
+    public static func installCreateHandler(_ newHandler: @escaping ([URL]) -> Void) {
+        createHandler = newHandler
+        let pending = pendingCreates
+        pendingCreates = []
+        for urls in pending { newHandler(urls) }
+    }
+
+    public static func deliverCreate(_ urls: [URL]) {
+        if let createHandler {
+            createHandler(urls)
+        } else {
+            pendingCreates.append(urls)
         }
     }
 }

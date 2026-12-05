@@ -2,10 +2,22 @@ import AppKit
 import ModernPARCore
 import ModernPARUI
 
-/// AppKit bridges SwiftUI cannot cover: Finder open-with / dock-drop delivery, blocking quit
-/// while an operation is running, and notification-center wiring that must exist before any
-/// notification is clicked. (ARCHITECTURE.md §5.3, §8; ROADMAP Phase 3–4)
+/// AppKit bridges SwiftUI cannot cover: Finder open-with / dock-drop delivery, the Finder
+/// services provider, blocking quit while an operation is running, and notification-center
+/// wiring that must exist before any notification is clicked. (ARCHITECTURE.md §5.3, §8; ROADMAP Phase 3–4)
 final class AppDelegate: NSObject, NSApplicationDelegate {
+    /// Finder's Services / Quick Actions entries (`NSServices` in Info.plist). Installed before
+    /// launch finishes so a service that cold-launches the app finds its provider.
+    private var servicesProvider: AnyObject?
+
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated {
+            let provider = FinderServicesProvider()
+            servicesProvider = provider
+            NSApp.servicesProvider = provider
+        }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         MainActor.assumeIsolated {
             // The notification delegate must be installed before launch finishes, or clicking

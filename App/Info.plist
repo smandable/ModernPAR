@@ -111,6 +111,53 @@
 		</dict>
 	</array>
 
+	<!-- Finder integration (GitHub issue #1): two services in Finder's right-click menu
+	     (Quick Actions / Services), handled by FinderServicesProvider (ModernPARUI), which the
+	     app delegate installs as NSApp.servicesProvider. NSSendFileTypes limits each entry to
+	     matching selections; NSRequiredContext lets macOS enable them by default. The verify
+	     entry reuses the document types above plus zip archives and folders. -->
+	<key>NSServices</key>
+	<array>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Verify or Extract with ModernPAR</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>verifyWithModernPAR</string>
+			<key>NSPortName</key>
+			<string>ModernPAR</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>org.parchive.par2</string>
+				<string>org.parchive.par</string>
+				<string>com.rarlab.rar-archive</string>
+				<string>public.zip-archive</string>
+				<string>public.folder</string>
+			</array>
+		</dict>
+		<dict>
+			<key>NSMenuItem</key>
+			<dict>
+				<key>default</key>
+				<string>Create PAR2 Set with ModernPAR</string>
+			</dict>
+			<key>NSMessage</key>
+			<string>createPAR2SetWithModernPAR</string>
+			<key>NSPortName</key>
+			<string>ModernPAR</string>
+			<key>NSRequiredContext</key>
+			<dict/>
+			<key>NSSendFileTypes</key>
+			<array>
+				<string>public.item</string>
+			</array>
+		</dict>
+	</array>
+
 	<key>CFBundleURLTypes</key>
 	<array>
 		<dict>

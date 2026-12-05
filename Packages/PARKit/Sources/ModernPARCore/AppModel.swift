@@ -123,6 +123,41 @@ public final class AppModel {
         return route
     }
 
+    /// Files waiting to be staged in a new (or pristine) PAR2 create window, keyed by that
+    /// window's route id. Held in memory only, never in the route: the route is persisted for
+    /// window restoration, and a restored create window starts empty like any other.
+    public private(set) var pendingCreateSources: [UUID: [URL]] = [:]
+
+    /// A PAR2 create window that starts with `sources` staged — the Finder service entry
+    /// point. The window adds them through `CreateModel.add`, the same call a drop makes.
+    public func makeCreateRoute(staging sources: [URL]) -> SessionRoute {
+        let route = SessionRoute(mode: .createSet)
+        stageCreateSources(sources, for: route.id)
+        return route
+    }
+
+    /// Queues `sources` for the create window showing `routeID`.
+    public func stageCreateSources(_ sources: [URL], for routeID: UUID) {
+        guard !sources.isEmpty else { return }
+        pendingCreateSources[routeID, default: []].append(contentsOf: sources)
+    }
+
+    /// Create windows currently on screen that can receive staged files. A closed window's
+    /// handler can outlive it in `OpenFilesBroker`, so staging checks this first rather than
+    /// queueing files for a window that will never read them.
+    @ObservationIgnored public private(set) var openCreateWindowIDs: Set<UUID> = []
+
+    public func createWindowAppeared(_ routeID: UUID) { openCreateWindowIDs.insert(routeID) }
+    public func createWindowDisappeared(_ routeID: UUID) {
+        openCreateWindowIDs.remove(routeID)
+        pendingCreateSources.removeValue(forKey: routeID)
+    }
+
+    /// Hands the queued files to their window, exactly once.
+    public func takeCreateSources(for routeID: UUID) -> [URL] {
+        pendingCreateSources.removeValue(forKey: routeID) ?? []
+    }
+
     /// True exactly once per launch per route — the auto-run gate.
     public func consumeFreshness(of routeID: UUID) -> Bool {
         freshRouteIDs.remove(routeID) != nil
