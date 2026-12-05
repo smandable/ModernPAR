@@ -123,4 +123,16 @@ struct EngineInputGuardTests {
         // ".Par2" is not the engine's spelling: it scans that file for data like any other.
         #expect(extras == ["data.bin", "notes.Par2.txt"])
     }
+
+    @Test func aSetTheNativeParserCannotReadIsNotHandedToTheEngine() async throws {
+        let dir = try scratch("unreadable-set")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let par = dir.appendingPathComponent("set.par2")
+        try random(4096).write(to: par)
+
+        let events = try await run(anchor: par)
+        #expect(wasRefused(events))
+        // The engine's first line for any set it opens.
+        #expect(!logLines(events).contains { $0.hasPrefix("Loading \"") })
+    }
 }
