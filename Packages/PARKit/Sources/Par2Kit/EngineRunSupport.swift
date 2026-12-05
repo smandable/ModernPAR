@@ -85,9 +85,13 @@ enum EngineRunSupport {
             continuation.yield(.logLine("[err] \(reason)"))
             return Roster(rejection: reason)
         }
+        // Every member path the engine will use must pass the guards below, which work on
+        // what the native parser read: a set it can't read is never handed to the engine.
         guard let set = try? Par2Parser.loadSet(anchor: anchor) else {
+            let reason = "this .par2 file could not be read as a PAR2 recovery set"
             continuation.yield(.scanningStarted(totalFiles: 0))
-            return Roster()
+            continuation.yield(.logLine("[err] \(reason)"))
+            return Roster(rejection: reason)
         }
         let parSet = ParSet(par2: set)
         continuation.yield(.scanningStarted(totalFiles: parSet.files.count))
