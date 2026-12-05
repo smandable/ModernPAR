@@ -1,0 +1,92 @@
+import ModernPARCore
+import SwiftUI
+import Testing
+
+@testable import ModernPARUI
+
+/// What VoiceOver hears from the status line (v1.2): one announcement per outcome, never
+/// during progress, success and failure said in words.
+struct StatusAnnouncementTests {
+    @Test func aFinishedRunIsAnnouncedOnceWhenBothStatusAndBusyChange() {
+        var announcer = OutcomeAnnouncer()
+        _ = announcer.observe(.waitingToStart, isBusy: false)
+        #expect(announcer.observe(.checking, isBusy: true) == nil)
+        // The engine publishes the outcome while the run is still winding down …
+        #expect(announcer.observe(.allFilesOK, isBusy: true) == nil)
+        // … and it is announced when the window settles.
+        #expect(
+            announcer.observe(.allFilesOK, isBusy: false)
+                == "Succeeded. All files checked out fine.")
+        // The status and busy observers both fire for that one change: no second announcement.
+        #expect(announcer.observe(.allFilesOK, isBusy: false) == nil)
+    }
+
+    @Test func aRunEndingWhereTheLastOneDidIsAnnouncedAgain() {
+        var announcer = OutcomeAnnouncer()
+        _ = announcer.observe(.extractionFailed, isBusy: false)
+        _ = announcer.observe(.extractionFailed, isBusy: true)
+        #expect(announcer.observe(.extractionFailed, isBusy: false) == "Failed. Extraction failed.")
+    }
+
+    @Test func outcomesReachedWithoutARunAreAnnounced() {
+        // A declined folder grant and an open failure change the status without a busy run.
+        var announcer = OutcomeAnnouncer()
+        _ = announcer.observe(.waitingToStart, isBusy: false)
+        let declined = announcer.observe(.folderAccessNeeded, isBusy: false)
+        #expect(declined?.hasPrefix("Folder access needed") == true)
+        #expect(announcer.observe(.notValid, isBusy: false) == "Failed. The PAR file is not valid.")
+    }
+
+    @Test func theStateAWindowOpensInIsNotAnnounced() {
+        // The status bar seeds the announcer on appear and ignores the answer; afterwards the
+        // same state says nothing.
+        var restored = OutcomeAnnouncer()
+        _ = restored.observe(.restoredSuccessfully, isBusy: false)
+        #expect(restored.observe(.restoredSuccessfully, isBusy: false) == nil)
+    }
+
+    @Test func aWrongPasswordAboutToBeAskedAgainIsNotAnnounced() {
+        var announcer = OutcomeAnnouncer()
+        _ = announcer.observe(.waitingToStart, isBusy: false)
+        _ = announcer.observe(.extracting, isBusy: true)
+        #expect(
+            announcer.observe(.extractionFailed, isBusy: false, retryingPassword: true) == nil)
+        // The retry runs; its own end is announced.
+        _ = announcer.observe(.waitingToStart, isBusy: true)
+        #expect(
+            announcer.observe(.extractedSuccessfully, isBusy: false)?.hasPrefix("Succeeded.")
+                == true)
+    }
+
+    @Test func passingStatesAreNotOutcomes() {
+        let passing: [DocStatus] = [
+            .waitingToStart, .newParFileNeeded, .checking, .repairing, .extracting, .creating,
+        ]
+        for status in passing {
+            #expect(!status.isRunOutcome, "\(status)")
+            var announcer = OutcomeAnnouncer()
+            _ = announcer.observe(.checking, isBusy: true)
+            #expect(announcer.observe(status, isBusy: false) == nil, "\(status)")
+        }
+        let outcomes: [DocStatus] = [
+            .allFilesOK, .restoredSuccessfully, .cancelled, .repairNeeded, .notValid,
+            .folderAccessNeeded, .needMoreRecovery(blocks: 3), .extractedSuccessfully,
+            .extractionFailed, .createdSuccessfully, .createFailed,
+        ]
+        for status in outcomes { #expect(status.isRunOutcome, "\(status)") }
+    }
+
+    @Test func spokenLabelsSaySuccessAndFailureInWords() {
+        #expect(DocStatus.allFilesOK.spokenLabel == "Succeeded. " + DocStatus.allFilesOK.label)
+        #expect(DocStatus.notValid.spokenLabel == "Failed. " + DocStatus.notValid.label)
+        // Neither: the line alone.
+        #expect(DocStatus.cancelled.spokenLabel == "Canceled.")
+        #expect(DocStatus.repairNeeded.spokenLabel == DocStatus.repairNeeded.label)
+    }
+
+    @Test func createMessagesSayTheirColourInWords() {
+        #expect(SpokenMessage.text("No files.", color: .red) == "Error: No files.")
+        #expect(SpokenMessage.text("2 skipped.", color: .orange) == "Warning: 2 skipped.")
+        #expect(SpokenMessage.text("Ready.", color: .secondary) == "Ready.")
+    }
+}
