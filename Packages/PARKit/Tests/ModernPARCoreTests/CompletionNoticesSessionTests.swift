@@ -222,4 +222,25 @@ struct CompletionNoticesSessionTests {
                 documentName: "payload.rar", revealURL: nil, unattended: false))
         #expect(failed?.title == "Extraction failed")
     }
+
+    @Test func aSetOpenedIntoAWindowThatExtractedListsAsASet() async throws {
+        // A window that ran an extraction, then has a .par2 opened into it with no verify
+        // started (grant pending or declined, a read-only set): the list is the set's.
+        let session = OperationSession()
+        session.startExtract(
+            SessionRoute(mode: .extractArchive),
+            using: FakeExtractor(events: [
+                .docStatusChanged(.extracting), .finished(.success(OperationSummary())),
+            ]),
+            password: NoPassword(), conflicts: KeepBoth())
+        await drain(session)
+        #expect(session.fileListKind == .archive)
+        let before = session.runEnded
+        session.open(Self.fixtures.appendingPathComponent("par2cmdline/set.par2"))
+        for _ in 0..<200 where session.runEnded == before {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        #expect(session.parSet != nil)
+        #expect(session.fileListKind == .recoverySet)
+    }
 }

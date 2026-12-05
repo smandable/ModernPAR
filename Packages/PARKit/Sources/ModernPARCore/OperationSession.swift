@@ -762,6 +762,9 @@ public final class OperationSession {
             openedURL = nil
             anchorURL = nil
             anchorIsArchive = false
+            // A new document in a reused window: an earlier extraction must not leave the
+            // file list reading as an archive (`fileListKind`) before any run starts.
+            runKind = .verifyRepair
             parFilesSwept = false
             lastRunFolderBookmark = nil
             lastVerifyEndedGreen = false
