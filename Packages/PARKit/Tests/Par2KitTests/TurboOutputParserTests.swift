@@ -14,11 +14,11 @@ struct TurboOutputParserTests {
 
     private func events(
         _ lines: [(String, Bool)], map: [String: UUID]? = nil, counts: [UUID: Int] = [:],
-        repairs: Bool = true
+        duplicates: [UUID: Int] = [:], repairs: Bool = true
     ) -> [EngineEvent] {
         var parser = TurboOutputParser(
             fileIDsByName: map ?? ["a.bin": idA, "b.bin": idB], blockCounts: counts,
-            repairsAutomatically: repairs)
+            duplicateBlockCounts: duplicates, repairsAutomatically: repairs)
         return lines.flatMap { parser.consume($0.0, isError: $0.1) }
     }
 
@@ -393,6 +393,26 @@ struct TurboOutputParserTests {
             ], counts: [idA: 20, idB: 5])
         #expect(blocksNeeded(in: all) == [idA: 2, idB: 5])
         #expect(statuses(in: all)[idA]?.last == .recoverableCorrupt)
+    }
+
+    @Test func duplicateContentClaimedByAHolderStaysOnTheHolder() {
+        // The 1.5.0 engine's own lines for three volumes with all-zero runs, where a.bin lost
+        // 15 blocks of unique data: its scan claimed b.bin's ten zero slots, so the intact
+        // b.bin reads ten short. Those ten slots are duplicate content; the holder needs them.
+        let all = events(
+            [
+                ("Target: \"c.bin\" - found.", false),
+                (
+                    "Target: \"a.bin\" - damaged, found 95 data blocks from several target files.",
+                    false
+                ),
+                ("Target: \"b.bin\" - damaged. Found 90 of 100 data blocks.", false),
+                ("Repair is required.", false),
+                ("You have 285 out of 300 data blocks available.", false),
+                ("Repair is possible.", false),
+            ], map: ["a.bin": idA, "b.bin": idB, "c.bin": UUID()],
+            counts: [idA: 100, idB: 100], duplicates: [idA: 20, idB: 10])
+        #expect(blocksNeeded(in: all) == [idA: 15, idB: 0])
     }
 
     @Test func zeroDataTargetIsDamagedNeedsEveryBlockAndCountsAsRepaired() {

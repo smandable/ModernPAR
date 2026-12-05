@@ -108,6 +108,7 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
         let bridge = LineBridge(
             parser: TurboOutputParser(
                 fileIDsByName: roster.fileIDsByName, blockCounts: roster.blockCounts,
+                duplicateBlockCounts: roster.duplicateBlockCounts,
                 nonRecoveryIDs: roster.nonRecoveryIDs, repairsAutomatically: repairs),
             continuation: continuation)
         observer?(ShimCall(operation: repairs ? .repair : .verify, threads: threads))

@@ -19,6 +19,11 @@ public struct TurboOutputParser {
     /// Source blocks per recovery-set file (row id → `ceil(size / sliceSize)`). Files absent
     /// here — non-recovery files, undescribed IDs — never get a blocks-needed count.
     private let blockCounts: [UUID: Int]
+    /// Per recovery-set file, how many of its slices have content that occurs more than once
+    /// in the set (by the set's own MD5+CRC32 slice checksums) — typically all-zero runs. Only
+    /// these can be claimed by another file's scan, so only these can make an intact or
+    /// lightly damaged file look short while another file's count is inflated.
+    private let duplicateBlockCounts: [UUID: Int]
     /// Row ids of NON-recovery ("other") files — listed in the Main packet but not protected by
     /// the recovery set. They can't be repaired and aren't part of the recovery verdict, so they
     /// stay "not in set" whatever the engine says about them; if one is absent or unreadable the
@@ -77,10 +82,12 @@ public struct TurboOutputParser {
 
     public init(
         fileIDsByName: [String: UUID], blockCounts: [UUID: Int] = [:],
+        duplicateBlockCounts: [UUID: Int] = [:],
         nonRecoveryIDs: Set<UUID> = [], repairsAutomatically: Bool
     ) {
         self.fileIDsByName = fileIDsByName
         self.blockCounts = blockCounts
+        self.duplicateBlockCounts = duplicateBlockCounts
         self.nonRecoveryIDs = nonRecoveryIDs
         self.repairsAutomatically = repairsAutomatically
         self.maxRosterKeyBytes = fileIDsByName.keys.lazy.map { $0.utf8.count }.max() ?? 0
@@ -595,6 +602,10 @@ public struct TurboOutputParser {
         var need: Int
         let floor: Int
         let ceiling: Int
+        /// Takes an upward correction before the other files: a holder whose count also
+        /// covered other targets' blocks, so its own need is understated by exactly what the
+        /// others look short.
+        var takesShortfallFirst = false
     }
 
     /// Needs for the files a verdict settles. The scan only brackets them: the engine counts
@@ -604,11 +615,13 @@ public struct TurboOutputParser {
     /// within its bracket until the files add up to the engine's own exact shortfall — which
     /// pins it exactly when only one settled file is ambiguous.
     ///
-    /// It stays an estimate otherwise. When several files share duplicate-content blocks (a
-    /// set of volumes with large all-zero runs is the common case), the engine credits those
-    /// blocks to whichever file its scan reached first, so its own per-file numbers — and
-    /// these counts with them — can sit on the wrong row. Distinguishing them needs the set's
-    /// own slice checksums, which this parser does not read.
+    /// When several files share duplicate-content blocks (a set of volumes with large
+    /// all-zero runs is the common case), the engine credits those blocks to whichever file
+    /// its scan reached first: a damaged file reports them "from several target files" and an
+    /// intact one looks short. So a file's shortfall of up to its duplicate-content slice
+    /// count is taken as filled by those unattributed blocks, and the engine's remaining
+    /// shortfall goes to the holders first. It stays an estimate: the engine never says which
+    /// slots it filled, so a file that really lost duplicate-content blocks can still read low.
     private func blocksNeeded(for ids: Set<UUID>) -> [UUID: Int] {
         var estimates: [UUID: NeedEstimate] = [:]
         for id in ids {
@@ -621,10 +634,16 @@ public struct TurboOutputParser {
             let bestSource = max(own, elsewhere.max() ?? 0)
             let surelyFound = max(ownCountIsMixed.contains(id) ? 0 : own, elsewhere.max() ?? 0)
             let possiblyFound = own + elsewhere.reduce(0, +) + unattributedBlocks
+            let floor = max(0, total - possiblyFound)
+            var need = max(0, total - bestSource)
+            let isHolder = ownCountIsMixed.contains(id)
+            if !isHolder, unattributedBlocks > 0 {
+                let duplicates = min(max(duplicateBlockCounts[id] ?? 0, 0), total)
+                need = max(floor, need - min(duplicates, unattributedBlocks))
+            }
             estimates[id] = NeedEstimate(
-                need: max(0, total - bestSource),
-                floor: max(0, total - possiblyFound),
-                ceiling: max(0, total - surelyFound))
+                need: need, floor: floor, ceiling: max(0, total - surelyFound),
+                takesShortfallFirst: isHolder)
         }
         if let engineShortfall {
             Self.reconcile(&estimates, toTotal: engineShortfall)
@@ -634,14 +653,29 @@ public struct TurboOutputParser {
 
     /// Moves the estimates within their brackets until they sum to `total`, sharing the
     /// correction in proportion to each file's room (largest remainders take the leftover
-    /// blocks). A total outside the brackets means the scan reported something this parser
-    /// didn't account for, and the estimates stand.
+    /// blocks). An upward correction goes to the `takesShortfallFirst` files before the rest.
+    /// A total outside the brackets means the scan reported something this parser didn't
+    /// account for, and the estimates stand.
     static func reconcile(_ estimates: inout [UUID: NeedEstimate], toTotal total: Int) {
-        let ids = estimates.keys.sorted { $0.uuidString < $1.uuidString }
-        let values = ids.compactMap { estimates[$0] }
+        let values = estimates.values
         guard values.reduce(0, { $0 + $1.floor }) <= total,
             total <= values.reduce(0, { $0 + $1.ceiling })
         else { return }
+        let first = estimates.filter(\.value.takesShortfallFirst)
+        let gap = total - values.reduce(0) { $0 + $1.need }
+        if gap > 0, !first.isEmpty, first.count < estimates.count {
+            var holders = first
+            let theirs = holders.values.reduce(0) { $0 + $1.need }
+            let theirRoom = holders.values.reduce(0) { $0 + $1.ceiling - $1.need }
+            share(&holders, toTotal: theirs + min(gap, theirRoom))
+            estimates.merge(holders) { $1 }
+        }
+        share(&estimates, toTotal: total)
+    }
+
+    private static func share(_ estimates: inout [UUID: NeedEstimate], toTotal total: Int) {
+        let ids = estimates.keys.sorted { $0.uuidString < $1.uuidString }
+        let values = ids.compactMap { estimates[$0] }
         let gap = total - values.reduce(0) { $0 + $1.need }
         guard gap != 0 else { return }
         let room = values.map { gap > 0 ? $0.ceiling - $0.need : $0.need - $0.floor }
