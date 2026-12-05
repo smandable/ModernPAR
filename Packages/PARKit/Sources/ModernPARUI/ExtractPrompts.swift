@@ -90,6 +90,24 @@ public final class ExtractionNotifier: NSObject, UNUserNotificationCenterDelegat
     public static let shared = ExtractionNotifier()
     private var prepared = false
 
+    /// Marks a run-finished notice (`notify(_:)`) for presentation and Show in Finder.
+    private nonisolated static let runFinishedKey = "runFinished"
+
+    /// One permission request in flight, shared by every notification posted while it is
+    /// unanswered (several windows finishing under the first-run prompt).
+    private lazy var authorization = SharedAuthorization<UNMutableNotificationContent>(
+        request: { completion in
+            UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) {
+                granted, _ in
+                Task { @MainActor in completion(granted) }
+            }
+        },
+        deliver: { content in
+            UNUserNotificationCenter.current().add(
+                UNNotificationRequest(
+                    identifier: UUID().uuidString, content: content, trigger: nil))
+        })
+
     /// Must run before app launch finishes (AppDelegate): the system delivers notification
     /// clicks only to a delegate installed by then, and the action category must already be
     /// registered when a click on an old (pre-relaunch) notification arrives.
@@ -121,18 +139,20 @@ public final class ExtractionNotifier: NSObject, UNUserNotificationCenterDelegat
     }
 
     /// A verify, repair or create finished (`CompletionNotices` decides when and what).
-    /// Delivered exactly like "Extraction finished": same permission flow, a banner even
-    /// while the app is frontmost, and Show in Finder when there is something to reveal.
+    /// Same permission flow as "Extraction finished", but quiet while ModernPAR is the
+    /// active app (`NoticePresentation`), and Show in Finder selects the file if it still
+    /// exists, else opens the set's folder (`RevealAction`).
     public func notify(_ notice: CompletionNotice) {
         guard Bundle.main.bundleIdentifier != nil else { return }
         prepare()
         let content = UNMutableNotificationContent()
         content.title = notice.title
         content.body = notice.body
-        if let reveal = notice.revealURL {
-            content.userInfo = ["path": reveal.path]
-            content.categoryIdentifier = "operation-finished"
-        }
+        var info: [String: Any] = [Self.runFinishedKey: true]
+        if let file = notice.revealURL { info["path"] = file.path }
+        if let folder = notice.revealFolder { info["folder"] = folder.path }
+        content.userInfo = info
+        if notice.canReveal { content.categoryIdentifier = "operation-finished" }
         content.sound = .default
         post(content)
     }
@@ -150,23 +170,26 @@ public final class ExtractionNotifier: NSObject, UNUserNotificationCenterDelegat
     }
 
     private func post(_ content: UNMutableNotificationContent) {
-        let center = UNUserNotificationCenter.current()
-        // Post from the authorization completion: adding while authorization is still
-        // undetermined silently drops the very first notification.
-        center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
-            guard granted else { return }
-            center.add(
-                UNNotificationRequest(
-                    identifier: UUID().uuidString, content: content, trigger: nil))
-        }
+        // Added from the authorization answer: adding while authorization is still
+        // undetermined silently drops the very first notification. Never waits.
+        authorization.submit(content)
     }
 
-    // Banner even while the app is frontmost (a background extraction window may be hidden).
+    // Called only while ModernPAR is frontmost. "Extraction finished" and unattended
+    // failures banner even then (a background extraction window may be hidden); a
+    // run-finished notice goes quietly to Notification Center while the app is active.
     public nonisolated func userNotificationCenter(
         _ center: UNUserNotificationCenter,
         willPresent notification: UNNotification
     ) async -> UNNotificationPresentationOptions {
-        [.banner, .sound]
+        let isRunFinished =
+            notification.request.content.userInfo[Self.runFinishedKey] as? Bool ?? false
+        let appIsActive = await MainActor.run { NSApp.isActive }
+        switch NoticePresentation.choose(isRunFinished: isRunFinished, appIsActive: appIsActive)
+        {
+        case .listOnly: return [.list]
+        case .bannerAndSound: return [.banner, .sound]
+        }
     }
 
     // Both the default click and the explicit action reveal the output.
@@ -174,11 +197,41 @@ public final class ExtractionNotifier: NSObject, UNUserNotificationCenterDelegat
         _ center: UNUserNotificationCenter,
         didReceive response: UNNotificationResponse
     ) async {
-        guard let path = response.notification.request.content.userInfo["path"] as? String
-        else { return }
+        let info = response.notification.request.content.userInfo
+        let path = info["path"] as? String
+        if info[Self.runFinishedKey] as? Bool ?? false {
+            let folder = info["folder"] as? String
+            await MainActor.run { Self.revealRunFinished(path: path, folder: folder) }
+            return
+        }
+        guard let path else { return }
         let url = URL(fileURLWithPath: path)
         await MainActor.run {
             NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+    }
+
+    /// Show in Finder for a run-finished notice, possibly long after it was posted: the
+    /// file if it is still there, else the set's folder; never anything outside it.
+    private static func revealRunFinished(path: String?, folder: String?) {
+        let file = path.map { URL(fileURLWithPath: $0) }
+        let folderURL = folder.map { URL(fileURLWithPath: $0, isDirectory: true) }
+        // The click may come after a relaunch: re-open the remembered folder grant so the
+        // existence checks see the set's folder.
+        var scoped: URL?
+        if let folderURL, let data = FolderAccessStore.bookmark(forFolder: folderURL),
+            let scope = try? ScopedAccess.resolve(data), scope.didStart
+        {
+            scoped = scope.url
+        }
+        defer { scoped?.stopAccessingSecurityScopedResource() }
+        switch RevealAction.choose(
+            file: file, folder: folderURL,
+            exists: { FileManager.default.fileExists(atPath: $0.path) })
+        {
+        case .selectFile(let url): NSWorkspace.shared.activateFileViewerSelecting([url])
+        case .openFolder(let url): NSWorkspace.shared.open(url)
+        case .nothing: NSSound.beep()
         }
     }
 }
