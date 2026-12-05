@@ -222,7 +222,7 @@ typedef std::function<void(ThreadMessageQueue<void*>&)> thread_cb_t;
 #  define NOMINMAX
 # endif
 # define WIN32_LEAN_AND_MEAN
-# include <Windows.h>
+# include <windows.h>
 #else
 # include <pthread.h>
 # ifdef __OpenBSD__
@@ -310,9 +310,9 @@ class MessageThread {
 			}
 			#elif defined(__linux) || defined(__linux__)
 			prctl(PR_SET_NAME, self->name, 0, 0, 0);
-			#elif defined(__MACH__)
+			#elif defined(__MACH__) && defined(__APPLE__)
 			pthread_setname_np(self->name);
-			#elif defined(__FreeBSD__) || defined(__DragonFly__)
+			#elif defined(__FreeBSD__) || defined(__DragonFly__) || (defined(__GNU__) && defined(__MACH__) /*Hurd*/)
 			pthread_setname_np(pthread_self(), self->name);
 			#elif defined(__NetBSD__)
 			pthread_setname_np(pthread_self(), self->name, NULL);
@@ -402,15 +402,6 @@ public:
 		if(threadActive) {
 			q.push(NULL);
 			threadActive = false;
-		}
-	}
-	// MODERNPAR PATCH (see par2cmdline-turbo VENDORED.txt): wait for the thread to drain its
-	// queue and exit after end(). Without this, deinit() returns while workers may still be
-	// mid-task — a use-after-free when an exception unwind frees their buffers/GF context.
-	void join() {
-		if(threadCreated) {
-			thread_join(thread);
-			threadCreated = false;
 		}
 	}
 	

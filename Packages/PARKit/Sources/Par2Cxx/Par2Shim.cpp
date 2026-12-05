@@ -182,7 +182,7 @@ u32 fileThreadsFor(unsigned threads) {
 }  // namespace
 
 extern "C" const char *par2shim_version(void) {
-    return X_PACKAGE " " X_VERSION;
+    return PACKAGE " " VERSION;
 }
 
 extern "C" Par2ShimResult par2shim_repair(

@@ -60,11 +60,8 @@ Par2Creator::Par2Creator(std::ostream &sout, std::ostream &serr, const NoiseLeve
 , recoverypackets()
 , criticalpackets()
 , criticalpacketentries()
-, progress(0)
-, totaldata(0)
 
 , deferhashcomputation(false)
-, mttotalsize(0)
 {
   setup_hasher();
 }
@@ -74,11 +71,9 @@ Par2Creator::~Par2Creator(void)
   delete mainpacket;
   delete creatorpacket;
 
-  // MODERNPAR PATCH (see VENDORED.txt): quiesce the backend BEFORE freeing the buffer its
-  // workers read/write — with the patched joining deinit this makes exception unwinds safe.
-  parpar.deinit();
-
   delete [] (u8*)transferbuffer;
+
+  parpar.deinit();
 
   std::vector<Par2CreatorSourceFile*>::iterator sourcefile = sourcefiles.begin();
   while (sourcefile != sourcefiles.end())
@@ -154,19 +149,19 @@ Result Par2Creator::Process(
   if (noiselevel > nlQuiet)
   {
     // Display information.
-    sout << "Block size: " << blocksize << std::endl;
-    sout << "Source file count: " << sourcefilecount << std::endl;
-    sout << "Source block count: " << sourceblockcount << std::endl;
-    sout << "Recovery block count: " << recoveryblockcount << std::endl;
-    sout << "Recovery file count: " << recoveryfilecount << std::endl;
+    sout << "Block size: " << blocksize << "\n"
+      "Source file count: " << sourcefilecount << "\n"
+      "Source block count: " << sourceblockcount << "\n"
+      "Recovery block count: " << recoveryblockcount << "\n"
+      "Recovery file count: " << recoveryfilecount << "\n";
     if (noiselevel >= nlNoisy)
     {
-      sout << "Data hash method: " << hasherInput_methodName() << std::endl;
-      sout << "Multiply method: " << parparcpu.getMethodName() << std::endl;
+      sout << "Data hash method: " << hasherInput_methodName()
+        << "\nMultiply method: " << parparcpu.getMethodName() << '\n';
       if (noiselevel >= nlDebug)
       {
-        sout << "[DEBUG] Compute tile size: " << parparcpu.getChunkLen() << std::endl;
-        sout << "[DEBUG] Compute block grouping: " << parparcpu.getInputBatchSize() << std::endl;
+        sout << "[DEBUG] Compute tile size: " << parparcpu.getChunkLen()
+          << "\n[DEBUG] Compute block grouping: " << parparcpu.getInputBatchSize() << '\n';
       }
     }
     sout << std::endl;
@@ -186,10 +181,8 @@ Result Par2Creator::Process(
     return eLogicError;
 
   // Initialise all of the source blocks ready to start reading data from the source files.
-  // MODERNPAR PATCH (see VENDORED.txt): it now fails when a source file changed size, which
-  // is an I/O condition, not a logic error.
   if (!CreateSourceBlocks())
-    return eFileIOError;
+    return eLogicError;
 
   // Create all of the output files and allocate all packets to appropriate file offsets.
   if (!InitialiseOutputFiles(parfilename))
@@ -209,8 +202,7 @@ Result Par2Creator::Process(
       return eMemoryError;
 
     // Set the total amount of data to be processed.
-    progress = 0;
-    totaldata = blocksize * sourceblockcount;
+    ProgressMeter<u64> progress(sout, "Processing: ", blocksize * sourceblockcount);
 
     // Start at an offset of 0 within a block.
     u64 blockoffset = 0;
@@ -222,7 +214,7 @@ Result Par2Creator::Process(
         return eMemoryError;
 
       // Read source data, process it through the RS matrix and write it to disk.
-      if (!ProcessData(blockoffset, blocklength))
+      if (!ProcessData(blockoffset, blocklength, progress))
         return eFileIOError;
 
       blockoffset += blocklength;
@@ -322,17 +314,6 @@ bool Par2Creator::ComputeBlockCount(const std::vector<std::string> &extrafiles)
     return false;
   }
 
-  // MODERNPAR PATCH (see VENDORED.txt): refuse a set with no source data (every source file
-  // empty or unreadable — GetFileSize reports 0 for both; the CLI never gets here because it
-  // skips 0-byte and missing files). Upstream went on to divide by the largest file's block
-  // count (0) while sizing scLimited recovery files and then collided on output names; the
-  // other schemes wrote a useless 0-source-block set.
-  if (count == 0)
-  {
-    serr << "No source data to protect: every source file is empty or could not be read." << std::endl;
-    return false;
-  }
-
   sourceblockcount = (u32)count;
 
   return true;
@@ -386,11 +367,13 @@ bool Par2Creator::CalculateProcessBlockSize(size_t memorylimit)
 bool Par2Creator::OpenSourceFiles(const std::vector<std::string> &extrafiles, std::string basepath)
 {
   std::atomic<bool> openfailed(false);
-  std::atomic<u64> totalprogress(0);
 
   //Total size of files for mt-progress line
+  u64 mttotalsize = 0;
   for (size_t i=0; i<extrafiles.size(); ++i)
     mttotalsize += DiskFile::GetFileSize(extrafiles[i]);
+
+  MTProgressMeter<u64> progress(sout, "", mttotalsize, output_lock);
 
   std::mutex packet_lock;
   foreach_parallel<std::string>(extrafiles, Par2Creator::GetFileThreads(), [&, this](const std::string& extrafile) {
@@ -406,7 +389,7 @@ bool Par2Creator::OpenSourceFiles(const std::vector<std::string> &extrafiles, st
     }
 
     // Open the source file and compute its Hashes and CRCs.
-    if (!sourcefile->Open(noiselevel, sout, serr, extrafile, blocksize, deferhashcomputation, basepath, mttotalsize, totalprogress, output_lock))
+    if (!sourcefile->Open(noiselevel, sout, serr, extrafile, blocksize, deferhashcomputation, basepath, progress, output_lock))
     {
       delete sourcefile;
       openfailed.store(true, std::memory_order_relaxed);
@@ -458,24 +441,6 @@ bool Par2Creator::CreateCreatorPacket(void)
 // Initialise all of the source blocks ready to start reading data from the source files.
 bool Par2Creator::CreateSourceBlocks(void)
 {
-  // MODERNPAR PATCH (see VENDORED.txt): sourceblockcount came from one size read per file
-  // (ComputeBlockCount) and each file's BlockCount() from a second one (Open). If a file
-  // changed size in between, the per-file counts no longer sum to sourceblockcount: a grown
-  // file wrote past the end of sourceblocks (heap overflow) and a shrunken one left trailing
-  // blocks with no DiskFile (NULL dereference in ProcessData). Refuse instead.
-  u64 openedblockcount = 0;
-  for (std::vector<Par2CreatorSourceFile*>::const_iterator sourcefile = sourcefiles.begin();
-       sourcefile != sourcefiles.end();
-       ++sourcefile)
-  {
-    openedblockcount += (*sourcefile)->BlockCount();
-  }
-  if (openedblockcount != sourceblockcount)
-  {
-    serr << "A source file changed size while the recovery set was being created." << std::endl;
-    return false;
-  }
-
   // Allocate the array of source blocks
   sourceblocks.resize(sourceblockcount);
 
@@ -791,26 +756,13 @@ bool Par2Creator::AllocateBuffers(void)
 }
 
 // Read source data, process it through the RS matrix and write it to disk.
-bool Par2Creator::ProcessData(u64 blockoffset, size_t blocklength)
+bool Par2Creator::ProcessData(u64 blockoffset, size_t blocklength, ProgressMeter<u64> &progress)
 {
   // If we have deferred computation of the file hash and block crc and hashes
   // sourcefile and sourceindex will be used to update them during
   // the main recovery block computation
   std::vector<Par2CreatorSourceFile*>::iterator sourcefile = sourcefiles.begin();
   u32 sourceindex = 0;
-
-  // MODERNPAR PATCH (see VENDORED.txt): step over 0-block (empty) source files so that
-  // sourcefile always names the file that owns the current source block. Upstream only
-  // advances after ++sourceindex >= BlockCount(), so an empty file that sorts (by FileId)
-  // before a non-empty one "owned" the next real block: UpdateHashes(0, ...) wrote past the
-  // end of its 0-entry verification packet (heap overflow) and every later block hash and
-  // full-file hash was shifted by one block — a set that verifies pristine data as damaged.
-  auto skipemptysourcefiles = [&]()
-  {
-    while (sourcefile != sourcefiles.end() && (*sourcefile)->BlockCount() == 0)
-      ++sourcefile;
-  };
-  skipemptysourcefiles();
 
   std::vector<DataBlock>::iterator sourceblock;
   u32 inputblock;
@@ -847,19 +799,8 @@ bool Par2Creator::ProcessData(u64 blockoffset, size_t blocklength)
 
       // Open the new file
       lastopenfile = (*sourceblock).GetDiskFile();
-      // MODERNPAR PATCH (see VENDORED.txt): Open() re-reads the size, but the blocks, hashes
-      // and recovery data were planned from the size recorded when the file was first opened
-      // (Close() keeps it). A file that changed size since (a download still being written)
-      // was hashed and encoded truncated or zero-filled, and create still succeeded with a
-      // set that cannot verify or repair. Refuse instead. Multi-pass runs re-check every pass.
-      const u64 plannedsize = lastopenfile->FileSize();
       if (!lastopenfile->Open())
       {
-        return false;
-      }
-      if (lastopenfile->FileSize() != plannedsize)
-      {
-        serr << "A source file changed size while the recovery set was being created." << std::endl;
         return false;
       }
     }
@@ -887,24 +828,13 @@ bool Par2Creator::ProcessData(u64 blockoffset, size_t blocklength)
     }
 
     if (noiselevel > nlQuiet)
-    {
-      // Update a progress indicator
-      u32 oldfraction = (u32)(1000 * progress / totaldata);
-      progress += blocklength;
-      u32 newfraction = (u32)(1000 * progress / totaldata);
-
-      if (oldfraction != newfraction)
-      {
-        sout << "Processing: " << newfraction/10 << '.' << newfraction%10 << "%\r" << std::flush;
-      }
-    }
+      progress.Add(blocklength);
 
     // Work out which source file the next block belongs to
     if (++sourceindex >= (*sourcefile)->BlockCount())
     {
       sourceindex = 0;
       ++sourcefile;
-      skipemptysourcefiles(); // MODERNPAR PATCH (see above)
     }
   }
 
