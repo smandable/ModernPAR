@@ -340,6 +340,47 @@ struct ChecksumEngineTests {
         #expect(run.docStatus == .allFilesOK)
     }
 
+    @Test func aFileReplacedAfterItsLookupIsNotRead() throws {
+        let scratch = try Scratch()
+        defer { scratch.cleanUp() }
+        let base = try #require(ChecksumFileIO.realPath(scratch.folder.path))
+        try scratch.write("a.bin", Data("listed".utf8))
+        let lookup = ChecksumFileIO.lookUp("a.bin", inBase: base)
+        guard case .file(let path, _, let identity) = lookup else {
+            Issue.record("expected a file, got \(lookup)")
+            return
+        }
+        // Another file takes the name between the containment check and the open.
+        let other = try scratch.write("other.bin", Data("swapped in".utf8))
+        #expect(rename(other.path, path) == 0)
+
+        var buffer = [UInt8](repeating: 0, count: 64)
+        let digest = ChecksumFileIO.digest(
+            ofFileAt: path, expecting: identity, format: .sfv, buffer: &buffer,
+            token: ChecksumCancelToken()
+        ) { _ in }
+        #expect(digest == .unreadable("it was replaced while being checked"))
+    }
+
+    @Test func aSymlinkedChecksumFileChecksTheFolderOfTheFileItPointsTo() async throws {
+        let scratch = try Scratch()
+        defer { scratch.cleanUp() }
+        let data = Data("beside the list".utf8)
+        let target = try scratch.write("real/set.sfv", Data("p.bin \(Self.crc(data))\n".utf8))
+        try scratch.write("real/p.bin", data)
+        // A p.bin beside the link that does not match: it must not be the one checked.
+        try scratch.write("opened/p.bin", Data("beside the link".utf8))
+        let link = scratch.folder.appendingPathComponent("opened/set.sfv")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        #expect(try ChecksumFileParser.load(link).entries.map(\.name) == ["p.bin"])
+        var route = SessionRoute(mode: .verifyRepair)
+        route.anchorBookmark = try ScopedAccess.bookmark(for: link)
+        let run = await collect(ChecksumEngine().run(route))
+        #expect(run.statuses == ["p.bin": .ok])
+        #expect(run.docStatus == .allFilesOK)
+    }
+
     @Test func anUnusableChecksumFileFailsTheRunWithAReason() async throws {
         let scratch = try Scratch()
         defer { scratch.cleanUp() }

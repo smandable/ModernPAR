@@ -191,7 +191,7 @@ public final class ChecksumEngine: PAR2Engine, Sendable {
         var uniqueBytes: UInt64 = 0
         var counted: Set<String> = []
         for lookup in lookups {
-            if case .file(let path, let size) = lookup, counted.insert(path).inserted {
+            if case .file(let path, let size, _) = lookup, counted.insert(path).inserted {
                 uniqueBytes &+= size
             }
         }
@@ -226,14 +226,15 @@ public final class ChecksumEngine: PAR2Engine, Sendable {
                 status = .possibleError
                 tally.unreadable += 1
                 problem("Could not read \(entry.name): \(reason)")
-            case .file(let path, _):
+            case .file(let path, _, let identity):
                 emit(.fileStatusChanged(id: entry.id, status: .checking))
                 let digest: ChecksumFileIO.Digest
                 if let known = digests[path] {
                     digest = known
                 } else {
                     digest = ChecksumFileIO.digest(
-                        ofFileAt: path, format: list.format, buffer: &buffer, token: token
+                        ofFileAt: path, expecting: identity, format: list.format,
+                        buffer: &buffer, token: token
                     ) {
                         if let fraction = progress.advance(bytes: $0) {
                             emit(.overallProgress(fraction: fraction))
@@ -352,17 +353,30 @@ final class ChecksumCancelToken: @unchecked Sendable {
 /// The file system work of a checksum check, in POSIX terms: every listed file is resolved
 /// to its real path and must stay inside the checksum file's folder, and only regular files
 /// are opened (never followed through a last-component symlink, never a FIFO that would
-/// block the read).
+/// block the read). The file opened must be the one the lookup judged: its device and inode
+/// are compared, so a folder or symlink swapped in on the way after the containment check
+/// cannot point the read somewhere else.
 enum ChecksumFileIO {
+    /// Which file a path named when it was looked up.
+    struct Identity: Equatable {
+        let device: dev_t
+        let inode: ino_t
+
+        init(_ info: stat) {
+            device = info.st_dev
+            inode = info.st_ino
+        }
+    }
+
     enum Lookup: Equatable {
-        case file(path: String, size: UInt64)
+        case file(path: String, size: UInt64, identity: Identity)
         case missing
         case unreadable(String)
         /// The name, or a symlink on its way, leads outside the folder.
         case outside
 
         var size: UInt64? {
-            if case .file(_, let size) = self { return size }
+            if case .file(_, let size, _) = self { return size }
             return nil
         }
     }
@@ -400,13 +414,18 @@ enum ChecksumFileIO {
         }
         // A folder or a device under a listed name is not the listed file.
         guard info.st_mode & S_IFMT == S_IFREG else { return .missing }
-        return .file(path: resolved, size: UInt64(max(0, info.st_size)))
+        return .file(path: resolved, size: UInt64(max(0, info.st_size)), identity: Identity(info))
     }
 
     /// Opens `path` for reading if it is a regular file. O_NONBLOCK keeps a FIFO swapped in
-    /// since the lookup from blocking the open; O_NOFOLLOW refuses a symlink swapped in.
-    private static func openRegularFile(_ path: String) -> Result<Int32, OpenFailure> {
-        let fd = open(path, O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC)
+    /// since the lookup from blocking the open; O_NOFOLLOW refuses a symlink swapped in at
+    /// the last component (unless `followingLink`), and `expecting` refuses any other file
+    /// that a change further up the path put there.
+    private static func openRegularFile(
+        _ path: String, followingLink: Bool = false, expecting identity: Identity? = nil
+    ) -> Result<Int32, OpenFailure> {
+        let flags = O_RDONLY | O_NONBLOCK | O_CLOEXEC | (followingLink ? 0 : O_NOFOLLOW)
+        let fd = open(path, flags)
         guard fd >= 0 else {
             let code = errno
             switch code {
@@ -419,6 +438,10 @@ enum ChecksumFileIO {
             close(fd)
             return .failure(.missing)
         }
+        if let identity, Identity(info) != identity {
+            close(fd)
+            return .failure(.unreadable("it was replaced while being checked"))
+        }
         // Regular files ignore O_NONBLOCK, but clear it so reads behave the plain way.
         _ = fcntl(fd, F_SETFL, fcntl(fd, F_GETFL) & ~O_NONBLOCK)
         return .success(fd)
@@ -429,13 +452,14 @@ enum ChecksumFileIO {
         case unreadable(String)
     }
 
-    /// Streams the file through `buffer`, reporting each chunk's size.
+    /// Streams the file through `buffer`, reporting each chunk's size. `identity` is what
+    /// `lookUp` saw at `path`; a different file there now is not read.
     static func digest(
-        ofFileAt path: String, format: ChecksumFormat, buffer: inout [UInt8],
-        token: ChecksumCancelToken, onChunk: (Int) -> Void
+        ofFileAt path: String, expecting identity: Identity, format: ChecksumFormat,
+        buffer: inout [UInt8], token: ChecksumCancelToken, onChunk: (Int) -> Void
     ) -> Digest {
         let fd: Int32
-        switch openRegularFile(path) {
+        switch openRegularFile(path, expecting: identity) {
         case .success(let opened): fd = opened
         case .failure(.missing): return .missing
         case .failure(.unreadable(let reason)): return .unreadable(reason)
@@ -475,10 +499,13 @@ enum ChecksumFileIO {
         }
     }
 
-    /// Reads a whole regular file of at most `limit` bytes.
+    /// Reads a whole regular file of at most `limit` bytes. The checksum file itself may be
+    /// read through a symlink. The names it lists are looked up beside the file the link
+    /// points to: the session and the engine reach the anchor through bookmarks, and
+    /// resolving a bookmark resolves the link.
     static func readRegularFile(at path: String, limit: Int) throws -> Data {
         let fd: Int32
-        switch openRegularFile(path) {
+        switch openRegularFile(path, followingLink: true) {
         case .success(let opened): fd = opened
         case .failure(.missing): throw ChecksumFileError.unreadable("it is not a plain file")
         case .failure(.unreadable(let reason)): throw ChecksumFileError.unreadable(reason)
