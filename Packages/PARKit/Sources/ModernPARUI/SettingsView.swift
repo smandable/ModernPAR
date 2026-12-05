@@ -59,7 +59,7 @@ public struct SettingsView: View {
         .formStyle(.grouped)
     }
 
-    // MARK: - Par1 (doc-01 §5.2 — consumed by Phase 8's native PAR1 create)
+    // MARK: - Par1 (doc-01 §5.2 — the defaults a new PAR1 create window starts from)
 
     private func par1Tab(settings: Bindable<ModernPARCore.Settings>) -> some View {
         Form {
@@ -89,7 +89,7 @@ public struct SettingsView: View {
                 }
             }
             Text(
-                "PAR1 creation arrives with the native PAR1 engine (Phase 8); these defaults are saved now."
+                "A new PAR 1 set (File ▸ New PAR 1 Set) starts with these values; you can change them for that set in its window."
             )
             .font(.caption)
             .foregroundStyle(.secondary)

@@ -30,7 +30,7 @@ public final class Settings {
 
     /// Default document type when the program starts (`DefaultPar`). The original chose
     /// PAR1 vs PAR2 for the untitled create document; ModernPAR's launch window is either
-    /// the verify/repair document or a create document (PAR1 create arrives in Phase 8).
+    /// the verify/repair document or a PAR2 create document.
     public var defaultMode: SessionRoute.Mode {
         didSet {
             defaults.set(
@@ -58,7 +58,7 @@ public final class Settings {
         didSet { defaults.set(unattendedOperation, forKey: Keys.unattendedOperation) }
     }
 
-    // MARK: - Par1 (doc-01 §5.2 — stored now, consumed by Phase 8's native PAR1 create)
+    // MARK: - Par1 (doc-01 §5.2 — the defaults a new PAR1 create window starts from)
 
     /// How many Pnn volumes a PAR1 create makes: derived from the file count, or fixed.
     public enum Par1VolumeMode: String, Sendable, Codable {
