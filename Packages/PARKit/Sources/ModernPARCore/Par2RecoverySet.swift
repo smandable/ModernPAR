@@ -173,6 +173,18 @@ public enum RecoveryMath {
 }
 
 extension ParSet {
+    /// The file-list row for a described file: shown under its preferred (Unicode) name, found
+    /// on disk under the name the engine verifies — the ASCII-field name after the par2→local
+    /// translation.
+    static func row(
+        id: MD5Digest, for d: Par2FileDescription, status: FileStatus
+    ) -> FileEntry {
+        let onDisk = Par2LocalName.translate(d.asciiName)
+        return FileEntry(
+            id: id.uuid, name: d.preferredName, sizeBytes: d.length, status: status,
+            diskName: onDisk == d.preferredName ? nil : onDisk)
+    }
+
     /// Bridge the detailed parse result into the UI-facing document model. File IDs become the
     /// stable row ids (a PAR2 File ID is exactly 16 bytes — a UUID). Hostile Mains can repeat a
     /// File ID, so duplicates are skipped (row ids must stay unique); files whose File
@@ -189,10 +201,7 @@ extension ParSet {
             for id in ids {
                 guard seenIDs.insert(id).inserted else { continue }
                 if let d = set.descriptions[id] {
-                    entries.append(
-                        FileEntry(
-                            id: id.uuid, name: d.preferredName, sizeBytes: d.length,
-                            status: inSetStatus))
+                    entries.append(Self.row(id: id, for: d, status: inSetStatus))
                 } else {
                     entries.append(
                         FileEntry(
