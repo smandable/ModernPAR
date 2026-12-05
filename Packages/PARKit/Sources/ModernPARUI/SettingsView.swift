@@ -200,7 +200,7 @@ private struct UnrarTab: View {
         Form {
             Toggle("Keep incorrectly expanded (broken) files", isOn: $settings.keepBrokenFiles)
 
-            Section("Where must unrar create the extracted items") {
+            Section("Where should unrar create the extracted items") {
                 Picker("Destination:", selection: $settings.unrarDestinationChoice) {
                     Text("Inside the folder where the archive is")
                         .tag(UnrarDestinationChoice.besideArchive)
