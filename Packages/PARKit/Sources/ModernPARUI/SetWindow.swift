@@ -61,7 +61,7 @@ public struct SetWindow: View {
                 rows: session.rows, selection: $selection,
                 setFolder: session.fileListKind == .archive
                     ? nil : session.anchorURL?.deletingLastPathComponent(),
-                kind: session.fileListKind)
+                kind: session.fileListKind, log: session.note)
 
             if isOutputShown {
                 Divider()

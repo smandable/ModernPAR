@@ -64,13 +64,19 @@ public struct ModernPARCommands: Commands {
 
             // The verify list's selection, like Finder's File menu: Show in Finder, and
             // Quick Look on ⌘Y (Space in the list does the same).
-            Button("Show in Finder") {
+            Button(
+                MemberFileActions.title(
+                    "Show in Finder", selected: fileRowActions?.selectionCount ?? 0)
+            ) {
                 fileRowActions?.revealSelection?()
             }
             .disabled(fileRowActions?.revealSelection == nil)
 
             // With the Quick Look panel key, no set window is focused; ⌘Y still closes it.
-            Button("Quick Look") {
+            Button(
+                MemberFileActions.title(
+                    "Quick Look", selected: fileRowActions?.selectionCount ?? 0)
+            ) {
                 if let toggle = fileRowActions?.toggleQuickLook {
                     toggle()
                 } else {

@@ -104,6 +104,45 @@ struct MemberFileActionsTests {
     }
 }
 
+extension MemberFileActionsTests {
+    @Test func aLargerSelectionIsReportedInTheLogAndTheMenuTitles() throws {
+        let count = MemberFileActions.maxItems * 5
+        let files = (0..<count).map { "f\($0).bin" }
+        let folder = try makeFolder(Array(files.prefix(MemberFileActions.maxItems + 1)))
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rows = files.map { FileEntry(name: $0, status: .ok) }
+        let found = MemberFileActions.lookUp(rows, in: folder, readable: false)
+        #expect(found.urls.count == MemberFileActions.maxItems)
+        #expect(found.candidates == count)
+        #expect(
+            MemberFileActions.limitNote(found, action: "Show in Finder")
+                == "Show in Finder took the first 100 of 500 selected files.")
+        #expect(
+            MemberFileActions.title("Show in Finder", selected: count) == "Show First 100 in Finder"
+        )
+        #expect(MemberFileActions.title("Quick Look", selected: count) == "Quick Look First 100")
+        // Within the limit: plain titles, no log line.
+        #expect(MemberFileActions.title("Quick Look", selected: 100) == "Quick Look")
+        let few = MemberFileActions.lookUp(Array(rows.prefix(3)), in: folder, readable: false)
+        #expect(MemberFileActions.limitNote(few, action: "Quick Look") == nil)
+    }
+
+    @Test func aSelectionMostlyGoneFromDiskSaysWhereItStoppedLooking() throws {
+        let folder = try makeFolder([])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rows = (0..<(MemberFileActions.maxRowsChecked + 5)).map {
+            FileEntry(name: "gone\($0).bin", status: .ok)
+        }
+        let found = MemberFileActions.lookUp(rows, in: folder, readable: true)
+        #expect(found.urls.isEmpty)
+        #expect(found.checked == MemberFileActions.maxRowsChecked)
+        #expect(
+            MemberFileActions.limitNote(found, action: "Quick Look")
+                == "Quick Look checked the first \(1_000.formatted()) of \(1_005.formatted()) selected files and found none of them on disk."
+        )
+    }
+}
+
 /// Which list the app's one Quick Look panel belongs to (v1.2).
 @MainActor
 struct QuickLookOwnerTests {

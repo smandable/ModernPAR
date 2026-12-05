@@ -36,14 +36,19 @@ public struct FileTable: View {
     /// status words and the Status column's grouping.
     let kind: FileListKind
 
+    /// Writes a line to the window's output log (a file action that did not take the whole
+    /// selection says so there).
+    let log: ((String) -> Void)?
+
     public init(
         rows: [FileEntry], selection: Binding<Set<UUID>>, setFolder: URL? = nil,
-        kind: FileListKind = .recoverySet
+        kind: FileListKind = .recoverySet, log: ((String) -> Void)? = nil
     ) {
         self.rows = rows
         self._selection = selection
         self.setFolder = setFolder
         self.kind = kind
+        self.log = log
     }
 
     public var body: some View {
@@ -104,19 +109,21 @@ public struct FileTable: View {
             let targets = entries(displayed, ids)
             if !targets.isEmpty {
                 let canOpen = MemberFileActions.canOpen(targets, setFolder: setFolder)
-                Button("Show in Finder") {
-                    MemberFileActions.reveal(targets, setFolder: setFolder)
+                Button(MemberFileActions.title("Show in Finder", selected: targets.count)) {
+                    MemberFileActions.reveal(targets, setFolder: setFolder, log: log)
                 }
                 .disabled(!canOpen)
-                Button("Quick Look") { showQuickLook(targets) }
-                    .disabled(!canOpen)
+                Button(MemberFileActions.title("Quick Look", selected: targets.count)) {
+                    showQuickLook(targets)
+                }
+                .disabled(!canOpen)
                 Divider()
                 Button(targets.count == 1 ? "Copy Name" : "Copy Names") {
                     MemberFileActions.copyNames(targets)
                 }
             }
         } primaryAction: { ids in
-            MemberFileActions.reveal(entries(displayed, ids), setFolder: setFolder)
+            MemberFileActions.reveal(entries(displayed, ids), setFolder: setFolder, log: log)
         }
         // Space toggles Quick Look, as in Finder.
         .onKeyPress(.space) {
@@ -153,10 +160,11 @@ public struct FileTable: View {
                 revealSelection: canOpen
                     ? {
                         MemberFileActions.reveal(
-                            entries(displayed, selection), setFolder: setFolder)
+                            entries(displayed, selection), setFolder: setFolder, log: log)
                     } : nil,
                 toggleQuickLook: previewURL != nil || canOpen
-                    ? { toggleQuickLook(displayed) } : nil)
+                    ? { toggleQuickLook(displayed) } : nil,
+                selectionCount: selection.count)
         )
         // Edit ▸ Copy (⌘C) on a focused table copies the selected file names — the
         // original's "Copy selected file names to clipboard" (v3.7; doc-01 §7.1).
@@ -206,7 +214,11 @@ public struct FileTable: View {
             return
         }
         let access = SetFolderAccess(folder: setFolder)
-        let urls = MemberFileActions.urls(of: targets, in: setFolder, readable: true)
+        let found = MemberFileActions.lookUp(targets, in: setFolder, readable: true)
+        if !quietly, let note = MemberFileActions.limitNote(found, action: "Quick Look") {
+            log?(note)
+        }
+        let urls = found.urls
         guard let first = urls.first else {
             access.end()
             if !quietly { NSSound.beep() }
@@ -229,9 +241,14 @@ public struct FileTable: View {
 public struct FileRowActions {
     public let revealSelection: (() -> Void)?
     public let toggleQuickLook: (() -> Void)?
-    public init(revealSelection: (() -> Void)?, toggleQuickLook: (() -> Void)?) {
+    /// How many rows are selected, for the menu titles.
+    public let selectionCount: Int
+    public init(
+        revealSelection: (() -> Void)?, toggleQuickLook: (() -> Void)?, selectionCount: Int = 0
+    ) {
         self.revealSelection = revealSelection
         self.toggleQuickLook = toggleQuickLook
+        self.selectionCount = selectionCount
     }
 }
 
