@@ -231,6 +231,9 @@ enum EngineRunSupport {
     /// files and the second one is a real extra file worth scanning. Volumes that do not report
     /// a file identifier simply keep the old behavior.
     ///
+    /// Files the engine would read PAR2 packets from are left out (see
+    /// `engineLoadsPackets(fromExtraNamed:)`).
+    ///
     /// Names containing control characters are left out too. The engine prints an extra file's
     /// name verbatim in its `File: "…"` lines, and the output is split into lines on CR and LF,
     /// so such a name could forge whole engine lines (a found file, a block count, a verdict).
@@ -267,9 +270,22 @@ enum EngineRunSupport {
             }) {
                 return false
             }
+            if engineLoadsPackets(fromExtraNamed: url.lastPathComponent) { return false }
             let ext = url.pathExtension.lowercased()
             return ext != "par2" && ext != "par"
         }.sorted { $0.path < $1.path }
+    }
+
+    /// The engine's own test for an extra file it reads PAR2 packets from rather than scans
+    /// for data: its name contains ".par2" or ".PAR2" (par2repairer.cpp NameContainsPar2,
+    /// vendor patch 10). The native parser reads only the set's `*.par2` files, so a
+    /// description in `x.par2.dat` would reach the engine without the member-path guard ever
+    /// seeing it — a member path through a symbolic link out of the folder, say. Such files
+    /// are never passed. A renamed volume (`set.vol03+04.par2.1`) is left out with them: its
+    /// recovery blocks were never counted by the app either; renaming it back to end in
+    /// `.par2` makes it part of the set again.
+    static func engineLoadsPackets(fromExtraNamed name: String) -> Bool {
+        name.contains(".par2") || name.contains(".PAR2")
     }
 
     /// The names the engine opens as target files: each described file's Description-packet
