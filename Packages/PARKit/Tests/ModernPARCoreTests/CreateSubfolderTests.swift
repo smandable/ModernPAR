@@ -206,6 +206,35 @@ struct CreateSubfolderTests {
         #expect(model.lastRejection?.contains("a PAR1 set has no folders") == true)
     }
 
+    @Test func addingManyPickedFilesIsLinearWork() throws {
+        // Each picked file is a group of its own (a Finder selection, the Add panel).
+        let root = try makeTree([:], folders: ["a", "b", "c"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let count = 3_000
+        var picked: [URL] = []
+        for index in 0..<count {
+            let url = root.appendingPathComponent(["a", "b", "c"][index % 3] + "/f\(index)")
+            FileManager.default.createFile(atPath: url.path, contents: Data([1]))
+            picked.append(url)
+        }
+        let model = CreateModel()
+        model.add(picked)
+        #expect(model.items.count == count)
+        #expect(model.root?.lastPathComponent == root.lastPathComponent)
+        // One root check per folder first seen, not per file; anchors hashed once per file
+        // (the old per-group rebuild hashed about count² / 2 = 4.5 million).
+        #expect(model.rootChecks == 3)
+        #expect(model.anchorsHashed <= count)
+
+        // A second add starts from what is there: still linear in the list.
+        let more = root.appendingPathComponent("a/late")
+        FileManager.default.createFile(atPath: more.path, contents: Data([1]))
+        let before = model.anchorsHashed
+        model.add([more])
+        #expect(model.anchorsHashed - before <= count + 2)
+        #expect(model.rootChecks == 3)
+    }
+
     @Test func backgroundAddMatchesTheDirectOne() async throws {
         let root = try makeTree(["x/1.bin": 4, "2.bin": 4])
         defer { try? FileManager.default.removeItem(at: root) }
