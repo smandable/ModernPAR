@@ -18,8 +18,13 @@ struct CreateSetView: View {
     /// applied once, then the window's own knobs take over. (doc-01 §5.2/§5.3)
     @State private var seededFromSettings = false
 
-    init(session: OperationSession, kind: ParKind = .par2) {
+    /// The window's route id — the key for files a Finder service staged for this window
+    /// (`CreateSourcesInbox`).
+    private let routeID: UUID?
+
+    init(session: OperationSession, kind: ParKind = .par2, routeID: UUID? = nil) {
         self.session = session
+        self.routeID = routeID
         _create = State(initialValue: CreateModel(kind: kind))
     }
 
@@ -62,6 +67,7 @@ struct CreateSetView: View {
             }
         }
         .focusedSceneValue(\.activeSession, session)
+        .modifier(CreateSourcesInbox(routeID: routeID, create: create, session: session))
         .dropDestination(for: URL.self) { urls, _ in
             guard !session.isBusy else { return false }
             create.add(urls)

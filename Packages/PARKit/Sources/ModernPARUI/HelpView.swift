@@ -97,6 +97,20 @@ public struct HelpView: View {
                     ⌘O Open and repair · ⌘U Extract archive · ⇧⌘S New PAR 2 set · \
                     ⌘K Verify only · ⌘R Repair again · ⌘. Cancel · ⌘, Settings
                     """)
+
+                section(
+                    "Finder",
+                    """
+                    Right-click in Finder and look under Services at the bottom of the menu \
+                    (also in Finder ▸ Services). "Verify or Extract with ModernPAR" appears \
+                    for .par2 and .par files, RAR and zip archives, and folders, and does \
+                    exactly what opening them in ModernPAR does — selecting every volume \
+                    of a set opens it once. "Create PAR2 Set with ModernPAR" appears for \
+                    any selection and opens a build window with those files added (all \
+                    from one folder, as when you drop them). Turn either command on or \
+                    off in System Settings ▸ Keyboard ▸ Keyboard Shortcuts… ▸ Services, \
+                    under Files and Folders.
+                    """)
             }
             .frame(maxWidth: 560, alignment: .leading)
             .padding(24)
