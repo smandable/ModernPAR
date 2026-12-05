@@ -77,10 +77,23 @@ extension EmbeddedEngine: Par2Creator {
             continuation.yield(.finished(.failure(.launchFailed("zero recovery blocks"))))
             return
         }
+        // The build window refuses a count above the block count, but the sizes are read
+        // again here and a file may have shrunk since: say so plainly rather than letting
+        // the engine reject its parameters.
+        let fileCount = request.options.recoveryFileCount
+        if let fileCount, fileCount < 1 || fileCount > recoveryBlocks {
+            continuation.yield(
+                .logLine(
+                    "[err] \(fileCount) recovery file(s) were requested, but the set has \(recoveryBlocks) recovery block(s) to put in them."
+                ))
+            continuation.yield(.docStatusChanged(.createFailed))
+            continuation.yield(.finished(.failure(.launchFailed("too many recovery files"))))
+            return
+        }
 
         continuation.yield(
             .logLine(
-                "Creating \(request.parFile.lastPathComponent): \(files.count) file(s), block size \(blockSize) bytes, \(sourceBlocks) source + \(recoveryBlocks) recovery block(s) (\(request.options.redundancyPercent)%)."
+                "Creating \(request.parFile.lastPathComponent): \(files.count) file(s), block size \(blockSize) bytes, \(sourceBlocks) source + \(recoveryBlocks) recovery block(s) (\(request.options.redundancyPercent)%)\(fileCount.map { ", \($0) recovery file(s)" } ?? "")."
             ))
 
         // A set already using this name is never this run's to delete. The engine refuses to
@@ -92,7 +105,8 @@ extension EmbeddedEngine: Par2Creator {
         let result = shimCreate(
             request: request, files: files, blockSize: blockSize,
             recoveryBlocks: UInt32(recoveryBlocks),
-            scheme: shimScheme(for: request.options.fileScheme), threads: threads,
+            scheme: shimScheme(for: request.options.engineScheme),
+            recoveryFiles: UInt32(fileCount ?? 0), threads: threads,
             token: token, bridge: bridge)
 
         if result == PAR2SHIM_CANCELLED || token.isCancelled {
@@ -122,9 +136,10 @@ extension EmbeddedEngine: Par2Creator {
         continuation.yield(.finished(.success(OperationSummary())))
     }
 
-    private static func shimScheme(for scheme: CreateOptions.FileScheme) -> Par2ShimScheme {
+    static func shimScheme(for scheme: RecoveryFileLayout.Scheme) -> Par2ShimScheme {
         switch scheme {
-        case .limitToLargest: return PAR2SHIM_SCHEME_LIMITED
+        case .variable: return PAR2SHIM_SCHEME_VARIABLE
+        case .limited: return PAR2SHIM_SCHEME_LIMITED
         case .uniform: return PAR2SHIM_SCHEME_UNIFORM
         }
     }
@@ -135,6 +150,7 @@ extension EmbeddedEngine: Par2Creator {
         blockSize: UInt64,
         recoveryBlocks: UInt32,
         scheme: Par2ShimScheme,
+        recoveryFiles: UInt32,
         threads: UInt32,
         token: CancelToken,
         bridge: CreateBridge
@@ -154,7 +170,7 @@ extension EmbeddedEngine: Par2Creator {
                 blockSize,
                 recoveryBlocks,
                 scheme,
-                0,
+                recoveryFiles,
                 threads,
                 0,
                 { context, line, isError in

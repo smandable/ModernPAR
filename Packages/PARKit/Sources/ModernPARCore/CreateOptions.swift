@@ -1,7 +1,8 @@
 import Foundation
 
-/// The user-facing PAR2 create knobs (doc-02 recommendation: surface only these, keep
-/// `-c/-f/-n/-m` internal). (ROADMAP Phase 6)
+/// The user-facing PAR2 create knobs (doc-02 recommended surfacing only redundancy, block size
+/// and the file scheme; the recovery file count, par2's `-n`, joined them for GitHub issue #2).
+/// `-c/-f/-m` stay internal. (ROADMAP Phase 6)
 public struct CreateOptions: Sendable, Equatable, Codable {
     /// How the recovery block size is chosen.
     public enum BlockSize: Sendable, Equatable, Codable {
@@ -21,20 +22,44 @@ public struct CreateOptions: Sendable, Equatable, Codable {
     public var redundancyPercent: Int
     public var blockSize: BlockSize
     public var fileScheme: FileScheme
+    /// How many recovery files to write (par2's `-n`); nil = automatic. A per-set choice made
+    /// in the build window, never a saved default. As with `-n`, a chosen count shares the
+    /// recovery blocks out evenly, so it overrides `fileScheme` — par2 refuses `-n` with `-l`,
+    /// and the engine would silently ignore the count under the limited scheme. `fileScheme`
+    /// is kept as it is, so going back to automatic restores it.
+    public var recoveryFileCount: Int?
 
     public init(
         redundancyPercent: Int = 10,
         blockSize: BlockSize = .automatic,
-        fileScheme: FileScheme = .limitToLargest
+        fileScheme: FileScheme = .limitToLargest,
+        recoveryFileCount: Int? = nil
     ) {
         self.redundancyPercent = redundancyPercent
         self.blockSize = blockSize
         self.fileScheme = fileScheme
+        self.recoveryFileCount = recoveryFileCount
+    }
+
+    /// The scheme the engine is actually run with: uniform whenever a count is chosen.
+    public var effectiveFileScheme: FileScheme {
+        recoveryFileCount == nil ? fileScheme : .uniform
+    }
+
+    /// The engine's name for `effectiveFileScheme`.
+    public var engineScheme: RecoveryFileLayout.Scheme {
+        switch effectiveFileScheme {
+        case .limitToLargest: return .limited
+        case .uniform: return .uniform
+        }
     }
 
     // The original's validation bounds (doc-01 §4/§5; reproduced messages).
     public static let redundancyRange = 1...100
     public static let blockSizeKilobytesRange = 1...419_430
+    /// The smallest explicit recovery file count; the largest is the set's recovery block
+    /// count (each file needs at least one block).
+    public static let minimumRecoveryFileCount = 1
     /// PAR2 caps the source block count at 32768 and the recovery block count at 65535.
     public static let maxSourceBlocks = 32_768
     public static let maxRecoveryBlocks = 65_535
@@ -51,6 +76,20 @@ public struct CreateOptions: Sendable, Equatable, Codable {
         }
         if fileSizes.isEmpty || fileSizes.allSatisfy({ $0 == 0 }) {
             errors.append("Add at least one non-empty file to protect.")
+        }
+        if let count = recoveryFileCount {
+            if count < Self.minimumRecoveryFileCount {
+                errors.append("The number of recovery files must be at least 1.")
+            } else if !fileSizes.isEmpty, !fileSizes.allSatisfy({ $0 == 0 }) {
+                let blocks = recoveryBlockCount(fileSizes: fileSizes)
+                if blocks > 0, count > blocks {
+                    errors.append(
+                        blocks == 1
+                            ? "These settings make only 1 recovery block, so there can be only 1 recovery file. Choose 1, or raise the redundancy."
+                            : "These settings make only \(blocks) recovery blocks, so there can be at most \(blocks) recovery files. Choose fewer files, or raise the redundancy."
+                    )
+                }
+            }
         }
         // The source-block ceiling is checked against the EFFECTIVE block size in ALL modes
         // (effectiveBlockSize already raises an automatic or manual size to fit), so the error
@@ -70,6 +109,28 @@ public struct CreateOptions: Sendable, Equatable, Codable {
             }
         }
         return errors
+    }
+
+    /// The recovery block count these options produce for a concrete file set — the same
+    /// figure the create path hands the engine.
+    public func recoveryBlockCount(fileSizes: [UInt64]) -> Int {
+        let sourceBlocks = RecoveryMath.sourceBlockCount(
+            fileSizes: fileSizes, blockSize: effectiveBlockSize(fileSizes: fileSizes))
+        return RecoveryMath.recoveryBlockCount(
+            sourceBlocks: sourceBlocks, redundancyPercent: redundancyPercent)
+    }
+
+    /// The recovery files a create with these options writes for `files` — the members the
+    /// engine will be given, so empty files already left out. `fileSizes` for the block size
+    /// is taken from the same list.
+    public func recoveryLayout(files: [RecoveryFileLayout.SourceFile])
+        -> Result<RecoveryFileLayout, RecoveryFileLayout.Problem>
+    {
+        let sizes = files.map(\.size)
+        return RecoveryFileLayout.plan(
+            files: files, blockSize: effectiveBlockSize(fileSizes: sizes),
+            recoveryBlockCount: recoveryBlockCount(fileSizes: sizes), scheme: engineScheme,
+            fileCount: recoveryFileCount)
     }
 
     /// Resolves the effective block size in bytes for a concrete file set: automatic derives a
