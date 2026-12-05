@@ -29,6 +29,8 @@ public struct FileTable: View {
     @State private var previewItems: [URL] = []
     /// Keeps the set's folder readable while the Quick Look panel is up.
     @State private var previewAccess: SetFolderAccess?
+    /// This list's identity for `QuickLookOwner`.
+    @State private var listID = UUID()
 
     /// What the list holds — a set's files or an archive's entries — which decides the
     /// status words and the Status column's grouping.
@@ -124,7 +126,12 @@ public struct FileTable: View {
         }
         .quickLookPreview($previewURL, in: previewItems)
         .onChange(of: previewURL) { _, url in
-            if url == nil { endPreviewAccess() }
+            if url == nil {
+                QuickLookOwner.shared.release(listID)
+                endPreviewAccess()
+            } else {
+                QuickLookOwner.shared.claim(listID)
+            }
         }
         .onChange(of: selection) { _, _ in
             // Like Finder: while the panel is up, it follows the selection.
@@ -134,7 +141,12 @@ public struct FileTable: View {
                 showQuickLook(selected, quietly: true)
             }
         }
-        .onDisappear { endPreviewAccess() }
+        .onDisappear {
+            // A closing window takes its preview down: the panel would otherwise stay up on a
+            // file whose folder access just ended.
+            QuickLookOwner.shared.close(ifOwnedBy: listID)
+            endPreviewAccess()
+        }
         .focusedSceneValue(
             \.fileRowActions,
             FileRowActions(
