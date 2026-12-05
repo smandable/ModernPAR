@@ -4,6 +4,11 @@ import Foundation
 /// app's Info.plist) do with a selection. Pure — the AppKit provider in ModernPARUI reads the
 /// pasteboard and hands the result to the same broker Finder open-with uses. (GitHub issue #1)
 public enum FinderServiceRouting {
+    /// The most items one service call accepts. Finder hands over the whole selection at
+    /// once and the routing runs on the main thread, so a runaway selection (a Select All in
+    /// a huge folder) is refused with a clear message instead of beach-balling the app.
+    public static let maxItems = 1000
+
     /// Why a service invocation did nothing. The message goes back to AppKit as the
     /// service's error string.
     public enum Rejection: Error, Equatable, Sendable {
@@ -11,6 +16,8 @@ public enum FinderServiceRouting {
         case noFiles
         /// None of the selected items is a PAR set, an archive or a folder.
         case nothingToVerify
+        /// More than `maxItems` items were selected.
+        case tooManyItems(Int)
 
         public var message: String {
             switch self {
@@ -19,6 +26,9 @@ public enum FinderServiceRouting {
             case .nothingToVerify:
                 return
                     "None of the selected items is a PAR set, a RAR or zip archive, or a folder."
+            case .tooManyItems(let count):
+                return
+                    "ModernPAR's Finder services take at most \(maxItems.formatted()) items at a time, and \(count.formatted()) were selected. Select fewer items, or select the folder that holds them."
             }
         }
     }
@@ -32,18 +42,13 @@ public enum FinderServiceRouting {
     public static func verifyTargets(
         from urls: [URL], isDirectory: (URL) -> Bool = FinderServiceRouting.isDirectory
     ) -> Result<[URL], Rejection> {
-        guard !urls.isEmpty else { return .failure(.noFiles) }
+        if let rejection = sizeRejection(urls) { return .failure(rejection) }
         var groups: [String: [URL]] = [:]
         var order: [String] = []
-        for url in urls {
+        for url in unique(urls) {
             guard let key = groupKey(for: url, isDirectory: isDirectory) else { continue }
-            if groups[key] == nil {
-                order.append(key)
-                groups[key] = []
-            }
-            if !groups[key, default: []].contains(where: { sameFile($0, url) }) {
-                groups[key, default: []].append(url)
-            }
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(url)
         }
         let targets = order.compactMap { groups[$0].flatMap(representative) }
         return targets.isEmpty ? .failure(.nothingToVerify) : .success(targets)
@@ -54,30 +59,43 @@ public enum FinderServiceRouting {
     /// applies the one-folder rule and the one-level folder expansion (with its notes).
     /// Only exact duplicates are dropped.
     public static func createSources(from urls: [URL]) -> Result<[URL], Rejection> {
-        var sources: [URL] = []
-        for url in urls where !sources.contains(where: { sameFile($0, url) }) {
-            sources.append(url)
-        }
-        return sources.isEmpty ? .failure(.noFiles) : .success(sources)
+        if let rejection = sizeRejection(urls) { return .failure(rejection) }
+        return .success(unique(urls))
     }
 
-    /// File URLs from the plain values a services pasteboard carries: `public.file-url`
-    /// strings (one per item) and the legacy `NSFilenamesPboardType` path list. File URLs
-    /// win when both are present (Finder writes both for the same selection); anything that
-    /// is not a file URL is ignored.
-    public static func fileURLs(fileURLStrings: [String], legacyPaths: [String]) -> [URL] {
-        var urls: [URL] = fileURLStrings.compactMap { string in
-            guard let url = URL(string: string), url.isFileURL else { return nil }
-            return url
+    /// The selection's file URLs, from the URLs read off a services pasteboard (Finder writes
+    /// one `public.file-url` item per selected item) with the legacy `NSFilenamesPboardType`
+    /// path list as a fallback when no URL could be read. File-reference URLs
+    /// (`file:///.file/id=…`) are resolved to path URLs first — the routing goes by names and
+    /// extensions, which a reference URL does not carry. Non-file URLs, unresolvable
+    /// references and duplicates are dropped.
+    public static func fileURLs(_ urls: [URL], legacyPaths: [String]) -> [URL] {
+        var resolved = urls.compactMap(pathURL)
+        if resolved.isEmpty {
+            resolved = legacyPaths.filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0) }
         }
-        if urls.isEmpty {
-            urls = legacyPaths.filter { $0.hasPrefix("/") }.map { URL(fileURLWithPath: $0) }
-        }
-        var unique: [URL] = []
-        for url in urls where !unique.contains(where: { sameFile($0, url) }) {
-            unique.append(url)
-        }
-        return unique
+        return unique(resolved)
+    }
+
+    /// A path-based file URL for `url`: itself, or a file-reference URL's current path; nil
+    /// for non-file URLs and references whose file is gone.
+    static func pathURL(_ url: URL) -> URL? {
+        guard url.isFileURL else { return nil }
+        let nsURL = url as NSURL
+        guard nsURL.isFileReferenceURL() else { return url }
+        return nsURL.filePathURL
+    }
+
+    private static func sizeRejection(_ urls: [URL]) -> Rejection? {
+        if urls.isEmpty { return .noFiles }
+        if urls.count > maxItems { return .tooManyItems(urls.count) }
+        return nil
+    }
+
+    /// Order-preserving de-duplication by standardized path, computed once per URL.
+    private static func unique(_ urls: [URL]) -> [URL] {
+        var seen: Set<String> = []
+        return urls.filter { seen.insert($0.standardizedFileURL.path).inserted }
     }
 
     public static func isDirectory(_ url: URL) -> Bool {
@@ -159,9 +177,5 @@ public enum FinderServiceRouting {
         }
         if ext == "par" || ext == "rar" { return Rank(tier: 0, number: 0, name: name) }
         return Rank(tier: 1, number: Int(ext.dropFirst()) ?? .max, name: name)
-    }
-
-    private static func sameFile(_ lhs: URL, _ rhs: URL) -> Bool {
-        lhs.standardizedFileURL.path == rhs.standardizedFileURL.path
     }
 }
