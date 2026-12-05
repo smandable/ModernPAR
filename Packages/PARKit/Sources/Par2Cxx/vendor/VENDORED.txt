@@ -126,6 +126,13 @@ applied to 1.5.0 without conflicts.
    one-thread run always did. Regression test:
    EnginePatchRegressionTests.twoMembersNamingOneFileAreReportedAsADuplicateEveryTime.
 
+10. src/par2repairer.cpp LoadPacketsFromExtraFiles + VerifyExtraFiles — an extra file counts as
+   a PAR2 file (packet-loaded, not scanned for data) when its own NAME contains ".par2"/".PAR2"
+   (NameContainsPar2). Upstream searched the whole path, so in a folder whose name contains
+   ".par2" every data file was skipped by the scan and renamed or misplaced data was never
+   found: a recoverable set read as unrecoverable. Regression test:
+   EnginePatchRegressionTests.renamedDataIsFoundInAFolderWhoseNameContainsPar2.
+
 Success-path behavior is unchanged by all patches.
 
 SHIM-SIDE MITIGATION (not a patch to this tree; re-check it on every bump):
