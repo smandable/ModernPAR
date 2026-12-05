@@ -117,11 +117,12 @@ public final class HelperProcessEngine: PAR2Engine, Sendable {
         // callbacks can still be mid-emit when the run ends, and yields into an already
         // finished stream are silently dropped (the verdict lines arrive last).
         let drained = DispatchGroup()
-        let readers: [(Pipe, LineSplitter)] = [
-            (stdout, LineSplitter { bridge.handle($0, isError: false) }),
-            (stderr, LineSplitter { bridge.handle($0, isError: true) }),
+        let router = HelperOutputRouter(bridge: bridge)
+        let readers: [(Pipe, LineSplitter, () -> Void)] = [
+            (stdout, LineSplitter(emit: router.stdoutLine), router.stdoutEnded),
+            (stderr, LineSplitter(emit: router.stderrLine), {}),
         ]
-        for (pipe, splitter) in readers {
+        for (pipe, splitter, ended) in readers {
             drained.enter()
             DispatchQueue.global(qos: .userInitiated).async {
                 let handle = pipe.fileHandleForReading
@@ -131,6 +132,7 @@ public final class HelperProcessEngine: PAR2Engine, Sendable {
                     splitter.consume(data)
                 }
                 splitter.finish()
+                ended()
                 drained.leave()
             }
         }
@@ -181,6 +183,45 @@ public final class HelperProcessEngine: PAR2Engine, Sendable {
             wasCancelled: false,
             bridge: bridge,
             continuation: continuation)
+    }
+}
+
+/// Feeds the helper's two output streams to one parser in an order it can rely on. stdout and
+/// stderr are drained on separate threads, so a stderr verdict ("Repair Failed.", printed after
+/// the post-repair re-verify) could overtake the stdout lines it follows and settle nothing,
+/// leaving those files "checking" with no count. stderr lines are therefore held until stdout
+/// has ended; the parser acts on no stderr line before then.
+final class HelperOutputRouter: @unchecked Sendable {
+    private let lock = NSLock()
+    private let bridge: LineBridge
+    private var stdoutOpen = true
+    private var heldErrors: [String] = []
+
+    init(bridge: LineBridge) {
+        self.bridge = bridge
+    }
+
+    func stdoutLine(_ line: String) {
+        bridge.handle(line, isError: false)
+    }
+
+    func stderrLine(_ line: String) {
+        lock.lock()
+        defer { lock.unlock() }
+        if stdoutOpen {
+            heldErrors.append(line)
+        } else {
+            bridge.handle(line, isError: true)
+        }
+    }
+
+    /// stdout reached EOF: deliver the held stderr lines, then pass later ones straight on.
+    func stdoutEnded() {
+        lock.lock()
+        defer { lock.unlock() }
+        stdoutOpen = false
+        for line in heldErrors { bridge.handle(line, isError: true) }
+        heldErrors.removeAll()
     }
 }
 

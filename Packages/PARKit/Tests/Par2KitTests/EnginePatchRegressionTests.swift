@@ -392,4 +392,33 @@ struct EnginePatchRegressionTests {
         let extras = EngineRunSupport.extraFiles(near: dir.appendingPathComponent("set.par2"))
         #expect(extras.map(\.lastPathComponent) == ["plain.bin"])
     }
+
+    // MARK: - Helper engine output ordering
+
+    @Test func helperStderrVerdictWaitsForTheStdoutLinesBeforeIt() async throws {
+        // The helper's stdout and stderr are read on separate threads. "Repair Failed." (stderr)
+        // could be handled before the re-verify's damaged line (stdout) it follows: it settled
+        // nothing, and the late line then left the file "checking" with no count.
+        let id = UUID()
+        let (stream, continuation) = AsyncStream<EngineEvent>.makeStream()
+        let bridge = LineBridge(
+            parser: TurboOutputParser(
+                fileIDsByName: ["a.bin": id], blockCounts: [id: 10], repairsAutomatically: true),
+            continuation: continuation)
+        let router = HelperOutputRouter(bridge: bridge)
+        router.stdoutLine("Target: \"a.bin\" - damaged. Found 4 of 10 data blocks.")
+        router.stdoutLine("You have 4 out of 10 data blocks available.")
+        router.stdoutLine("Repair is possible.")
+        router.stdoutLine("Verifying repaired files:")
+        router.stderrLine("Repair Failed.")  // arrives first on its own thread
+        router.stdoutLine("Target: \"a.bin\" - damaged. Found 7 of 10 data blocks.")
+        router.stdoutEnded()
+        continuation.finish()
+
+        var status: FileStatus?
+        for await case .fileStatusChanged(let changed, let new) in stream where changed == id {
+            status = new
+        }
+        #expect(status == .unrecoverableCorrupt)
+    }
 }
