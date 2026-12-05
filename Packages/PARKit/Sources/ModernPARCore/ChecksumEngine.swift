@@ -74,13 +74,22 @@ public struct ChecksumTally: Sendable, Hashable {
 /// before every chunk.
 public final class ChecksumEngine: PAR2Engine, Sendable {
     let chunkSize: Int
+    /// Called on the engine queue after each chunk is hashed, before the cancel flag is
+    /// checked again, with the run's flag. Tests hold a run part-way through a file with it.
+    let chunkHook: (@Sendable (ChecksumCancelToken) -> Void)?
 
-    public init() { self.chunkSize = 1 << 20 }
+    public init() {
+        chunkSize = 1 << 20
+        chunkHook = nil
+    }
 
     /// Tests use a small chunk to see a file part-way through.
-    init(chunkSize: Int) { self.chunkSize = max(1, chunkSize) }
+    init(chunkSize: Int, chunkHook: (@Sendable (ChecksumCancelToken) -> Void)? = nil) {
+        self.chunkSize = max(1, chunkSize)
+        self.chunkHook = chunkHook
+    }
 
-    private static let queue = DispatchQueue(
+    static let queue = DispatchQueue(
         label: "org.modernpar.checksum-engine", qos: .userInitiated)
 
     /// Per-file problem lines in the log stop here; the status line and the rows carry
@@ -89,13 +98,17 @@ public final class ChecksumEngine: PAR2Engine, Sendable {
 
     public func run(_ route: SessionRoute) -> AsyncStream<EngineEvent> {
         let chunkSize = chunkSize
+        let chunkHook = chunkHook
         return AsyncStream { continuation in
             let token = ChecksumCancelToken()
             continuation.onTermination = { _ in token.cancel() }
             Self.queue.async {
                 EngineDrainRegistry.shared.enter()
                 defer { EngineDrainRegistry.shared.leave() }
-                Self.execute(route: route, token: token, chunkSize: chunkSize) {
+                Self.execute(
+                    route: route, token: token, chunkSize: chunkSize,
+                    onChunk: { _ in chunkHook?(token) }
+                ) {
                     continuation.yield($0)
                 }
                 continuation.finish()
@@ -107,7 +120,7 @@ public final class ChecksumEngine: PAR2Engine, Sendable {
 
     static func execute(
         route: SessionRoute, token: ChecksumCancelToken, chunkSize: Int,
-        emit: (EngineEvent) -> Void
+        onChunk: (Int) -> Void = { _ in }, emit: (EngineEvent) -> Void
     ) {
         guard route.mode == .verifyRepair else {
             emit(.finished(.failure(.notImplemented)))
@@ -143,14 +156,14 @@ public final class ChecksumEngine: PAR2Engine, Sendable {
         }
         check(
             list, inFolder: anchor.deletingLastPathComponent(), token: token,
-            chunkSize: chunkSize, emit: emit)
+            chunkSize: chunkSize, onChunk: onChunk, emit: emit)
     }
 
     /// Checks `list` against the files in `folder`. Emits the roster, per-file statuses,
     /// progress, the verdict and `.finished`.
     static func check(
         _ list: ChecksumList, inFolder folder: URL, token: ChecksumCancelToken,
-        chunkSize: Int, emit: (EngineEvent) -> Void
+        chunkSize: Int, onChunk: (Int) -> Void = { _ in }, emit: (EngineEvent) -> Void
     ) {
         let entries = list.entries
         emit(.scanningStarted(totalFiles: entries.count))
@@ -201,6 +214,8 @@ public final class ChecksumEngine: PAR2Engine, Sendable {
         var buffer = [UInt8](repeating: 0, count: chunkSize)
         var digests: [String: ChecksumFileIO.Digest] = [:]
         var tally = ChecksumTally(linesNotUnderstood: list.skippedLines)
+        var filesRead = 0
+        var bytesRead: UInt64 = 0
         var problemLines = 0
         func problem(_ line: String) {
             problemLines += 1
@@ -232,13 +247,16 @@ public final class ChecksumEngine: PAR2Engine, Sendable {
                 if let known = digests[path] {
                     digest = known
                 } else {
+                    filesRead += 1
                     digest = ChecksumFileIO.digest(
                         ofFileAt: path, expecting: identity, format: list.format,
                         buffer: &buffer, token: token
                     ) {
+                        bytesRead &+= UInt64($0)
                         if let fraction = progress.advance(bytes: $0) {
                             emit(.overallProgress(fraction: fraction))
                         }
+                        onChunk($0)
                     }
                     if case .cancelled = digest {
                         emit(.finished(.failure(.cancelled)))
@@ -283,6 +301,11 @@ public final class ChecksumEngine: PAR2Engine, Sendable {
                 .logLine(
                     "\(lines) of the checksum file \(list.skippedLines == 1 ? "is" : "are") not a checksum entry, a comment or blank (first: line \(first)), so a listed file may not have been checked."
                 ))
+        }
+        if filesRead > 0 {
+            let bytes = ByteCountFormatter.string(
+                fromByteCount: Int64(clamping: bytesRead), countStyle: .file)
+            emit(.logLine("Read \(ChecksumList.files(filesRead)) (\(bytes))."))
         }
         emit(.overallProgress(fraction: 1))
         if tally.isClean {

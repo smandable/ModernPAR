@@ -1,5 +1,4 @@
 import Foundation
-import Observation
 import Testing
 import zlib
 
@@ -7,35 +6,24 @@ import zlib
 
 /// A checksum file opened in a set window: the session parses it, auto-checks through the
 /// same event stream as a PAR verify, words the list for checksums, and arms post-processing
-/// only when every file matched. Waits observe the session instead of a clock.
+/// only when every file matched. Waits re-check the session a bounded number of times;
+/// nothing here asserts on a clock.
 @MainActor
 struct ChecksumSessionTests {
 
-    /// Suspends until `condition` holds, re-checking on every change of what it reads.
-    private func until(_ condition: @escaping @MainActor () -> Bool) async {
-        while !condition() {
-            await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
-                let once = ResumeOnce(continuation)
-                withObservationTracking {
-                    _ = condition()
-                } onChange: {
-                    once.resume()
-                }
-                if condition() { once.resume() }
-            }
+    /// Waits until `condition` holds, re-checking it every 10 ms. The bound is a number of
+    /// checks, not a time budget the test asserts on: it only turns a run that never ends
+    /// into a recorded issue instead of a hung test run.
+    private func until(
+        checks: Int = 6_000, sourceLocation: SourceLocation = #_sourceLocation,
+        _ condition: () -> Bool
+    ) async {
+        for _ in 0..<checks {
+            if condition() { return }
+            try? await Task.sleep(for: .milliseconds(10))
         }
-    }
-
-    private final class ResumeOnce: @unchecked Sendable {
-        private let lock = NSLock()
-        private var continuation: CheckedContinuation<Void, Never>?
-        init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
-        func resume() {
-            lock.lock()
-            let pending = continuation
-            continuation = nil
-            lock.unlock()
-            pending?.resume()
+        if !condition() {
+            Issue.record("the awaited condition never held", sourceLocation: sourceLocation)
         }
     }
 
@@ -205,27 +193,84 @@ struct ChecksumSessionTests {
         #expect(session.docStatus == .checksumMismatch(ChecksumTally(damaged: 1, missing: 1)))
     }
 
-    @Test func cancellingTheCheckEndsCancelled() async throws {
+    /// Cancel through the window, against the real engine: the run is held after its first
+    /// chunk of a 64-chunk file, cancelled, then let go. Not one more chunk may be read.
+    @Test func cancellingTheCheckStopsTheEnginePartWayThroughAFile() async throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let sfv = try mixedSet(in: folder)
-        let session = OperationSession()
-        session.open(sfv, thenVerifyUsing: StallingEngine(), autoRepair: true)
-        await until {
-            session.docStatus == .checking && session.checksumList != nil && session.isBusy
+        let chunk = 4 << 10
+        let big = Data(repeating: 0xAB, count: chunk * 64)
+        try big.write(to: folder.appendingPathComponent("big.bin"))
+        let value = big.withUnsafeBytes { raw in
+            crc32(0, raw.bindMemory(to: Bytef.self).baseAddress, uInt(raw.count))
         }
+        let sfv = folder.appendingPathComponent("set.sfv")
+        try Data("big.bin \(String(format: "%08x", UInt32(value)))\n".utf8).write(to: sfv)
+
+        let gate = ChunkGate()
+        let engine = ChecksumEngine(chunkSize: chunk, chunkHook: gate.pass)
+        let session = OperationSession()
+        session.open(sfv, thenVerifyUsing: engine, autoRepair: true)
+        guard await gate.waitUntilHeld() else {
+            Issue.record("the engine never read a chunk")
+            gate.release()
+            return
+        }
+        #expect(session.isBusy)
         session.cancel()
+        // The session's cancel must reach the engine's own flag, by ending its stream.
+        await until { gate.token?.isCancelled == true }
+        gate.release()
+        await withCheckedContinuation { (done: CheckedContinuation<Void, Never>) in
+            ChecksumEngine.queue.async { done.resume() }  // the held run has returned
+        }
+
+        #expect(gate.chunks == 1, "no chunk may be read after the cancel")
         #expect(session.docStatus == .cancelled)
         #expect(session.lastRunEnd?.wasCancelled == true)
         #expect(session.postProcessReady == 0)
+        #expect(session.rows.first?.status != .ok)
     }
 
-    /// Paints the roster and then never finishes, until cancelled.
-    private struct StallingEngine: PAR2Engine {
-        func run(_ route: SessionRoute) -> AsyncStream<EngineEvent> {
-            AsyncStream { continuation in
-                continuation.yield(.scanningStarted(totalFiles: 1))
-                continuation.yield(.docStatusChanged(.checking))
+    /// Holds the engine queue inside its first chunk until released.
+    private final class ChunkGate: @unchecked Sendable {
+        private let lock = NSLock()
+        private let held = DispatchSemaphore(value: 0)
+        private let released = DispatchSemaphore(value: 0)
+        private var count = 0
+        private var seenToken: ChecksumCancelToken?
+
+        var chunks: Int {
+            lock.lock()
+            defer { lock.unlock() }
+            return count
+        }
+        var token: ChecksumCancelToken? {
+            lock.lock()
+            defer { lock.unlock() }
+            return seenToken
+        }
+
+        func pass(_ token: ChecksumCancelToken) {
+            lock.lock()
+            count += 1
+            seenToken = token
+            let first = count == 1
+            lock.unlock()
+            if first {
+                held.signal()
+                released.wait()
+            }
+        }
+
+        func release() { released.signal() }
+
+        /// Bounded like `until`: false rather than a hang when the engine never gets there.
+        func waitUntilHeld() async -> Bool {
+            await withCheckedContinuation { (reached: CheckedContinuation<Bool, Never>) in
+                DispatchQueue.global().async {
+                    reached.resume(returning: self.held.wait(timeout: .now() + 60) == .success)
+                }
             }
         }
     }
