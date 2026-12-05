@@ -52,6 +52,25 @@ bsdtar --format 7zip --options 7zip:compression=<codec> -cf ../<codec>.7z .
   never written to `/tmp`.
 - `not-a-7z.7z` — plain text with a `.7z` name.
 
+## Twin names (2026-12-05)
+
+`case-twins.7z` — made with `/usr/bin/bsdtar` (libarchive 3.7.4) from a tree whose files have
+distinct names, renamed with `-s` because a Mac disk cannot hold the twins
+side by side (`$NFC` / `$NFD` are `café.txt` in each Unicode form):
+
+```
+LC_ALL=en_US.UTF-8 bsdtar --format 7zip -cf case-twins.7z \
+  -s ',^r1.txt$,Readme.txt,' -s ',^r2.txt$,README.txt,' \
+  -s ",^c1.txt\$,$NFC," -s ",^c2.txt\$,$NFD," -s ',^n$,notes,' \
+  -s ',^d$,NOTES,' -s ',^d/,NOTES/,' -s ',^k2$,docs,' \
+  -s ',^k$,Docs,' -s ',^k/,Docs/,' r1.txt r2.txt c1.txt c2.txt n d k k2
+```
+
+Contents: `Readme.txt` ("first readme"), `README.txt` ("second readme"), the
+two café.txt ("nfc", "nfd"), a file `notes`, a folder `NOTES/` holding
+`inner.txt`, a folder `Docs/` holding `x.txt`, and a file `docs`. Names the
+disk treats as one must not replace each other in staging.
+
 ## Hand-built with `make-handbuilt-7z.py` (Python 3 standard library)
 
 bsdtar cannot write filters, non-solid archives or 7z encryption, so

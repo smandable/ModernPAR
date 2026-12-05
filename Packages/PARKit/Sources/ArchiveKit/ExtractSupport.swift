@@ -314,11 +314,11 @@ final class ExtractBridge: @unchecked Sendable {
     /// A warning-class skip (refused symlink, duplicate name, unwritable entry): reported and
     /// counted as skipped — NOT a data failure, so it never reads as "the archive is damaged"
     /// nor feeds the wrong-password heuristic.
-    func skip(_ name: String, reason: String) {
+    func skip(_ name: String, reason: String, index: Int? = nil) {
         lock.lock()
         skippedCount += 1
         lock.unlock()
-        if let id = idsByName[name] {
+        if let id = row(index: index, name: name)?.id {
             lock.lock()
             openRows.remove(id)
             lock.unlock()
