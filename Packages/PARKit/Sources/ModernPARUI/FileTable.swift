@@ -55,47 +55,8 @@ public struct FileTable: View {
         let displayed = sorter.arrange(rows, by: sortOrder.first.map { $0.with(kind: kind) })
         // Once per redraw; it touches no disk. The File menu and Space both need it.
         let canOpen = canOpenSelection(displayed)
-        Table(
-            displayed, selection: $selection, sortOrder: $sortOrder,
-            columnCustomization: $columnCustomization
-        ) {
-            // The title is drawn clear: the icon column shows only the sort indicator, while
-            // VoiceOver reads the header as "Status".
-            TableColumn(
-                Text("Status").foregroundStyle(.clear),
-                sortUsing: FileEntryComparator(.status, kind: kind)
-            ) { row in
-                StatusIconImage(icon: row.status.icon, text: row.status.statusText(in: kind))
-            }
-            // Wide enough for the header's sort indicator next to the icon.
-            .width(40)
-            .customizationID("status")
-            .disabledCustomizationBehavior(.visibility)
-
-            TableColumn("Name", sortUsing: FileEntryComparator(.name, kind: kind)) { row in
-                Text(row.name)
-            }
-            .customizationID("name")
-
-            TableColumn("Size", sortUsing: FileEntryComparator(.size, kind: kind)) { row in
-                Text(row.sizeBytes.formatted(.byteCount(style: .file)))
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-            }
-            .width(min: 80, ideal: 90)
-            .customizationID("size")
-
-            TableColumn("Blocks needed", sortUsing: FileEntryComparator(.blocksNeeded, kind: kind))
-            { row in
-                Text(row.blocksNeeded == 0 ? "—" : row.blocksNeeded.formatted())
-                    .monospacedDigit()
-                    .foregroundStyle(.secondary)
-                    // Spoken only when there is a need: "3 blocks needed", not "em dash".
-                    .accessibilityLabel(FileEntry.blocksNeededText(row.blocksNeeded))
-                    .accessibilityHidden(row.blocksNeeded == 0)
-            }
-            .width(min: 90, ideal: 100)
-            .customizationID("blocksNeeded")
+        Group {
+            table(displayed)
         }
         .accessibilityLabel(kind.listLabel)
         // Keep the clicked header's indicator when the window turns from a set into an
@@ -176,10 +137,78 @@ public struct FileTable: View {
                 ContentUnavailableView(
                     "No PAR set open",
                     systemImage: "doc.badge.gearshape",
-                    description: Text("Open a .par2 file to verify and repair, or drop one here.")
+                    description: Text(
+                        "Open a .par2 file to verify and repair, or an .sfv or .md5 file to check, or drop one here."
+                    )
                 )
             }
         }
+    }
+
+    /// The list with its columns. A checksum file has no recovery blocks to need, so its list
+    /// leaves out Blocks needed — as a second table rather than a conditional column, which
+    /// a column builder only takes from macOS 14.4.
+    @ViewBuilder
+    private func table(_ displayed: SortedRows) -> some View {
+        if kind == .checksumList {
+            Table(
+                displayed, selection: $selection, sortOrder: $sortOrder,
+                columnCustomization: $columnCustomization
+            ) {
+                columns
+            }
+        } else {
+            Table(
+                displayed, selection: $selection, sortOrder: $sortOrder,
+                columnCustomization: $columnCustomization
+            ) {
+                columns
+                blocksNeededColumn
+            }
+        }
+    }
+
+    @TableColumnBuilder<FileEntry, FileEntryComparator>
+    private var columns: some TableColumnContent<FileEntry, FileEntryComparator> {
+        // The title is drawn clear: the icon column shows only the sort indicator, while
+        // VoiceOver reads the header as "Status".
+        TableColumn(
+            Text("Status").foregroundStyle(.clear),
+            sortUsing: FileEntryComparator(.status, kind: kind)
+        ) { row in
+            StatusIconImage(icon: row.status.icon, text: row.status.statusText(in: kind))
+        }
+        // Wide enough for the header's sort indicator next to the icon.
+        .width(40)
+        .customizationID("status")
+        .disabledCustomizationBehavior(.visibility)
+
+        TableColumn("Name", sortUsing: FileEntryComparator(.name, kind: kind)) { row in
+            Text(row.name)
+        }
+        .customizationID("name")
+
+        TableColumn("Size", sortUsing: FileEntryComparator(.size, kind: kind)) { row in
+            Text(row.sizeBytes.formatted(.byteCount(style: .file)))
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+        }
+        .width(min: 80, ideal: 90)
+        .customizationID("size")
+    }
+
+    private var blocksNeededColumn: some TableColumnContent<FileEntry, FileEntryComparator> {
+        TableColumn("Blocks needed", sortUsing: FileEntryComparator(.blocksNeeded, kind: kind)) {
+            row in
+            Text(row.blocksNeeded == 0 ? "—" : row.blocksNeeded.formatted())
+                .monospacedDigit()
+                .foregroundStyle(.secondary)
+                // Spoken only when there is a need: "3 blocks needed", not "em dash".
+                .accessibilityLabel(FileEntry.blocksNeededText(row.blocksNeeded))
+                .accessibilityHidden(row.blocksNeeded == 0)
+        }
+        .width(min: 90, ideal: 100)
+        .customizationID("blocksNeeded")
     }
 
     /// The rows with these ids, in display order.

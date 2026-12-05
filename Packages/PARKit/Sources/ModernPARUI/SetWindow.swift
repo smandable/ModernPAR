@@ -59,6 +59,9 @@ public struct SetWindow: View {
             if let set = session.parSet {
                 SetHeader(set: set)
                 Divider()
+            } else if let format = session.checksumFormat, session.fileListKind == .checksumList {
+                ChecksumHeader(format: format, rows: session.rows)
+                Divider()
             }
             FileTable(
                 rows: session.rows, selection: $selection,
@@ -254,7 +257,7 @@ public struct SetWindow: View {
                 } label: {
                     Label("Open", systemImage: "folder")
                 }
-                .help("Open a .par2 / .par file or a folder containing a set")
+                .help("Open a .par2 / .par file, an .sfv / .md5 file, or a folder containing a set")
                 .disabled(session.isBusy)
 
                 Button {
@@ -286,7 +289,11 @@ public struct SetWindow: View {
                     // A set with the empty-file checksum defect gets a verify-only button:
                     // its damage report is an artifact of its own checksums, so repairing
                     // would overwrite intact files. (`Par2EmptyFileDefect`)
-                    let repairs = model.settings.autoRepair && session.emptyFileDefect == nil
+                    // A checksum file (SFV, MD5) verifies only: there is nothing to repair with.
+                    let isChecksumFile = session.checksumFormat != nil
+                    let repairs =
+                        model.settings.autoRepair && session.emptyFileDefect == nil
+                        && !isChecksumFile
                     Button {
                         session.requestVerify(using: model.par2Engine, autoRepair: repairs)
                     } label: {
@@ -294,9 +301,11 @@ public struct SetWindow: View {
                     }
                     .disabled(session.isBusy || session.anchorURL == nil)
                     .help(
-                        repairs
-                            ? "Verify the open set (repairs automatically if damage is found)"
-                            : "Verify the open set")
+                        isChecksumFile
+                            ? "Check the files against the checksum file"
+                            : repairs
+                                ? "Verify the open set (repairs automatically if damage is found)"
+                                : "Verify the open set")
                 }
             }
         }

@@ -34,6 +34,21 @@ public struct HelpView: View {
                     """)
 
                 section(
+                    "Checking SFV and MD5 files",
+                    """
+                    Open an .sfv or .md5 checksum file the same ways you open a PAR set — \
+                    ⌘O, a drop, a double-click (ModernPAR is offered under Open With), the \
+                    Finder service, or a folder that holds one and no PAR set. ModernPAR \
+                    reads every file the checksum file lists in its folder and marks each \
+                    one OK, bad checksum, or missing. A checksum file has no recovery data, \
+                    so nothing can be repaired: Verify checks again. When every file is \
+                    correct, post-processing runs just as after a clean PAR verify, so an \
+                    .sfv beside a RAR set can go straight on to extraction. Names that lead \
+                    outside the checksum file's folder are listed but never read, and a \
+                    name that is not valid UTF-8 is read as Windows-1252.
+                    """)
+
+                section(
                     "Folder access (the one-time prompt)",
                     """
                     ModernPAR is sandboxed, so macOS lets it read and write only the \

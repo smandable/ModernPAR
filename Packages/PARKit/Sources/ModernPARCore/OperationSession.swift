@@ -22,6 +22,13 @@ public final class OperationSession {
     /// member, so its stored checksums are shifted. The window explains it and offers no
     /// repair; `startVerify` refuses one whatever the caller asks for.
     public var emptyFileDefect: Par2EmptyFileDefect? { parSet?.emptyFileDefect }
+    /// Set when the opened document is a checksum file (`.sfv`, `.md5`) rather than a PAR
+    /// set — even when it turned out unusable, so the window keeps its checksum wording.
+    /// Such a window verifies only: `parSet` stays nil, so nothing here can repair, and
+    /// `AutoDeletePnn` never sweeps the checksum file.
+    public private(set) var checksumFormat: ChecksumFormat?
+    /// The parsed checksum file powering the header, when it was usable.
+    public private(set) var checksumList: ChecksumList?
     /// Set when an auto-verify wants to run but engine I/O needs a folder grant the session
     /// doesn't have — the UI presents the one-time powerbox panel and calls
     /// `folderGrantResolved`/`folderGrantDeclined`. (ROADMAP Phase 3)
@@ -103,10 +110,11 @@ public final class OperationSession {
     private var runKind: RunKind = .verifyRepair
 
     /// What the file list holds: an archive's entries once the window opened or chained into
-    /// an archive (the extractors list entries with their own status meanings), otherwise the
-    /// recovery set's files.
+    /// an archive (the extractors list entries with their own status meanings), the files a
+    /// checksum file lists, otherwise the recovery set's files.
     public var fileListKind: FileListKind {
-        anchorIsArchive || runKind == .extract ? .archive : .recoverySet
+        if anchorIsArchive || runKind == .extract { return .archive }
+        return checksumFormat != nil ? .checksumList : .recoverySet
     }
 
     /// Fast id → index map kept in sync with `rows` so batch application stays O(events), not O(n²).
@@ -613,6 +621,8 @@ public final class OperationSession {
                 url: url, anchor: anchor, includingSubfolders: includingSubfolders)
             guard let self, !Task.isCancelled else { return }
             self.parSet = outcome.parSet
+            self.checksumFormat = outcome.checksumFormat
+            self.checksumList = outcome.checksumList
             self.openedURL = url
             self.anchorURL = outcome.anchorURL
             self.anchorIsArchive = false
@@ -639,7 +649,11 @@ public final class OperationSession {
             // Both kinds auto-verify now — PAR1 runs through the native engine (Phase 8).
             // A set with the empty-file checksum defect is the one exception: it opens
             // read-only, because its verdict would be wrong and auto-repair would act on it.
-            if let engine, outcome.parSet != nil, outcome.parSet?.emptyFileDefect == nil {
+            // A usable checksum file auto-checks the same way.
+            let runnable =
+                (outcome.parSet != nil && outcome.parSet?.emptyFileDefect == nil)
+                || outcome.checksumList != nil
+            if let engine, runnable {
                 if self.needsFolderGrant {
                     // The UI presents the one-time "grant this folder" powerbox panel.
                     self.pendingGrantAction = .verify(autoRepair: autoRepair)
@@ -703,6 +717,8 @@ public final class OperationSession {
 
     private struct ParseOutcome: Sendable {
         var parSet: ParSet?
+        var checksumFormat: ChecksumFormat?
+        var checksumList: ChecksumList?
         var anchorURL: URL?
         var rows: [FileEntry] = []
         var docStatus: DocStatus = .waitingToStart
@@ -745,6 +761,23 @@ public final class OperationSession {
                 return outcome
             }
             outcome.anchorURL = anchor
+            if let format = ChecksumFormat(url: anchor) {
+                outcome.checksumFormat = format
+                do {
+                    let list = try ChecksumFileParser.load(anchor)
+                    outcome.checksumList = list
+                    outcome.rows = list.entries.map { FileEntry(id: $0.id, name: $0.name) }
+                    outcome.logLines = list.logLines(fileName: anchor.lastPathComponent)
+                    outcome.docStatus = .waitingToStart
+                } catch {
+                    let reason =
+                        (error as? ChecksumFileError)
+                        ?? .unreadable(error.localizedDescription)
+                    outcome.docStatus = .notChecksumFile
+                    outcome.logLines = [reason.message(fileName: anchor.lastPathComponent)]
+                }
+                return outcome
+            }
             if anchor.pathExtension.lowercased() == "par2" {
                 let set = try Par2Parser.loadSet(anchor: anchor)
                 let parSet = ParSet(par2: set, anchor: anchor)
@@ -793,14 +826,16 @@ public final class OperationSession {
     }
 
     /// A dropped/opened folder anchors on the first index-looking `.par2` inside it (then any
-    /// `.par2`, then a PAR1 `.par`); a file anchors on itself when it has a PAR extension.
-    private nonisolated static func anchorFile(for url: URL) -> URL? {
+    /// `.par2`, then a PAR1 `.par`, then an `.sfv`, then an `.md5`); a file anchors on itself
+    /// when it has a PAR or checksum-file extension.
+    nonisolated static func anchorFile(for url: URL) -> URL? {
         let values = try? url.resourceValues(forKeys: [.isDirectoryKey])
         guard values?.isDirectory == true else {
             let ext = url.pathExtension.lowercased()
             let isPar1Volume =
                 ext.count == 3 && ext.first == "p" && ext.dropFirst().allSatisfy(\.isNumber)
-            return (ext == "par2" || ext == "par" || isPar1Volume) ? url : nil
+            let isChecksumFile = ChecksumFormat(fileExtension: ext) != nil
+            return (ext == "par2" || ext == "par" || isPar1Volume || isChecksumFile) ? url : nil
         }
         guard
             let entries = try? FileManager.default.contentsOfDirectory(
@@ -818,8 +853,19 @@ public final class OperationSession {
         if let any = par2s.first {
             return any
         }
-        return entries.sorted { $0.lastPathComponent < $1.lastPathComponent }
-            .first { $0.pathExtension.lowercased() == "par" }
+        let sorted = entries.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        // A PAR set protects its files; a checksum file only lists them, so it anchors a
+        // folder only when the folder holds no set. Plain files only, so a folder named
+        // `x.sfv` is not taken for one.
+        func firstFile(_ ext: String) -> URL? {
+            sorted.first {
+                $0.pathExtension.lowercased() == ext
+                    && (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile
+                        == true
+            }
+        }
+        return sorted.first { $0.pathExtension.lowercased() == "par" }
+            ?? firstFile("sfv") ?? firstFile("md5")
     }
 
     private struct Scope: Sendable {
@@ -872,6 +918,8 @@ public final class OperationSession {
         reportedLateCancel = false
         if !keepingDocument {
             parSet = nil
+            checksumFormat = nil
+            checksumList = nil
             openedURL = nil
             anchorURL = nil
             anchorIsArchive = false

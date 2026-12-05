@@ -21,7 +21,8 @@ public enum FolderGrantPanel {
     }
 }
 
-/// Open panel for PAR sets: `.par2` / `.par` files or a folder containing a set.
+/// Open panel for PAR sets: `.par2` / `.par` files, `.sfv` / `.md5` checksum files, archives,
+/// or a folder containing a set.
 @MainActor
 public enum OpenSetPanel {
     public static func present() -> URL? {
@@ -30,7 +31,7 @@ public enum OpenSetPanel {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.message =
-            "Choose a .par2 / .par file, a .rar/.zip archive, or a folder containing a set."
+            "Choose a .par2 / .par file, an .sfv / .md5 checksum file, a .rar/.zip archive, or a folder containing a set."
         panel.prompt = "Open"
         return panel.runModal() == .OK ? panel.url : nil
     }

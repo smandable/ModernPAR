@@ -70,3 +70,48 @@ public struct SetHeader: View {
             .accessibilityLabel(spoken ?? text)
     }
 }
+
+/// The facts strip for a checksum file (SFV, MD5): what it is, how many files it lists, and
+/// their total size once a check has looked them up. It carries no recovery data, which the
+/// strip says, so nobody looks for a Repair button.
+public struct ChecksumHeader: View {
+    let format: ChecksumFormat
+    let rows: [FileEntry]
+    public init(format: ChecksumFormat, rows: [FileEntry]) {
+        self.format = format
+        self.rows = rows
+    }
+
+    public var body: some View {
+        HStack(spacing: 16) {
+            fact(format.displayName, systemImage: "number")
+            fact("\(rows.count) file\(rows.count == 1 ? "" : "s")", systemImage: "doc")
+            if totalBytes > 0 {
+                let total = totalBytes.formatted(.byteCount(style: .file))
+                fact(total, systemImage: "externaldrive", spoken: "\(total) in total")
+            }
+            fact("Verify only, no recovery data", systemImage: "checkmark.shield")
+            Spacer()
+        }
+        .accessibilityElement(children: .combine)
+        .font(.callout)
+        .foregroundStyle(.secondary)
+        .padding(.horizontal, 12)
+        .frame(height: 30)
+        .background(.bar)
+    }
+
+    private var totalBytes: UInt64 {
+        rows.reduce(UInt64(0)) { sum, file in
+            let (next, overflow) = sum.addingReportingOverflow(file.sizeBytes)
+            return overflow ? UInt64.max : next
+        }
+    }
+
+    private func fact(_ text: String, systemImage: String, spoken: String? = nil) -> some View {
+        Label(text, systemImage: systemImage)
+            .labelStyle(.titleAndIcon)
+            .lineLimit(1)
+            .accessibilityLabel(spoken ?? text)
+    }
+}

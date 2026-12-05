@@ -71,6 +71,32 @@
 				<string>com.rarlab.rar-archive</string>
 			</array>
 		</dict>
+		<!-- Checksum files: ModernPAR checks them but is only an alternate handler, offered
+		     under Open With without taking the type over from a text editor or checksum app. -->
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>SFV Checksum File</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>dev.modernpar.sfv-checksum</string>
+			</array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>MD5 Checksum File</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>dev.modernpar.md5-checksum</string>
+			</array>
+		</dict>
 	</array>
 
 	<key>UTImportedTypeDeclarations</key>
@@ -109,6 +135,42 @@
 				</array>
 			</dict>
 		</dict>
+		<!-- macOS declares no type for .sfv or .md5 (both resolve to dynamic types), so they
+		     are imported here as plain text, which keeps Quick Look and text editors working. -->
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>dev.modernpar.sfv-checksum</string>
+			<key>UTTypeDescription</key>
+			<string>SFV Checksum File</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>sfv</string>
+				</array>
+			</dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>dev.modernpar.md5-checksum</string>
+			<key>UTTypeDescription</key>
+			<string>MD5 Checksum File</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.plain-text</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>md5</string>
+				</array>
+			</dict>
+		</dict>
 	</array>
 
 	<!-- Finder integration (GitHub issue #1): two services in Finder's right-click menu
@@ -137,6 +199,8 @@
 				<string>com.rarlab.rar-archive</string>
 				<string>public.zip-archive</string>
 				<string>public.folder</string>
+				<string>dev.modernpar.sfv-checksum</string>
+				<string>dev.modernpar.md5-checksum</string>
 			</array>
 		</dict>
 		<dict>

@@ -76,13 +76,36 @@ public enum FileListSort {
     }
 
     /// Status groups for a list of `kind`. An archive listing puts entries that failed to
-    /// extract first, then skipped ones, then extracted ones, then those not reached yet.
+    /// extract first, then skipped ones, then extracted ones, then those not reached yet. A
+    /// checksum list puts damaged and missing files first, then files it could not read or
+    /// would not follow, then correct ones, then those not checked yet.
     public static func statusRank(_ status: FileStatus, in kind: FileListKind) -> Int {
-        guard kind == .archive else { return statusRank(status) }
+        switch kind {
+        case .recoverySet: return statusRank(status)
+        case .archive: return archiveStatusRank(status)
+        case .checksumList: return checksumStatusRank(status)
+        }
+    }
+
+    private static func archiveStatusRank(_ status: FileStatus) -> Int {
         switch status {
         case .unrecoverableMissing, .unrecoverableCorrupt:
             return 0
         case .notInSet, .recoverableMissing, .recoverableCorrupt, .possibleError, .recovered,
+            .renamed:
+            return 1
+        case .ok:
+            return 2
+        case .pending, .checking:
+            return 3
+        }
+    }
+
+    private static func checksumStatusRank(_ status: FileStatus) -> Int {
+        switch status {
+        case .unrecoverableCorrupt, .unrecoverableMissing:
+            return 0
+        case .possibleError, .notInSet, .recoverableMissing, .recoverableCorrupt, .recovered,
             .renamed:
             return 1
         case .ok:
