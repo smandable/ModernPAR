@@ -150,10 +150,45 @@ struct SevenZipRoutingTests {
             ])
         #expect(updated.addingStandard7zRules() == updated)
 
-        // Without the Unzip rule they go last among the user rules.
+        // Without the Unzip rule they still go last among the user rules.
         let noUnzip = PostProcessRules(rules: [custom]).addingStandard7zRules()
         #expect(noUnzip.rules.map(\.action) == [.builtInUnrar, .builtIn7z, .builtIn7z])
         #expect(noUnzip.allRules.last?.id == PostProcessRules.builtInUnrarID)
+    }
+
+    /// The editor appends new rules after Built-in Unzip, so that is where a 7z rule written
+    /// before v1.3 sits. It must keep matching first.
+    @Test func aUserSevenZipRuleAfterUnzipKeepsWinning() {
+        let unzip = PostProcessRules.standard.rules[0]
+        let keka = PostProcessRule(
+            name: "Keka", pattern: "*.7z",
+            action: .openWithApp(appPath: "/Applications/Keka.app", appName: "Keka"))
+        let updated = PostProcessRules(rules: [unzip, keka]).addingStandard7zRules()
+        // The single-file rule is already claimed; only the split rule is new, and it is last.
+        #expect(updated.rules.map(\.id) == [unzip.id, keka.id, PostProcessRules.standard7zSplitID])
+        #expect(updated.firstMatch(in: ["Movie.7z"])?.rule.id == keka.id)
+        #expect(updated.firstMatch(in: ["Movie.7z.001"])?.rule.action == .builtIn7z)
+    }
+
+    @Test(arguments: ["*.001", "*.7z.001"])
+    func aUserSplitRuleKeepsWinning(pattern: String) {
+        let unzip = PostProcessRules.standard.rules[0]
+        let mine = PostProcessRule(name: "Splits", pattern: pattern, action: .openInFinder)
+        let updated = PostProcessRules(rules: [unzip, mine]).addingStandard7zRules()
+        #expect(updated.rules.map(\.id) == [unzip.id, mine.id, PostProcessRules.standard7zID])
+        #expect(updated.firstMatch(in: ["Movie.7z.001"])?.rule.id == mine.id)
+        #expect(updated.firstMatch(in: ["Movie.7z"])?.rule.id == PostProcessRules.standard7zID)
+    }
+
+    @Test func aRuleThatMatchesOnlySomeSevenZipNamesStillGetsTheStandardRulesAfterIt() {
+        let mine = PostProcessRule(name: "Shows", pattern: "Show*.7z", action: .openInFinder)
+        let updated = PostProcessRules(rules: [mine]).addingStandard7zRules()
+        #expect(
+            updated.rules.map(\.id) == [
+                mine.id, PostProcessRules.standard7zID, PostProcessRules.standard7zSplitID,
+            ])
+        #expect(updated.firstMatch(in: ["Show.S01.7z"])?.rule.id == mine.id)
+        #expect(updated.firstMatch(in: ["Movie.7z"])?.rule.id == PostProcessRules.standard7zID)
     }
 
     @Test func settingsAddTheSevenZipRulesOnceAndKeepADeletion() throws {
@@ -172,6 +207,18 @@ struct SevenZipRoutingTests {
         first.postProcessRules.delete(PostProcessRules.standard7zSplitID)
         let second = Settings(defaults: defaults)
         #expect(second.postProcessRules == older)
+    }
+
+    @Test func settingsKeepAUserSevenZipRuleFirst() throws {
+        let name = "7z-rules-\(UUID().uuidString)"
+        let defaults = try #require(UserDefaults(suiteName: name))
+        defer { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
+        let mine = PostProcessRule(name: "Mine", pattern: "*.7z", action: .openInFinder)
+        let older = PostProcessRules(rules: [PostProcessRules.standard.rules[0], mine])
+        defaults.set(try JSONEncoder().encode(older), forKey: Settings.Keys.rules)
+        let loaded = Settings(defaults: defaults).postProcessRules
+        #expect(loaded.firstMatch(in: ["Movie.7z"])?.rule.id == mine.id)
+        #expect(loaded.rules.last?.id == PostProcessRules.standard7zSplitID)
     }
 
     @Test func freshSettingsUseTheStandardRules() throws {
