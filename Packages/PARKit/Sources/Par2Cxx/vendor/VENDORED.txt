@@ -151,6 +151,15 @@ applied to 1.5.0 without conflicts.
    member the set does not protect. Regression test:
    EnginePatchRegressionTests.undescribedNonRecoveryMemberDoesNotFailTheVerify.
 
+14. src/par2repairer.cpp ScanDataFile + VerifyDataFile — a NON-recovery target (one patch 5
+   never allocated blocks for) whose data is another member's is a partial match, never a full
+   one, and in the whole-file check it matches only its own description. Upstream let a
+   recoverable member X adopt the non-recovery file N as its complete copy (from the scan's
+   full match, or from the whole-file loop when X has no IFSC), and RenameTargetFiles then
+   renamed N onto X's name: the non-recovery file disappeared. Its blocks still count, so a
+   repair copies them. Closes patch 5's known gap (a). Regression test:
+   EnginePatchRegressionTests.repairNeverMovesANonRecoveryFileOntoARecoverableName.
+
 Success-path behavior is unchanged by all patches.
 
 SHIM-SIDE MITIGATION (not a patch to this tree; re-check it on every bump):
