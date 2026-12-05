@@ -293,44 +293,65 @@ public final class CreateModel {
     /// relative paths added.
     @discardableResult
     public func apply(_ collected: Collected) -> [String] {
-        notes = []
+        // Linear in the files added: every set below is built once per call, the root is
+        // re-checked only when a group brings a folder not seen yet, and the observed
+        // `items` and `notes` are written once at the end (a write per group copied them).
+        var newNotes: [String] = []
         var known = Set(items.map(\.url.path))
-        var addedURLs: [URL] = []
+        var anchors = Set(items.map(\.anchor))
+        anchorsHashed += anchors.count
+        var currentRoot = anchors.isEmpty ? nil : Self.validRoot(for: anchors)
+        var newItems: [Item] = []
+        var addedPaths: Set<String> = []
         for group in collected.groups {
-            notes.append(contentsOf: group.notes)
+            newNotes.append(contentsOf: group.notes)
             if let refusal = group.refusal {
-                notes.append(refusal)
+                newNotes.append(refusal)
                 continue
             }
             guard !group.files.isEmpty else { continue }
-            let anchors = Set(items.map(\.anchor)).union([group.anchor])
-            if kind == .par1 {
-                guard anchors.count == 1 else {
-                    notes.append(
-                        "All files must be in one folder — a PAR1 set records no folders. “\(CreateRequest.displayName(of: group.source))” is in a different folder and was skipped."
-                    )
-                    continue
+            anchorsHashed += 1
+            if !anchors.contains(group.anchor) {
+                if kind == .par1 {
+                    guard anchors.isEmpty else {
+                        newNotes.append(
+                            "All files must be in one folder — a PAR1 set records no folders. “\(CreateRequest.displayName(of: group.source))” is in a different folder and was skipped."
+                        )
+                        continue
+                    }
+                } else {
+                    // Every earlier anchor lies under `currentRoot` on its disk, so the common
+                    // folder of all of them and the new one is that of these two.
+                    rootChecks += 1
+                    let candidates: Set<String> =
+                        currentRoot.map { [$0, group.anchor] } ?? [group.anchor]
+                    guard let widened = Self.validRoot(for: candidates) else {
+                        newNotes.append(
+                            "All files must be inside one common folder on the same disk — the recovery files are written there. “\(CreateRequest.displayName(of: group.source))” shares no such folder with the other files and was skipped."
+                        )
+                        continue
+                    }
+                    currentRoot = widened
                 }
-            } else {
-                guard Self.validRoot(for: anchors) != nil else {
-                    notes.append(
-                        "All files must be inside one common folder on the same disk — the recovery files are written there. “\(CreateRequest.displayName(of: group.source))” shares no such folder with the other files and was skipped."
-                    )
-                    continue
-                }
+                anchors.insert(group.anchor)
             }
             for file in group.files where known.insert(file.url.path).inserted {
-                items.append(
+                newItems.append(
                     Item(
                         url: file.url, sizeBytes: file.size ?? 0, isEmpty: file.size == 0,
                         anchor: group.anchor))
-                addedURLs.append(file.url)
+                addedPaths.insert(file.url.path)
             }
         }
+        notes = newNotes
+        if !newItems.isEmpty { items.append(contentsOf: newItems) }
         refreshRoot()
-        let added = Set(addedURLs.map(\.path))
-        return items.filter { added.contains($0.url.path) }.map(\.relativePath)
+        return items.filter { addedPaths.contains($0.url.path) }.map(\.relativePath)
     }
+
+    /// Work counters for the tests: anchors hashed into sets, and root checks, by `apply`.
+    @ObservationIgnored private(set) var anchorsHashed = 0
+    @ObservationIgnored private(set) var rootChecks = 0
 
     /// The deepest folder holding every anchor, when it is a usable root: two or more levels
     /// below `/` and on the same volume as every anchor.
