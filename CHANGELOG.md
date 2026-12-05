@@ -24,10 +24,11 @@ All notable changes to ModernPAR are documented here. The format follows
 
 ### Changed
 - "Move PAR files to the Trash after a successful repair or extraction" (Settings ▸ Basic,
-  off by default) now also clears a set's PAR files once a set that checked out fine has its
-  archive fully extracted from the set's window, as MacPAR deLuxe did
-  ([#3](https://github.com/smandable/ModernPAR/issues/3)). A set that only verifies clean
-  keeps its PAR files, and so does one whose archive was only partly extracted.
+  off by default) now also clears a set's PAR files after an extraction, as MacPAR deLuxe did
+  ([#3](https://github.com/smandable/ModernPAR/issues/3)). They go to the Trash once a
+  damaged set is restored, or once a set that checked out (or was repaired) has its whole
+  archive extracted from the set's window; a partial extraction keeps them, and so does a set
+  that only verifies clean.
 - The New PAR 2 Set window shows every option and the set summary at its default size. The
   summary stays in view below the options, and the output pane appears once a run has
   produced output.
