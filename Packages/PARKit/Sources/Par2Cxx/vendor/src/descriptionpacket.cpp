@@ -110,6 +110,15 @@ bool DescriptionPacket::Load(DiskFile *diskfile, u64 offset, PACKET_HEADER &head
     return false;
   }
 
+  // MODERNPAR PATCH (see VENDORED.txt): reject a description whose name is empty once cut at
+  // its first NUL. FileName() returns that cut name, and the filename translation indexed
+  // its first character unchecked (std::out_of_range, which aborted the CLI and failed the
+  // whole in-process run). The file is then treated as one with no description.
+  if (packet->name[0] == 0)
+  {
+    return false;
+  }
+
   return true;
 }
 
@@ -216,7 +225,7 @@ std::string DescriptionPacket::TranslateFilenameFromLocalToPar2(std::ostream &so
       serr << "        are a way for an attacker to overwrite system files." << std::endl;
     }
   }
-  if (par2_encoded_filename.at(0) == '/')
+  if (!par2_encoded_filename.empty() && par2_encoded_filename.at(0) == '/') // MODERNPAR PATCH (see VENDORED.txt)
   {
     if (noiselevel >= nlNormal)
     {
@@ -356,7 +365,7 @@ std::string DescriptionPacket::TranslateFilenameFromPar2ToLocal(std::ostream &so
 #else
   // On UNIX systems, we don't want to allow filename to start with a slash,
   // because someone could be sneakily trying to overwrite a system file.
-  if (local_filename.at(0) == '/')
+  if (!local_filename.empty() && local_filename.at(0) == '/') // MODERNPAR PATCH (see VENDORED.txt)
   {
     if (noiselevel >= nlQuiet)
     {

@@ -244,4 +244,29 @@ struct EnginePatchRegressionTests {
         #expect(result == PAR2SHIM_REPAIR_POSSIBLE)
         #expect(controller.lines.contains { $0.hasSuffix("is a match for \"b.bin\".") })
     }
+
+    // MARK: - A file description with an empty name
+
+    @Test func descriptionWithAnEmptyNameIsIgnoredInsteadOfFailingTheRun() throws {
+        // A name whose first byte is NUL reads as "" in the engine, and the filename
+        // translation indexed its first character unchecked: std::out_of_range ended the whole
+        // run (and would abort the CLI). The description is now rejected like any malformed
+        // packet, and the rest of the set is still verified.
+        let dir = try scratchDirectory("empty-name")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
+        try Par2Surgery.rewrite(folder: dir) { packet in
+            guard packet.type == Par2Surgery.fileDescType,
+                Par2Surgery.fileDesc(packet.body).name == "b.bin"
+            else { return [packet] }
+            var body = packet.body
+            body[body.startIndex + 56] = 0
+            return [Par2Surgery.Packet(type: packet.type, body: body)]
+        }
+        let controller = Controller()
+        let result = runShim(anchor: set.par, repair: false, controller: controller)
+        #expect(result == PAR2SHIM_FILE_IO_ERROR)
+        #expect(controller.lines.contains("Target: \"a.bin\" - found."))
+        #expect(!controller.lines.contains { $0.hasPrefix("engine exception") })
+    }
 }
