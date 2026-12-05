@@ -133,7 +133,8 @@ struct FileListSortTests {
 
     /// The integer fast path and the per-pair comparator are the same ordering.
     @Test func fastPathMatchesTheComparator() {
-        var generator = SystemRandomNumberGenerator()
+        // Seeded, so a failure reproduces.
+        var generator = SplitMix64(seed: 0x5EED_F11E)
         let statuses = Self.allStatuses
         let raw = (0..<400).map { i in
             FileEntry(
@@ -232,5 +233,18 @@ struct FileListSortTests {
         #expect(sorter.sortCount == 2)
         #expect(worst < .seconds(10), "\(report)")
         #expect(changed < .seconds(10), "\(report)")
+    }
+}
+
+/// A small seeded generator (SplitMix64) for reproducible test data.
+private struct SplitMix64: RandomNumberGenerator {
+    private var state: UInt64
+    init(seed: UInt64) { state = seed }
+    mutating func next() -> UInt64 {
+        state &+= 0x9E37_79B9_7F4A_7C15
+        var z = state
+        z = (z ^ (z >> 30)) &* 0xBF58_476D_1CE4_E5B9
+        z = (z ^ (z >> 27)) &* 0x94D0_49BB_1331_11EB
+        return z ^ (z >> 31)
     }
 }
