@@ -71,6 +71,16 @@ public final class OperationSession {
     /// restore followed by a chained extraction only ever trashes once. Cleared when a
     /// different document is opened.
     public private(set) var parFilesSwept = false
+    /// Whether this document's LAST verify/repair run ended green (all OK or restored, with
+    /// or without renames). Cleared when a verify starts, so a cancelled, failed or
+    /// still-damaged verify — or none at all — never counts. An extraction may only sweep
+    /// the set's par files when this holds: a set that still needs its recovery data (say
+    /// `a.zip` OK but `b.mkv` damaged, then Apply Rule on `a.zip`) must keep it.
+    public private(set) var lastVerifyEndedGreen = false
+    /// Whether the last extraction run delivered its whole payload
+    /// (`OperationSummary.payloadFullyDelivered`). A run can end `.extractedSuccessfully`
+    /// with entries skipped; its volumes are kept, and so must be the PAR set protecting them.
+    public private(set) var lastExtractionFullyDelivered = false
     /// The folder grant the last engine run used. A chained extraction replaces `openedURL`
     /// with the archive, so a set opened as a dropped FOLDER would otherwise have no scope
     /// left to trash its par files in.
@@ -165,6 +175,7 @@ public final class OperationSession {
         // (Phase 6) ending green over a roster that names the source archive must NOT
         // auto-extract the set the user just protected.
         runKind = route.mode == .verifyRepair ? .verifyRepair : .extract
+        if runKind == .verifyRepair { lastVerifyEndedGreen = false }
         setBusy(true)
         let stream = engine.run(route)
         task = Task { [weak self] in
@@ -277,6 +288,7 @@ public final class OperationSession {
         cancel()
         reset(keepingDocument: true, keepingLog: preservingHistory)
         runKind = .extract
+        lastExtractionFullyDelivered = false
         if let data = route.anchorBookmark, let resolved = try? ScopedAccess.resolve(data) {
             // Record what we're extracting for the title bar / re-runs; the extractor manages
             // its own scoped access, so balance the resolve immediately.
@@ -415,18 +427,21 @@ public final class OperationSession {
     }
 
     /// Whether the run that just ended leaves this set's par files with nothing left to do —
-    /// the `AutoDeletePnn` trigger. A RESTORE used them, and a successful extraction from the
-    /// set's window means the payload is out. A plain all-OK verify does not count: the user
-    /// may be keeping the set (the preference used to say "after a successful restore" for
-    /// that reason). An extraction counts only while the window still holds a parsed set —
-    /// an archive opened on its own has no par files to sweep. (doc-01 §5.1; Phase 7 review)
+    /// the `AutoDeletePnn` trigger. A RESTORE used them. An extraction from the set's window
+    /// counts only when all of these hold: the window still holds a parsed set (an archive
+    /// opened on its own has no par files to sweep), this document's last verify/repair
+    /// ended green (the set needs no more recovery), and the extractor delivered the WHOLE
+    /// payload (a partial run keeps its volumes, so their protection stays too). A plain
+    /// all-OK verify does not count: the user may be keeping the set. (doc-01 §5.1; GitHub
+    /// issue #3 review)
     public var parFilesAreDone: Bool {
         guard parSet != nil, !isBusy else { return false }
         switch runKind {
         case .verifyRepair:
             return docStatus == .restoredSuccessfully || docStatus == .restoredWithRenames
         case .extract:
-            return docStatus == .extractedSuccessfully
+            return docStatus == .extractedSuccessfully && lastExtractionFullyDelivered
+                && lastVerifyEndedGreen
         case .create:
             return false
         }
@@ -608,7 +623,7 @@ public final class OperationSession {
             outcome.anchorURL = anchor
             if anchor.pathExtension.lowercased() == "par2" {
                 let set = try Par2Parser.loadSet(anchor: anchor)
-                let parSet = ParSet(par2: set)
+                let parSet = ParSet(par2: set, anchor: anchor)
                 outcome.parSet = parSet
                 outcome.rows = parSet.files
                 outcome.logLines.append(
@@ -723,6 +738,8 @@ public final class OperationSession {
             anchorIsArchive = false
             parFilesSwept = false
             lastRunFolderBookmark = nil
+            lastVerifyEndedGreen = false
+            lastExtractionFullyDelivered = false
         }
     }
 
@@ -824,6 +841,21 @@ public final class OperationSession {
                 // clear in the SAME main-actor job that published the error (the post-consume
                 // setBusy(false) is a backstop that runs a suspension point later).
                 setBusy(false)
+                // What the sweep below (and any later extraction's) needs to know about how
+                // this run really ended.
+                if case .success(let summary) = result {
+                    switch runKind {
+                    case .verifyRepair:
+                        lastVerifyEndedGreen = [
+                            .allFilesOK, .allFilesOKWithRenames, .restoredSuccessfully,
+                            .restoredWithRenames,
+                        ].contains(docStatus)
+                    case .extract:
+                        lastExtractionFullyDelivered = summary.payloadFullyDelivered
+                    case .create:
+                        break
+                    }
+                }
                 // AutoDeletePnn before the post-process chain fires: a restore's par files are
                 // done with, and so are a set's once its payload extracted. Same main-actor
                 // job as the terminal status, so a window that closes on that status

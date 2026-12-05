@@ -25,9 +25,16 @@ public enum EngineEvent: Sendable {
 public struct OperationSummary: Sendable, Equatable {
     public var repaired: Int
     public var stillMissing: Int
-    public init(repaired: Int = 0, stillMissing: Int = 0) {
+    /// Extraction only: every entry of the archive was extracted and placed — nothing was
+    /// skipped (unsafe links, unsupported entries), nothing failed, and there was something to
+    /// place. A run can end `.extractedSuccessfully` without this (the volumes are then kept
+    /// so the rest can be extracted elsewhere), and `AutoDeletePnn` must not sweep the PAR set
+    /// protecting those volumes. False unless an extractor says otherwise.
+    public var payloadFullyDelivered: Bool
+    public init(repaired: Int = 0, stillMissing: Int = 0, payloadFullyDelivered: Bool = false) {
         self.repaired = repaired
         self.stillMissing = stillMissing
+        self.payloadFullyDelivered = payloadFullyDelivered
     }
 }
 

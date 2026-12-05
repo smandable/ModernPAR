@@ -267,7 +267,12 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                             ))
                     }
                     continuation.yield(.docStatusChanged(.extractedSuccessfully))
-                    continuation.yield(.finished(.success(OperationSummary())))
+                    continuation.yield(
+                        .finished(
+                            .success(
+                                OperationSummary(
+                                    payloadFullyDelivered: bridge.skipped == 0
+                                        && bridge.failed == 0))))
                 }
                 return
             case .cancelledByUser:

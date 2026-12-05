@@ -215,8 +215,15 @@ public final class ZipExtractor: ArchiveExtractor, Sendable {
                         ))
                     yieldExtractFailure(terminalError, continuation: continuation)
                 } else {
+                    // Skipped entries (unsafe links) leave the run green but PARTIAL — the
+                    // archive is still the only copy of what was skipped.
                     continuation.yield(.docStatusChanged(.extractedSuccessfully))
-                    continuation.yield(.finished(.success(OperationSummary())))
+                    continuation.yield(
+                        .finished(
+                            .success(
+                                OperationSummary(
+                                    payloadFullyDelivered: bridge.skipped == 0
+                                        && bridge.failed == 0))))
                 }
                 return
             case .cancelledByUser:

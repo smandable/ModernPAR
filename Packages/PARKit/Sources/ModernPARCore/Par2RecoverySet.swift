@@ -177,7 +177,8 @@ extension ParSet {
     /// stable row ids (a PAR2 File ID is exactly 16 bytes — a UUID). Hostile Mains can repeat a
     /// File ID, so duplicates are skipped (row ids must stay unique); files whose File
     /// Description never survived still get a placeholder row instead of vanishing.
-    public init(par2 set: Par2RecoverySet) {
+    /// `anchor` is the `.par2` that was opened, when known — it names the set's files.
+    public init(par2 set: Par2RecoverySet, anchor: URL? = nil) {
         var entries: [FileEntry] = []
         var seenIDs = Set<MD5Digest>()
         entries.reserveCapacity(set.recoveryFileIDs.count + set.nonRecoveryFileIDs.count)
@@ -210,6 +211,10 @@ extension ParSet {
             files: entries,
             parFiles: set.sourceFiles,
             setIdentifier: set.setID,
+            setIdentifierVerified: set.setIDVerified,
+            baseName: anchor.flatMap {
+                Par2VolumeName.parse(filename: $0.lastPathComponent)?.baseName
+            },
             emptyFileDefect: set.emptyFileDefect
         )
     }

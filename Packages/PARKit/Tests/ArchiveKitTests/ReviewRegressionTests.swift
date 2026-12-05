@@ -134,6 +134,27 @@ struct ReviewRegressionTests {
             !FileManager.default.fileExists(
                 atPath: out.appendingPathComponent("random_link").path))
         #expect(statusCounts(events).skipped >= 1)
+        // Green, but NOT the whole payload: the PAR sweep keys off this. (issue #3 review)
+        #expect(deliveredEverything(events) == false)
+    }
+
+    // The PAR-file sweep (AutoDeletePnn) needs to know a green run delivered EVERYTHING —
+    // a skipped entry keeps the volumes, and so must keep their PAR set. (issue #3 review)
+    @Test func aCleanExtractionReportsTheWholePayloadDelivered() async throws {
+        let folder = try stage(["rar3-subdirs.rar"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let events = try await runExtract(anchor: "rar3-subdirs.rar", in: folder)
+        #expect(succeeded(events), "got \(String(describing: finalError(events)))")
+        #expect(deliveredEverything(events) == true)
+    }
+
+    private func deliveredEverything(_ events: [EngineEvent]) -> Bool? {
+        for event in events.reversed() {
+            if case .finished(.success(let summary)) = event {
+                return summary.payloadFullyDelivered
+            }
+        }
+        return nil
     }
 
     // Finding: vendor patch 1 must not mask GENUINE RAR3 header corruption.
