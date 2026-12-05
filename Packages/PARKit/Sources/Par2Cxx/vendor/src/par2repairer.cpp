@@ -1254,6 +1254,7 @@ bool Par2Repairer::VerifySourceFiles(const std::string& basepath, std::vector<st
   MTProgressMeter<u64> progress(sout, "Scanning: ", mttotalsize, output_lock);
 
   std::mutex dfm_lock, xfiles_lock;
+  std::set<std::string> claimedfiles; // MODERNPAR PATCH (see below); guarded by dfm_lock
   
   // Start verifying the files
   foreach_parallel<Par2RepairerSourceFile*>(sortedfiles, Par2Repairer::GetFileThreads(), [&, this](Par2RepairerSourceFile* const& sortedfile) {
@@ -1292,8 +1293,12 @@ bool Par2Repairer::VerifySourceFiles(const std::string& basepath, std::vector<st
     }
 
     // Check to see if we have already used this file
+    // MODERNPAR PATCH (see VENDORED.txt): check and claim the name under ONE hold of the
+    // lock. Upstream checked diskFileMap here and inserted much later (after Open), so two
+    // file threads given members with the same target name could both pass the check and
+    // verify one file into two members (the losing Insert's assert is compiled out).
     dfm_lock.lock();
-    bool b = diskFileMap.Find(file) != 0;
+    bool b = diskFileMap.Find(file) != 0 || !claimedfiles.insert(file).second;
     dfm_lock.unlock();
     if (b)
     {
@@ -1364,6 +1369,7 @@ bool Par2Repairer::VerifyExtraFiles(const std::vector<std::string> &extrafiles, 
     MTProgressMeter<u64> progress(sout, "Scanning: ", mttotalextrasize, output_lock);
 
     std::mutex dfm_lock;
+    std::set<std::string> claimedfiles; // MODERNPAR PATCH (see below); guarded by dfm_lock
     foreach_parallel<std::string>(extrafiles, Par2Repairer::GetFileThreads(), [&, this](const std::string& extrafile) {
       std::string filename = extrafile;
 
@@ -1374,8 +1380,10 @@ bool Par2Repairer::VerifyExtraFiles(const std::vector<std::string> &extrafiles, 
         filename = DiskFile::GetCanonicalPathname(filename);
 
         // Has this file already been dealt with
+        // MODERNPAR PATCH (see VENDORED.txt): check and claim under one hold of the lock, as
+        // in VerifySourceFiles, so one path listed twice is never scanned by two threads.
         dfm_lock.lock();
-        bool b = diskFileMap.Find(filename) == 0;
+        bool b = diskFileMap.Find(filename) == 0 && claimedfiles.insert(filename).second;
         dfm_lock.unlock();
         if (b)
         {

@@ -193,4 +193,32 @@ struct EnginePatchRegressionTests {
         #expect(try Data(contentsOf: set.files[0]) == damaged)
         #expect(!FileManager.default.fileExists(atPath: set.files[0].path + ".1"))
     }
+
+    // MARK: - Two set members that name the same file
+
+    @Test func twoMembersNamingOneFileAreReportedAsADuplicateEveryTime() throws {
+        // Two FileDesc packets with different IDs but the same name make two set members
+        // whose target is one file. The duplicate check and the claim on the file were taken
+        // under separate holds of one lock, so both file threads could pass the check and
+        // verify the same file into two members. Sequential runs always reported the second
+        // as a duplicate; parallel ones must do the same.
+        let dir = try scratchDirectory("dup-name")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
+        try Par2Surgery.rewrite(folder: dir) { packet in
+            guard packet.type == Par2Surgery.fileDescType,
+                Par2Surgery.fileDesc(packet.body).name == "b.bin"
+            else { return [packet] }
+            var body = packet.body
+            body.replaceSubrange(56..<61, with: Data("a.bin".utf8))
+            return [Par2Surgery.Packet(type: packet.type, body: body)]
+        }
+        try FileManager.default.removeItem(at: set.files[1])
+        for _ in 0..<20 {
+            let controller = Controller()
+            #expect(runShim(anchor: set.par, repair: false, controller: controller) != nil)
+            let duplicates = controller.lines.filter { $0.hasSuffix("a.bin is a duplicate.") }
+            #expect(duplicates.count == 1, "\(controller.lines)")
+        }
+    }
 }
