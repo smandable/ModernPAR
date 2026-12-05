@@ -33,62 +33,107 @@ public enum FolderAccessStore {
     }
 }
 
-/// Bridges Finder open-with / dock-drop URLs — and the Finder services' selections — from
-/// AppKit (App target delegate, `FinderServicesProvider`) to the SwiftUI layer (package):
-/// events can arrive before any view exists at cold launch, so URLs buffer until a window
-/// installs the handler. (ROADMAP Phase 3; GitHub issue #1)
+/// Routes opened files from AppKit and SwiftUI entry points — the set window's `onOpenURL`,
+/// the app delegate's `application(_:open:)`, and the Finder services — to a live window.
+///
+/// Each set window registers a `Claimant` while it is on screen and unregisters when it goes
+/// away; deliveries go to the most recently registered LIVE claimant. With none (cold launch
+/// before the first window appears, or every window closed) requests buffer until one
+/// registers. Handler ownership follows window lifetime: a closed window can never claim an
+/// open, run a set headless, or call a dead `openWindow`. (ROADMAP Phase 3; GitHub issue #1)
+@MainActor
+public final class OpenFilesRouter {
+    /// One window's handlers.
+    public struct Claimant {
+        /// Files to open (verify/repair or extract), from Finder open-with, a dock drop, or the
+        /// "Verify or Extract" service.
+        public let open: ([URL]) -> Void
+        /// Files to stage in a PAR2 create window ("Create PAR2 Set" service). One delivery
+        /// is one selection.
+        public let create: ([URL]) -> Void
+
+        public init(open: @escaping ([URL]) -> Void, create: @escaping ([URL]) -> Void) {
+            self.open = open
+            self.create = create
+        }
+    }
+
+    /// Identifies one registration; only its owner can remove it.
+    public struct Token: Hashable, Sendable {
+        let id = UUID()
+    }
+
+    private var live: [(token: Token, claimant: Claimant)] = []
+    private var pendingOpens: [URL] = []
+    private var pendingCreates: [[URL]] = []
+
+    public init() {}
+
+    /// Whether any window is registered to receive requests right now.
+    public var hasLiveClaimant: Bool { !live.isEmpty }
+
+    /// Registers a window (it becomes the current receiver) and hands it anything buffered.
+    public func register(_ claimant: Claimant) -> Token {
+        let token = Token()
+        live.append((token, claimant))
+        if !pendingOpens.isEmpty {
+            let urls = pendingOpens
+            pendingOpens = []
+            claimant.open(urls)
+        }
+        let creates = pendingCreates
+        pendingCreates = []
+        for urls in creates { claimant.create(urls) }
+        return token
+    }
+
+    /// Removes exactly this registration (a no-op if it is already gone); the previously
+    /// registered live window, if any, becomes the receiver again.
+    public func unregister(_ token: Token) {
+        live.removeAll { $0.token == token }
+    }
+
+    /// Fed from the set window's `onOpenURL` (SwiftUI hands it the first URL of an open
+    /// event), the app delegate's `application(_:open:)` (the remaining URLs — often none),
+    /// and the "Verify or Extract" service. Only file URLs pass; an empty delivery is a no-op.
+    public func deliver(_ urls: [URL]) {
+        let files = urls.filter(\.isFileURL)
+        guard !files.isEmpty else { return }
+        if let current = live.last?.claimant {
+            current.open(files)
+        } else {
+            pendingOpens.append(contentsOf: files)
+        }
+    }
+
+    /// A "Create PAR2 Set" selection; same routing and buffering as `deliver`.
+    public func deliverCreate(_ urls: [URL]) {
+        let files = urls.filter(\.isFileURL)
+        guard !files.isEmpty else { return }
+        if let current = live.last?.claimant {
+            current.create(files)
+        } else {
+            pendingCreates.append(files)
+        }
+    }
+}
+
+/// The app's single `OpenFilesRouter`.
 @MainActor
 public enum OpenFilesBroker {
-    private static var handler: (([URL]) -> Void)?
-    private static var pendingURLs: [URL] = []
+    public static let shared = OpenFilesRouter()
 
-    public static func installHandler(_ newHandler: @escaping ([URL]) -> Void) {
-        handler = newHandler
-        if !pendingURLs.isEmpty {
-            let urls = pendingURLs
-            pendingURLs = []
-            newHandler(urls)
-        }
+    public static func register(_ claimant: OpenFilesRouter.Claimant) -> OpenFilesRouter.Token {
+        shared.register(claimant)
     }
 
-    /// Fed from two places: the set window's `onOpenURL` (SwiftUI hands it the first URL of
-    /// an open event) and the app delegate's `application(_:open:)`, which then receives only
-    /// the remaining URLs — often none. An empty delivery is a no-op.
-    public static func deliver(_ urls: [URL]) {
-        guard !urls.isEmpty else { return }
-        if let handler {
-            handler(urls)
-        } else {
-            pendingURLs.append(contentsOf: urls)
-        }
-    }
+    public static func unregister(_ token: OpenFilesRouter.Token) { shared.unregister(token) }
+    public static func deliver(_ urls: [URL]) { shared.deliver(urls) }
+    public static func deliverCreate(_ urls: [URL]) { shared.deliverCreate(urls) }
 
-    /// Whether a window has installed the handlers yet. False only between launch and the
-    /// first window appearing — and for good when the app was launched by a Finder service,
-    /// which (unlike an open-with launch) creates no window by itself.
-    public static var hasHandler: Bool { handler != nil }
-
-    // MARK: Create requests (Finder service "Create PAR2 Set with ModernPAR")
-
-    private static var createHandler: (([URL]) -> Void)?
-    private static var pendingCreates: [[URL]] = []
-
-    /// Same buffering contract as `installHandler`, for files to stage in a new PAR2 create
-    /// window. Each delivery is one selection and becomes one window.
-    public static func installCreateHandler(_ newHandler: @escaping ([URL]) -> Void) {
-        createHandler = newHandler
-        let pending = pendingCreates
-        pendingCreates = []
-        for urls in pending { newHandler(urls) }
-    }
-
-    public static func deliverCreate(_ urls: [URL]) {
-        if let createHandler {
-            createHandler(urls)
-        } else {
-            pendingCreates.append(urls)
-        }
-    }
+    /// False before the first window appears and whenever every window is closed — including
+    /// for good after a Finder service launched the app, which creates no window by itself.
+    public static var hasLiveClaimant: Bool { shared.hasLiveClaimant }
 }
 
 /// Tracks in-flight operations app-wide so quit can be blocked while work is running

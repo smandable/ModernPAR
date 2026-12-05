@@ -19,6 +19,10 @@ public struct SetWindow: View {
     /// This window's place in the one-by-one multi-open queue (nil when processing
     /// simultaneously or the window wasn't a fresh auto-run). (doc-01 §5.6)
     @State private var queueTicket: MultiOpenQueue.Ticket?
+    /// A Finder-opened URL this pristine window claimed but has not opened yet (its queue
+    /// ticket is still waiting behind another window's run). Set synchronously at claim
+    /// time, so the window stops looking pristine before the next delivery arrives.
+    @State private var claimedURL: URL?
     /// Table selection — powers Edit ▸ Copy (file names) and Select All Non-OK.
     @State private var selection: Set<UUID> = []
 
@@ -37,9 +41,9 @@ public struct SetWindow: View {
             )
             .environment(model)
             .background(
+                // Never claims an open into itself: every opened URL gets its own window.
                 OpenFilesClaimant(
-                    model: model, session: session, route: route,
-                    openFirst: { openWindow(value: model.makeRoute(opening: $0)) }))
+                    model: model, route: route, canClaim: { false }, openFirst: { _ in }))
         } else {
             verifyExtractBody
         }
@@ -254,8 +258,15 @@ public struct SetWindow: View {
         }
         .background(
             OpenFilesClaimant(
-                model: model, session: session, route: route,
+                model: model, route: route, canClaim: { canClaimOpen },
                 openFirst: { claimFirstOpen($0) }))
+    }
+
+    /// Whether this window may take a Finder-opened URL into itself: it was opened empty (no
+    /// route payload), shows nothing, runs nothing, and has not already claimed a URL.
+    private var canClaimOpen: Bool {
+        route?.anchorBookmark == nil && route?.folderBookmark == nil && claimedURL == nil
+            && session.parSet == nil && session.anchorURL == nil && !session.isBusy
     }
 
     /// A pristine window claiming the first Finder-opened URL takes a queue ticket like any
@@ -266,11 +277,17 @@ public struct SetWindow: View {
         if model.settings.simultaneousProcessing {
             openUserInitiated(url)
         } else {
-            _ = model.openQueue.enqueue { ticket in
+            claimedURL = url
+            // Keep the ticket while it is still queued, so closing or taking over the window
+            // withdraws it instead of leaving it to fire against a window that is gone.
+            queueTicket = model.openQueue.enqueue { ticket in
                 queueTicket = ticket
-                // The window may have been taken over while the claim waited its turn.
+                claimedURL = nil
+                // Taken over while the claim waited its turn: the URL gets its own window
+                // rather than being dropped.
                 guard session.parSet == nil, session.anchorURL == nil, !session.isBusy else {
                     releaseQueueTicket()
+                    openWindow(value: model.makeRoute(opening: url))
                     return
                 }
                 performOpen(url)
@@ -307,6 +324,11 @@ public struct SetWindow: View {
         // fire later and cancel this run, and drop a stale auto-close from prior content.
         // (Phase 7 review)
         releaseQueueTicket()
+        // A Finder-opened URL still waiting for this window moves to a window of its own.
+        if let claimed = claimedURL {
+            claimedURL = nil
+            openWindow(value: model.makeRoute(opening: claimed))
+        }
         closeWhenExtracted = false
         performOpen(url)
     }
@@ -376,7 +398,9 @@ public struct SetWindow: View {
             if model.settings.simultaneousProcessing {
                 startFreshRun(url, mode: mode, autoRepair: autoRepair)
             } else {
-                _ = model.openQueue.enqueue { ticket in
+                // Kept while queued so closing the window withdraws the auto-run (an unheld
+                // ticket would fire later against the closed window's session).
+                queueTicket = model.openQueue.enqueue { ticket in
                     queueTicket = ticket
                     // Re-check at FIRE time: the window sat idle while queued, and the user
                     // may have dropped/opened something into it — the delayed auto-run must
@@ -525,53 +549,67 @@ public struct SetWindow: View {
     }
 }
 
-/// Installs the Finder open-with / dock-drop handler. The most recently appeared window owns
-/// it; a pristine window (nothing open, no route payload) claims the first URL itself so a
-/// cold launch via double-click doesn't leave an extra empty window behind.
+/// Registers this window with `OpenFilesBroker` for as long as it is on screen. The most
+/// recently appeared live window receives Finder open-with / dock-drop URLs and Finder
+/// service requests; a pristine window claims the first opened URL itself, so a cold launch
+/// via double-click doesn't leave an extra empty window behind. A closed window unregisters,
+/// so it can never claim an open or open windows from a dead scene.
 struct OpenFilesClaimant: View {
     @Environment(\.openWindow) private var openWindow
     @Environment(\.dismiss) private var dismiss
+    @State private var token: OpenFilesRouter.Token?
     let model: AppModel
-    let session: OperationSession
     let route: SessionRoute?
+    /// Whether the window can take an opened URL into itself right now (evaluated per
+    /// delivery, so a claim made by the previous delivery is seen).
+    let canClaim: () -> Bool
     /// Routes a claimed URL the same way the window's own opens do (PAR vs archive).
     let openFirst: (URL) -> Void
 
     var body: some View {
         Color.clear
             .onAppear {
-                let isPristine =
-                    route?.anchorBookmark == nil && route?.folderBookmark == nil
-                OpenFilesBroker.installHandler { urls in
-                    var remaining = urls[...]
-                    if isPristine, session.parSet == nil, session.anchorURL == nil,
-                        !session.isBusy, let first = remaining.popFirst()
-                    {
-                        openFirst(first)
-                    }
-                    for url in remaining {
-                        openWindow(value: model.makeRoute(opening: url))
-                    }
-                }
-                // Finder service "Create PAR2 Set": a create window decides itself whether it
-                // can take the files (`CreateSourcesInbox`); any other window opens a new
-                // create window — and a pristine one closes, so a cold launch by the service
-                // leaves only the create window behind. (GitHub issue #1)
-                OpenFilesBroker.installCreateHandler { urls in
-                    if route?.mode == .createSet, let id = route?.id,
-                        model.openCreateWindowIDs.contains(id)
-                    {
-                        model.stageCreateSources(urls, for: id)
-                        return
-                    }
-                    openWindow(value: model.makeCreateRoute(staging: urls))
-                    if isPristine, session.parSet == nil, session.anchorURL == nil,
-                        !session.isBusy
-                    {
-                        dismiss()
-                    }
-                }
+                // Read the window actions here, while the view is installed, rather than from
+                // the stored closure later, outside any view update.
+                let windowActions = WindowActions(open: openWindow, dismiss: dismiss)
+                if let token { OpenFilesBroker.unregister(token) }
+                token = OpenFilesBroker.register(
+                    OpenFilesRouter.Claimant(
+                        open: { handleOpen($0, windowActions) },
+                        create: { handleCreate($0, windowActions) }))
             }
+            .onDisappear {
+                if let token { OpenFilesBroker.unregister(token) }
+                token = nil
+            }
+    }
+
+    private struct WindowActions {
+        let open: OpenWindowAction
+        let dismiss: DismissAction
+    }
+
+    private func handleOpen(_ urls: [URL], _ actions: WindowActions) {
+        var remaining = urls[...]
+        if canClaim(), let first = remaining.popFirst() {
+            openFirst(first)
+        }
+        for url in remaining {
+            actions.open(value: model.makeRoute(opening: url))
+        }
+    }
+
+    /// Finder service "Create PAR2 Set": a create window decides itself whether it can take
+    /// the files (`CreateSourcesInbox`); any other window opens a new create window — and a
+    /// pristine one closes, so a cold launch by the service leaves only the create window
+    /// behind. A window holding a claimed open is not pristine and stays. (GitHub issue #1)
+    private func handleCreate(_ urls: [URL], _ actions: WindowActions) {
+        if route?.mode == .createSet, let id = route?.id, model.openCreateWindowIDs.contains(id) {
+            model.stageCreateSources(urls, for: id)
+            return
+        }
+        actions.open(value: model.makeCreateRoute(staging: urls))
+        if canClaim() { actions.dismiss() }
     }
 }
 

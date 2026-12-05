@@ -45,7 +45,7 @@ public final class FinderServicesProvider: NSObject {
 
     /// A Finder service that LAUNCHES the app gets no window: AppKit sends no open event, so
     /// SwiftUI never creates the default window whose claimant would pick up the buffered
-    /// request. If no window has installed the handlers shortly after delivery, ask SwiftUI
+    /// request. If no live window has registered shortly after delivery, ask SwiftUI
     /// for a new untitled window — the step AppKit takes for a Dock click with no windows. (A
     /// reopen event is not enough: an unrelated visible window, such as Sparkle's first-run
     /// alert, makes it a no-op.) The pristine window then claims the request exactly as it
@@ -53,24 +53,29 @@ public final class FinderServicesProvider: NSObject {
     static func ensureAWindowWillClaim() {
         Task { @MainActor in
             try? await Task.sleep(for: .milliseconds(300))
-            guard !OpenFilesBroker.hasHandler, let delegate = NSApp.delegate,
+            guard !OpenFilesBroker.hasLiveClaimant, let delegate = NSApp.delegate,
                 delegate.applicationShouldOpenUntitledFile?(NSApp) != false
             else { return }
             _ = delegate.applicationOpenUntitledFile?(NSApp)
         }
     }
 
-    /// The selection's file URLs. Reading them through the pasteboard is what hands the
-    /// sandboxed app access to those items (the same per-item grant a drop carries);
-    /// sibling files still need the folder grant, which the opened window asks for.
+    /// The selection's file URLs, read as URL objects (Finder writes one file URL per
+    /// selected item; reading them through the pasteboard is what hands the sandboxed app
+    /// access to those items, the same per-item grant a drop carries — sibling files still
+    /// need the folder grant, which the opened window asks for). The legacy filenames type
+    /// is only a fallback for senders that write nothing else.
     static func fileURLs(on pasteboard: NSPasteboard) -> [URL] {
-        let fileURLStrings =
-            pasteboard.pasteboardItems?.compactMap { $0.string(forType: .fileURL) } ?? []
+        let urls =
+            pasteboard.readObjects(
+                forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+            ?? []
         let legacyPaths =
-            pasteboard.propertyList(forType: NSPasteboard.PasteboardType("NSFilenamesPboardType"))
-            as? [String] ?? []
-        return FinderServiceRouting.fileURLs(
-            fileURLStrings: fileURLStrings, legacyPaths: legacyPaths)
+            urls.isEmpty
+            ? pasteboard.propertyList(
+                forType: NSPasteboard.PasteboardType("NSFilenamesPboardType")) as? [String] ?? []
+            : []
+        return FinderServiceRouting.fileURLs(urls, legacyPaths: legacyPaths)
     }
 }
 

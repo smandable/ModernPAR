@@ -149,14 +149,13 @@ struct FinderServiceRoutingTests {
 
     // MARK: - Pasteboard values
 
-    @Test func fileURLStringsParseAndNonFileURLsAreIgnored() {
+    @Test func fileURLsAreDedupedAndNonFileURLsIgnored() {
         let urls = FinderServiceRouting.fileURLs(
-            fileURLStrings: [
-                "file:///Volumes/Data/Show/Movie.par2",
-                "https://example.com/Movie.par2",
-                "file:///Volumes/Data/Show/With%20Space.rar",
-                "file:///Volumes/Data/Show/Movie.par2",
-                "not a url",
+            [
+                URL(fileURLWithPath: "/Volumes/Data/Show/Movie.par2"),
+                URL(string: "https://example.com/Movie.par2")!,
+                URL(fileURLWithPath: "/Volumes/Data/Show/With Space.rar"),
+                URL(fileURLWithPath: "/Volumes/Data/Show/./Movie.par2"),
             ],
             legacyPaths: ["/ignored/when/urls/present"])
         #expect(
@@ -167,10 +166,66 @@ struct FinderServiceRoutingTests {
 
     @Test func legacyFilenamesAreTheFallback() {
         let urls = FinderServiceRouting.fileURLs(
-            fileURLStrings: [],
-            legacyPaths: ["/Volumes/Data/a.par2", "relative/b.par2", "/c d.zip"])
+            [], legacyPaths: ["/Volumes/Data/a.par2", "relative/b.par2", "/c d.zip"])
         #expect(urls.map(\.path) == ["/Volumes/Data/a.par2", "/c d.zip"])
-        #expect(FinderServiceRouting.fileURLs(fileURLStrings: [], legacyPaths: []).isEmpty)
+        #expect(FinderServiceRouting.fileURLs([], legacyPaths: []).isEmpty)
+    }
+
+    /// Finder can hand over file-reference URLs (`file:///.file/id=…`), which carry no name
+    /// or extension; routing must see the path. (Swift's `URL` resolves a reference string
+    /// on creation, so the reference is built on the Objective-C side.)
+    @Test func fileReferenceURLsResolveToPathsBeforeRouting() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FinderServiceRef-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let par2 = root.appendingPathComponent("Movie.par2")
+        try Data([0]).write(to: par2)
+        let reference = try #require(
+            (par2 as NSURL).perform(NSSelectorFromString("fileReferenceURL"))?
+                .takeUnretainedValue() as? NSURL)
+        #expect(reference.isFileReferenceURL())
+        #expect(reference.absoluteString?.hasPrefix("file:///.file/id=") == true)
+
+        let referenceString = try #require(reference.absoluteString)
+        let referenceURL = try #require(URL(string: referenceString))
+        let urls = FinderServiceRouting.fileURLs([referenceURL], legacyPaths: [])
+        #expect(urls.map(\.lastPathComponent) == ["Movie.par2"])
+        let targets = try FinderServiceRouting.verifyTargets(from: urls).get()
+        #expect(targets.map(\.lastPathComponent) == ["Movie.par2"])
+    }
+
+    // MARK: - Limits
+
+    @Test func selectionsOverTheCapAreRefusedWithAClearMessage() {
+        let tooMany = (0...FinderServiceRouting.maxItems).map { file("f\($0).par2") }
+        #expect(targets(tooMany) == .failure(.tooManyItems(tooMany.count)))
+        #expect(
+            FinderServiceRouting.createSources(from: tooMany)
+                == .failure(.tooManyItems(tooMany.count)))
+        let message = FinderServiceRouting.Rejection.tooManyItems(tooMany.count).message
+        #expect(message.contains("1,000") && message.contains("1,001"))
+
+        let atCap = Array(tooMany.dropLast())
+        #expect((try? FinderServiceRouting.createSources(from: atCap).get())?.count == atCap.count)
+    }
+
+    /// De-duplication is linear: a full-cap selection of volumes routes quickly.
+    @Test func aFullCapSelectionRoutesQuickly() {
+        let selection = (0..<FinderServiceRouting.maxItems).map {
+            file("Set\($0 % 50).vol\($0)+1.par2")
+        }
+        let clock = ContinuousClock()
+        var result: Result<[URL], FinderServiceRouting.Rejection>?
+        let elapsed = clock.measure {
+            result = targets(selection)
+            _ = FinderServiceRouting.createSources(from: selection)
+            _ = FinderServiceRouting.fileURLs(selection, legacyPaths: [])
+        }
+        #expect((try? result?.get())?.count == 50)
+        // A loose budget for shared CI runners: it catches a return to per-pair path
+        // standardization, not small slowdowns.
+        #expect(elapsed < .seconds(5))
     }
 
     // MARK: - Hand-off
@@ -199,17 +254,5 @@ struct FinderServiceRoutingTests {
         #expect(model.takeCreateSources(for: id).isEmpty)
         model.stageCreateSources([], for: id)
         #expect(model.pendingCreateSources[id] == nil)
-    }
-
-    @Test func createRequestsBufferUntilAWindowInstallsTheHandler() {
-        let first = [file("a.mkv")]
-        let second = [file("b.mkv"), file("c.mkv")]
-        OpenFilesBroker.deliverCreate(first)
-        OpenFilesBroker.deliverCreate(second)
-        var received: [[URL]] = []
-        OpenFilesBroker.installCreateHandler { received.append($0) }
-        #expect(received == [first, second])
-        OpenFilesBroker.deliverCreate(first)
-        #expect(received == [first, second, first])
     }
 }

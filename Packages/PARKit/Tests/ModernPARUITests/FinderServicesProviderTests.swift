@@ -26,6 +26,38 @@ struct FinderServicesProviderTests {
         #expect(FinderServicesProvider.fileURLs(on: pasteboard).map(\.path) == urls.map(\.path))
     }
 
+    /// Finder may write file-reference URLs; the provider resolves them to paths so routing
+    /// can see names and extensions.
+    @Test func resolvesFileReferenceURLsOnThePasteboard() throws {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("FinderServicesRef-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let par2 = root.appendingPathComponent("Set.vol00+01.par2")
+        try Data([0]).write(to: par2)
+        // Built on the Objective-C side: Swift's `URL` would resolve it to a path at once.
+        let reference = try #require(
+            (par2 as NSURL).perform(NSSelectorFromString("fileReferenceURL"))?
+                .takeUnretainedValue() as? NSURL)
+        #expect(reference.isFileReferenceURL())
+
+        let pasteboard = NSPasteboard.withUniqueName()
+        defer { pasteboard.releaseGlobally() }
+        pasteboard.clearContents()
+        pasteboard.writeObjects([reference])
+        let urls = FinderServicesProvider.fileURLs(on: pasteboard)
+        #expect(urls.map(\.lastPathComponent) == ["Set.vol00+01.par2"])
+        #expect(urls.allSatisfy { !($0 as NSURL).isFileReferenceURL() })
+    }
+
+    @Test func nonFileURLsOnThePasteboardAreIgnored() {
+        let pasteboard = pasteboard(with: [
+            URL(string: "https://example.com/a.par2")!, URL(fileURLWithPath: "/tmp/b.par2"),
+        ])
+        defer { pasteboard.releaseGlobally() }
+        #expect(FinderServicesProvider.fileURLs(on: pasteboard).map(\.path) == ["/tmp/b.par2"])
+    }
+
     @Test func readsTheLegacyFilenamesType() {
         let pasteboard = NSPasteboard.withUniqueName()
         defer { pasteboard.releaseGlobally() }
@@ -54,6 +86,13 @@ struct FinderServicesProviderTests {
         error = nil
         provider.verifyWithModernPAR(plainFiles, userData: nil, error: &error)
         #expect(error?.contains("None of the selected items") == true)
+
+        let huge = pasteboard(
+            with: (0...1000).map { URL(fileURLWithPath: "/Volumes/Data/f\($0).par2") })
+        defer { huge.releaseGlobally() }
+        error = nil
+        provider.verifyWithModernPAR(huge, userData: nil, error: &error)
+        #expect(error?.contains("at most 1,000 items") == true)
     }
 
     /// Every `NSServices` entry in the app's Info.plist names a selector the provider
