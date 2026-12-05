@@ -26,20 +26,25 @@ All notable changes to ModernPAR are documented here. The format follows
   again to reverse.
 - Right-click files in a set's list for Show in Finder, Quick Look and Copy Name. Space opens
   Quick Look, a double-click shows the file in Finder, and File ▸ Show in Finder and File ▸
-  Quick Look (⌘Y) act on the selection, up to 100 files at a time.
+  Quick Look (⌘Y) act on the selection. One action takes up to 100 files; with more
+  selected, the menu says so.
 - A notification when a verify, repair or create finishes: all files correct, repaired,
   repair not possible (with how many more recovery blocks the set needs), set created, or
-  failed. Click it, or its Show in Finder button, to reveal the set. A check that goes on to
-  extract an archive posts one notification for the whole run, and a cancelled run posts
-  none. Turn them off in System Settings ▸ Notifications ▸ ModernPAR.
-- Settings ▸ Other ▸ "Limit PAR2 processing to N of the CPU cores" (off by default) keeps
-  the Mac responsive during a long verify, repair or create. It takes effect from the next
-  run, without relaunching. PAR1 sets always use a single core.
+  failed. While ModernPAR is the active app it goes quietly to Notification Center;
+  otherwise it shows a banner. Click it, or its Show in Finder button, to reveal the set, or
+  the set's folder once its PAR files are in the Trash. A check that goes on to extract an
+  archive posts one notification for the whole run, and a cancelled run posts none. Turn
+  them off in System Settings ▸ Notifications ▸ ModernPAR.
+- Settings ▸ Other ▸ "Limit PAR2 processing to N of the CPU cores" (off by default) caps the
+  cores a PAR2 repair or create uses to compute recovery data, which keeps the Mac
+  responsive during a long run. File reading runs alongside, so a run can use a little
+  more; at 1, a verify also reads one file at a time. It applies to the next run that
+  starts, without relaunching. PAR1 sets always use a single core.
 - VoiceOver support. Each file's status is spoken and shown as a tooltip, in the words that
   fit the window: a recovery set's files as OK, damaged or missing, an archive's entries as
-  extracted, skipped or failed. Finished runs are announced, along with a declined folder
-  grant and a set that can't be opened, and the toolbar, banners, New Set windows and
-  post-processing rule list are labelled.
+  extracted, skipped or failed. The outcome of every run is announced, along with a
+  declined folder grant and a set that can't be opened, and the toolbar, banners, New Set
+  windows and post-processing rule list are labelled.
 
 ### Changed
 - "Move PAR files to the Trash after a successful repair or extraction" (Settings ▸ Basic,
@@ -59,6 +64,11 @@ All notable changes to ModernPAR are documented here. The format follows
 - "Move PAR files to the Trash" now also takes a set's recovery volumes, not just the file
   that was opened, and now works for PAR1 sets (.par/.pNN).
 - The volume labels in the New PAR 1 Set window no longer wrap onto three lines.
+- A post-processing rule now extracts or opens the file the PAR2 set verified. For a set
+  that stores a file under two different names, the rule could pick a different file of the
+  displayed name in the same folder.
+- An archive entry no longer stays shown as in progress after a wrong password or a
+  cancelled password prompt.
 - Settings ▸ Par 1 no longer says PAR1 creation is still to come, and the Unrar destination
   heading reads "Where should unrar create the extracted items".
 
