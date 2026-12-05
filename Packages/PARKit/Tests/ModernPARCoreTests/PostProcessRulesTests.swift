@@ -160,8 +160,21 @@ struct PostProcessRulesTests {
         #expect(PostProcessRules.payloadName(for: FileEntry(name: "data.zip")) == "data.zip")
     }
 
+    @Test func aMemberInASubfolderIsMatchedByItsFileName() throws {
+        let rows = [
+            FileEntry(name: "CD1/readme.txt", status: .ok),
+            FileEntry(name: "CD1/movie.part1.rar", status: .ok),
+        ]
+        let match = try #require(PostProcessRules.standard.firstMatch(inRows: rows))
+        #expect(match.rule.action == .builtInUnrar)
+        #expect(PostProcessRules.payloadName(for: match.file) == "CD1/movie.part1.rar")
+    }
+
     @Test func anUnsafeOnDiskNameIsRefusedEvenUnderASafeShownName() {
-        for disk in ["sub/real.rar", "%2E%2E/real.rar", ".hidden.rar", ""] {
+        for disk in [
+            "%2E%2E/real.rar", ".hidden.rar", "", "sub/.hidden.rar", "a//b.rar", "sub/../x.rar",
+            "%2Fetc/x.rar", "sub/", "./x.rar",
+        ] {
             let file = FileEntry(name: "safe.rar", status: .ok, diskName: disk)
             #expect(PostProcessRules.payloadName(for: file) == nil, "\(disk)")
         }
