@@ -125,6 +125,21 @@ bool DescriptionPacket::Load(DiskFile *diskfile, u64 offset, PACKET_HEADER &head
 
 // Returns the URL-style encoding of a character:
 // "%HH" where H is a hex-digit.
+// MODERNPAR PATCH (see VENDORED.txt)
+std::string DescriptionPacket::PrintableName(const std::string &name)
+{
+  std::string result;
+  result.reserve(name.size());
+  for (std::string::const_iterator p = name.begin(); p != name.end(); ++p)
+  {
+    if ((unsigned char)*p < 32)
+      result += UrlEncodeChar(*p);
+    else
+      result += *p;
+  }
+  return result;
+}
+
 std::string DescriptionPacket::UrlEncodeChar(char c)
 {
   std::string result("%");
@@ -331,7 +346,7 @@ std::string DescriptionPacket::TranslateFilenameFromPar2ToLocal(std::ostream &so
     {
       if (noiselevel >= nlQuiet)
       {
-	serr << "INFO: Found illegal character '" << ch << "' in filename.  Changed it to \"" << UrlEncodeChar(ch) << "\"" << std::endl;
+	serr << "INFO: Found illegal character in filename.  Changed it to \"" << UrlEncodeChar(ch) << "\"" << std::endl; // MODERNPAR PATCH (see VENDORED.txt)
 	// convert problem characters to hex
 	local_filename += UrlEncodeChar(ch);
       }

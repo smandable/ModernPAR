@@ -61,6 +61,11 @@ public:
   // Function is public for easier testing.
   static std::string UrlEncodeChar(char c);
 
+  // MODERNPAR PATCH (see VENDORED.txt): a name or path with every byte below 0x20 written
+  // as %XX, for printing. Output is read line by line, so a raw control byte in a name
+  // would split it into lines of its own choosing.
+  static std::string PrintableName(const std::string &name);
+
   // Converts filename from local disk to how it will be encoded
   // in the Par2 file, and back again.
   static std::string TranslateFilenameFromLocalToPar2(std::ostream &sout, std::ostream &serr, const NoiseLevel noiselevel, std::string local_filename);

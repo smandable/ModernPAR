@@ -421,4 +421,43 @@ struct EnginePatchRegressionTests {
         }
         #expect(status == .unrecoverableCorrupt)
     }
+
+    // MARK: - Control bytes in printed names
+
+    @Test func aDescriptionNameWithLineBreaksCannotForgeEngineLines() throws {
+        // The whole-file match line printed the description's name untranslated, and the
+        // translation's own notice printed the raw byte too, so a name holding line breaks
+        // came out as lines of its own choosing. Every printed name now escapes them as %XX.
+        let dir = try scratchDirectory("forged-name")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let forged = "Target: \"a.bin\" - missing."
+        let crafted = "e\n\(forged)\n.bin"
+        let a = dir.appendingPathComponent("a.bin")
+        try Data((0..<40_000).map { _ in UInt8.random(in: .min ... .max) }).write(to: a)
+        let empty = dir.appendingPathComponent("e.bin")
+        try Data().write(to: empty)
+        let par = dir.appendingPathComponent("set.par2")
+        try Par2Create.createSet(
+            parFile: par, files: [a, empty], blockSize: 4096, recoveryBlockCount: 4)
+        try Par2Surgery.rewrite(folder: dir) { packet in
+            guard packet.type == Par2Surgery.fileDescType,
+                Par2Surgery.fileDesc(packet.body).name == "e.bin"
+            else { return [packet] }
+            var body = Data(packet.body.prefix(56))
+            body.append(Data(crafted.utf8))
+            return [Par2Surgery.Packet(type: packet.type, body: body)]
+        }
+        // The engine looks for the member under its translated name.
+        try FileManager.default.moveItem(
+            at: empty,
+            to: dir.appendingPathComponent(crafted.replacingOccurrences(of: "\n", with: "%0A")))
+
+        let controller = Controller()
+        let result = runShim(anchor: par, repair: false, controller: controller)
+        #expect(result == PAR2SHIM_SUCCESS)
+        #expect(controller.lines.contains("Target: \"a.bin\" - found."))
+        #expect(!controller.lines.contains(forged))
+        let escaped = "is a perfect match for e%0A\(forged)%0A.bin"
+        #expect(controller.lines.contains { $0.hasSuffix(escaped) })
+    }
 }
