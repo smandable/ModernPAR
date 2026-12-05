@@ -166,6 +166,18 @@ applied to 1.5.0 without conflicts.
    block was never confirmed present (no "is a perfect match" line), and the app reported it
    missing. Closes patch 5's known gap (b). Regression test:
    EnginePatchRegressionTests.intactNonRecoveryFileHoldingARecoverableBlockIsConfirmedPresent.
+16. src/descriptionpacket.{h,cpp} + src/par2repairer.cpp — names are printed with every byte
+   below 0x20 written as %XX (new DescriptionPacket::PrintableName, the same encoding the
+   par2-to-local filename translation uses, so translated names print unchanged). Applied to
+   every name and path par2repairer.cpp prints (targets, extra files, the .par2 files it
+   loads, the whole-file match line's path and description name, the discarded-packet
+   notices), and the translation's "illegal character" notice no longer prints the raw byte.
+   The app reads engine output line by line, so a raw line break in a description name, a
+   file name or a folder name split it into lines of the name's choosing (a forged
+   "Target: ... - found." or verdict). Regression test:
+   EnginePatchRegressionTests.aDescriptionNameWithLineBreaksCannotForgeEngineLines. Absolute
+   paths printed by diskfile.cpp's I/O errors are NOT escaped; the app refuses to run the
+   engine on a set whose folder path contains a control character instead (EngineRunSupport).
 
 Success-path behavior is unchanged by all patches.
 

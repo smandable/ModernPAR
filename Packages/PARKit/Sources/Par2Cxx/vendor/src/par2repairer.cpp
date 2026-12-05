@@ -21,6 +21,8 @@
 #include "libpar2internal.h"
 #include "foreach_parallel.h"
 #include <set> // MODERNPAR PATCH (see VENDORED.txt): CreateSourceFileList's File ID check
+// MODERNPAR PATCH (see VENDORED.txt): every name or path this file prints goes through
+// DescriptionPacket::PrintableName (patch 16).
 
 #ifdef _MSC_VER
 #ifdef _DEBUG
@@ -385,7 +387,7 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
     std::string path;
     std::string name;
     DiskFile::SplitFilename(filename, path, name);
-    sout << "Loading \"" << name << "\"." << std::endl;
+    sout << "Loading \"" << DescriptionPacket::PrintableName(name) << "\"." << std::endl;
   }
 
   // How many useable packets have we found
@@ -938,7 +940,7 @@ bool Par2Repairer::CheckPacketConsistency(void)
       // Compute and store the block count from the filesize and blocksize
       if (!sf->second->SetBlockCount(blocksize))
       {
-        serr << "Too many blocks in source file \"" << descriptionpacket->FileName() << "\" discarded" << std::endl;
+        serr << "Too many blocks in source file \"" << DescriptionPacket::PrintableName(descriptionpacket->FileName()) << "\" discarded" << std::endl;
 
         delete sf->second;
         std::map<MD5Hash, Par2RepairerSourceFile*>::iterator x = sf++;
@@ -966,7 +968,7 @@ bool Par2Repairer::CheckPacketConsistency(void)
       {
         // The block counts are different!
 
-        serr << "Incorrectly sized verification packet for \"" << descriptionpacket->FileName() << "\" discarded" << std::endl;
+        serr << "Incorrectly sized verification packet for \"" << DescriptionPacket::PrintableName(descriptionpacket->FileName()) << "\" discarded" << std::endl;
 
         // Discard the source file
 
@@ -1280,9 +1282,9 @@ bool Par2Repairer::VerifySourceFiles(const std::string& basepath, std::vector<st
     {
       std::lock_guard<std::mutex> lock(output_lock);
       sout << "[DEBUG] VerifySourceFiles ----\n"
-        "[DEBUG] file: " << file << "\n"
-        "[DEBUG] name: " << name << "\n"
-        "[DEBUG] targ: " << target_pathname << std::endl;
+        "[DEBUG] file: " << DescriptionPacket::PrintableName(file) << "\n"
+        "[DEBUG] name: " << DescriptionPacket::PrintableName(name) << "\n"
+        "[DEBUG] targ: " << DescriptionPacket::PrintableName(target_pathname) << std::endl;
     }
 
     // if the target file is in the list of extra files, we remove it
@@ -1316,7 +1318,7 @@ bool Par2Repairer::VerifySourceFiles(const std::string& basepath, std::vector<st
 
       // The file has already been used!
       std::lock_guard<std::mutex> lock(output_lock);
-      serr << "Source file " << name << " is a duplicate." << std::endl;
+      serr << "Source file " << DescriptionPacket::PrintableName(name) << " is a duplicate." << std::endl;
     }
     else
     {
@@ -1351,7 +1353,7 @@ bool Par2Repairer::VerifySourceFiles(const std::string& basepath, std::vector<st
         if (noiselevel > nlSilent)
         {
           std::lock_guard<std::mutex> lock(output_lock);
-          sout << "Target: \"" << name << "\" - missing." << std::endl;
+          sout << "Target: \"" << DescriptionPacket::PrintableName(name) << "\" - missing." << std::endl;
         }
       }
     }
@@ -1579,7 +1581,7 @@ bool Par2Repairer::VerifyDataFile(DiskFile *diskfile, Par2RepairerSourceFile *so
         if (noiselevel > nlSilent)
         {
           std::lock_guard<std::mutex> lock(output_lock);
-          sout << diskfile->FileName() << " is a perfect match for " << sourcefile->GetDescriptionPacket()->FileName() << std::endl;
+          sout << DescriptionPacket::PrintableName(diskfile->FileName()) << " is a perfect match for " << DescriptionPacket::PrintableName(sourcefile->GetDescriptionPacket()->FileName()) << std::endl;
         }
         // Record that we have a perfect match for this source file
         sourcefile->SetCompleteFile(diskfile);
@@ -1654,7 +1656,7 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
     if (noiselevel > nlSilent)
     {
       std::lock_guard<std::mutex> lock(output_lock);
-      sout << "File: \"" << name << "\" - empty." << std::endl;
+      sout << "File: \"" << DescriptionPacket::PrintableName(name) << "\" - empty." << std::endl;
     }
     return true;
   }
@@ -1711,7 +1713,7 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
   if (noiselevel > nlQuiet)
   {
     std::lock_guard<std::mutex> lock(output_lock);
-    sout << "Opening: \"" << shortname << "\"" << std::endl;
+    sout << "Opening: \"" << DescriptionPacket::PrintableName(shortname) << "\"" << std::endl;
   }
 
   // Whilst we have not reached the end of the file
@@ -1919,7 +1921,7 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
           {
             std::lock_guard<std::mutex> lock(output_lock);
             sout << "Target: \""
-              << name
+              << DescriptionPacket::PrintableName(name)
               << "\" - damaged, found "
               << count
               << " data blocks from several target files."
@@ -1929,7 +1931,7 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
           {
             std::lock_guard<std::mutex> lock(output_lock);
             sout << "File: \""
-              << name
+              << DescriptionPacket::PrintableName(name)
               << "\" - found "
               << count
               << " data blocks from several target files."
@@ -1943,7 +1945,7 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
           {
             std::lock_guard<std::mutex> lock(output_lock);
             sout << "Target: \""
-              << name
+              << DescriptionPacket::PrintableName(name)
               << "\" - damaged. Found "
               << count
               << " of "
@@ -1961,13 +1963,13 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
             {
               std::lock_guard<std::mutex> lock(output_lock);
               sout << "Target: \""
-                << name
+                << DescriptionPacket::PrintableName(name)
                 << "\" - damaged. Found "
                 << count
                 << " of "
                 << sourcefile->GetVerificationPacket()->BlockCount()
                 << " data blocks from \""
-                << targetname
+                << DescriptionPacket::PrintableName(targetname)
                 << "\"."
                 << std::endl;
             }
@@ -1975,13 +1977,13 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
             {
               std::lock_guard<std::mutex> lock(output_lock);
               sout << "File: \""
-                << name
+                << DescriptionPacket::PrintableName(name)
                 << "\" - found "
                 << count
                 << " of "
                 << sourcefile->GetVerificationPacket()->BlockCount()
                 << " data blocks from \""
-                << targetname
+                << DescriptionPacket::PrintableName(targetname)
                 << "\"."
                 << std::endl;
             }
@@ -2005,7 +2007,7 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
         if (originalsourcefile == sourcefile)
         {
           std::lock_guard<std::mutex> lock(output_lock);
-          sout << "Target: \"" << name << "\" - found." << std::endl;
+          sout << "Target: \"" << DescriptionPacket::PrintableName(name) << "\" - found." << std::endl;
         }
         // Were we scanning the target file or an extra file
         else 
@@ -2017,9 +2019,9 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
           {
             std::lock_guard<std::mutex> lock(output_lock);
             sout << "Target: \""
-              << name
+              << DescriptionPacket::PrintableName(name)
               << "\" - is a match for \""
-              << targetname
+              << DescriptionPacket::PrintableName(targetname)
               << "\"."
               << std::endl;
           }
@@ -2027,9 +2029,9 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
           {
             std::lock_guard<std::mutex> lock(output_lock);
             sout << "File: \""
-              << name
+              << DescriptionPacket::PrintableName(name)
               << "\" - is a match for \""
-              << targetname
+              << DescriptionPacket::PrintableName(targetname)
               << "\"."
               << std::endl;
           }
@@ -2049,7 +2051,7 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
       {
         std::lock_guard<std::mutex> lock(output_lock);
         sout << "File: \""
-          << name
+          << DescriptionPacket::PrintableName(name)
           << "\" - found "
           << duplicatecount
           << " duplicate data blocks."
@@ -2059,7 +2061,7 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
       {
         std::lock_guard<std::mutex> lock(output_lock);
         sout << "File: \""
-          << name
+          << DescriptionPacket::PrintableName(name)
           << "\" - no data found."
           << std::endl;
       }
@@ -2885,7 +2887,7 @@ bool Par2Repairer::RemoveBackupFiles(void)
       std::string name;
       std::string path;
       DiskFile::SplitFilename((*bf)->FileName(), path, name);
-      sout << "Remove \"" << name << "\"." << std::endl;
+      sout << "Remove \"" << DescriptionPacket::PrintableName(name) << "\"." << std::endl;
     }
 
     if ((*bf)->IsOpen())
@@ -2917,7 +2919,7 @@ bool Par2Repairer::RemoveParFiles(void)
         std::string name;
         std::string path;
         DiskFile::SplitFilename((*s), path, name);
-        sout << "Remove \"" << name << "\"." << std::endl;
+        sout << "Remove \"" << DescriptionPacket::PrintableName(name) << "\"." << std::endl;
       }
 
       if (diskfile->IsOpen())
