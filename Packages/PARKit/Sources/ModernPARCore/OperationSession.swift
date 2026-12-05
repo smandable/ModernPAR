@@ -754,8 +754,10 @@ public final class OperationSession {
         }
     }
 
-    /// Fold one coalesced batch of events into the model in a single pass. (ARCHITECTURE.md §4.2)
-    private func apply(_ batch: [EngineEvent]) {
+    /// Fold one coalesced batch of events into the model in a single pass. Internal rather
+    /// than private so the 32k-row scale test can time the fold on its own, without the
+    /// stream's suspension points. (ARCHITECTURE.md §4.2)
+    func apply(_ batch: [EngineEvent]) {
         for event in batch {
             switch event {
             case .scanningStarted:
