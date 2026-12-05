@@ -137,6 +137,20 @@ struct ZipReviewRegressionTests {
             return nil
         }
         #expect(skips.count == 2, "skip logs: \(skips)")
+        // Green, but NOT the whole payload: the PAR sweep keys off this. (issue #3 review)
+        guard case .success(let summary) = finalResult(events) else { return }
+        #expect(!summary.payloadFullyDelivered)
+    }
+
+    @Test func aCleanExtractionReportsTheWholePayloadDelivered() async throws {
+        let folder = try stage(["plain.zip"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let events = try await runExtract(anchor: "plain.zip", in: folder)
+        guard case .success(let summary) = finalResult(events) else {
+            Issue.record("expected success, got \(String(describing: finalResult(events)))")
+            return
+        }
+        #expect(summary.payloadFullyDelivered)
     }
 
     // Finding (NIT-security): a staging-prefix entry name must be refused so a later run's

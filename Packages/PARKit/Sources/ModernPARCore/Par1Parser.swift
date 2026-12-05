@@ -194,6 +194,7 @@ extension ParSet {
         }
         self.init(
             kind: .par1, files: entries, parFiles: file.map { [$0] } ?? [],
-            setIdentifier: archive.setHash)
+            setIdentifier: archive.setHash, setIdentifierVerified: archive.setHashVerified,
+            baseName: file.map { $0.deletingPathExtension().lastPathComponent })
     }
 }

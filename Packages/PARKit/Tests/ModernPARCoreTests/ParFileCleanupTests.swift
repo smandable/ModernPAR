@@ -56,7 +56,15 @@ struct ParFileCleanupTests {
     static let extractedOK: [EngineEvent] = [
         .docStatusChanged(.extracting),
         .docStatusChanged(.extractedSuccessfully),
-        .finished(.success(OperationSummary())),
+        .finished(.success(OperationSummary(payloadFullyDelivered: true))),
+    ]
+
+    /// What the extractors report when entries were skipped (unsafe links) or nothing was
+    /// placed: a green run that did NOT deliver the whole payload — its volumes are kept.
+    static let extractedPartially: [EngineEvent] = [
+        .docStatusChanged(.extracting),
+        .docStatusChanged(.extractedSuccessfully),
+        .finished(.success(OperationSummary(payloadFullyDelivered: false))),
     ]
 
     // MARK: Helpers
@@ -305,9 +313,10 @@ struct ParFileCleanupTests {
         let folder = try stagePar2Set()
         defer { try? FileManager.default.removeItem(at: folder) }
         let full = try Par2Parser.loadSet(anchor: folder.appendingPathComponent("set.par2"))
+        #expect(full.setIDVerified)
         let anchorOnly = ParSet(
             kind: .par2, parFiles: [folder.appendingPathComponent("set.par2")],
-            setIdentifier: full.setID)
+            setIdentifier: full.setID, setIdentifierVerified: true, baseName: "set")
 
         let found = ParSetMembers.files(of: anchorOnly).map(\.lastPathComponent)
         #expect(Set(found) == Set(Self.par2Names))
@@ -332,7 +341,8 @@ struct ParFileCleanupTests {
             at: folder.appendingPathComponent("set.vol0+1.par2"),
             to: folder.appendingPathComponent("set.vol0+1.bak"))
 
-        let found = Set(ParSetMembers.files(of: ParSet(par2: full)).map(\.lastPathComponent))
+        let set = ParSet(par2: full, anchor: folder.appendingPathComponent("set.par2"))
+        let found = Set(ParSetMembers.files(of: set).map(\.lastPathComponent))
         #expect(found == Set(Self.par2Names))
     }
 
@@ -371,5 +381,190 @@ struct ParFileCleanupTests {
         for name in ["a.par2", "a.p1", "a.pdf", "a.r00", "a.p001"] {
             #expect(!ParSetMembers.isPar1FileName(URL(fileURLWithPath: "/x/\(name)")), "\(name)")
         }
+    }
+
+    // MARK: Review fixes (GitHub issue #3 review)
+
+    @Test func partialExtractionKeepsTheParFiles() async throws {
+        // Skipped entries leave the archive volumes in place so the rest can be extracted
+        // elsewhere; the PAR set protecting those volumes must stay too.
+        let folder = try stagePar2Set()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let session = try await openAndVerify(
+            folder.appendingPathComponent("set.par2"), endState: .allFilesOK)
+        try await chainExtraction(session, folder: folder, events: Self.extractedPartially)
+
+        #expect(session.docStatus == .extractedSuccessfully)
+        #expect(!session.lastExtractionFullyDelivered)
+        #expect(!session.parFilesAreDone)
+        #expect(Self.par2Names.allSatisfy { exists(folder, $0) })
+        #expect(!session.parFilesSwept)
+    }
+
+    @Test func extractionAfterAVerifyThatDidNotEndGreenKeepsTheParFiles() async throws {
+        // Apply Rule works on any idle set window whose files match a rule — including one
+        // whose set still needs its recovery data (a.zip fine, b.mkv damaged).
+        for endState in [
+            DocStatus.needMoreRecovery(blocks: 3), .repairNeeded, .needMoreFiles(count: 1),
+            .cannotRestore, .internalError,
+        ] {
+            let folder = try stagePar2Set()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let session = try await openAndVerify(
+                folder.appendingPathComponent("set.par2"), endState: endState)
+            #expect(!session.lastVerifyEndedGreen, "\(endState)")
+            try await chainExtraction(session, folder: folder, events: Self.extractedOK)
+
+            #expect(session.docStatus == .extractedSuccessfully, "\(endState)")
+            #expect(Self.par2Names.allSatisfy { exists(folder, $0) }, "\(endState)")
+        }
+    }
+
+    @Test func extractionAfterACancelledVerifyKeepsTheParFiles() async throws {
+        let folder = try stagePar2Set()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // A green verify first, then a re-verify the user cancels: the LAST verify counts.
+        let session = try await openAndVerify(
+            folder.appendingPathComponent("set.par2"), endState: .allFilesOK)
+        #expect(session.lastVerifyEndedGreen)
+        session.start(
+            SessionRoute(mode: .verifyRepair),
+            engine: ScriptedEngine(events: [
+                .docStatusChanged(.checking), .finished(.failure(.cancelled)),
+            ]))
+        try await waitUntilIdle(session)
+        #expect(!session.lastVerifyEndedGreen)
+
+        try await chainExtraction(session, folder: folder, events: Self.extractedOK)
+        #expect(session.docStatus == .extractedSuccessfully)
+        #expect(Self.par2Names.allSatisfy { exists(folder, $0) })
+    }
+
+    @Test func extractionFromANeverVerifiedWindowKeepsTheParFiles() async throws {
+        let folder = try stagePar2Set()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let session = OperationSession()
+        session.trashesParFilesWhenDone = true
+        session.open(folder.appendingPathComponent("set.par2"))  // parse only, no verify
+        try await waitUntilIdle(session)
+        #expect(session.parSet != nil)
+
+        try await chainExtraction(session, folder: folder, events: Self.extractedOK)
+        #expect(session.docStatus == .extractedSuccessfully)
+        #expect(Self.par2Names.allSatisfy { exists(folder, $0) })
+    }
+
+    @Test func extractionFromASetWithUnreliableChecksumsKeepsTheParFiles() async throws {
+        // A set written with the empty-file checksum defect opens read-only and never
+        // verifies; its par files are the user's only route to making it again.
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("parcleanup-shift-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.copyItem(
+            at: Self.fixtures.appendingPathComponent("par2-empty-shift/affected"), to: folder)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data("rar".utf8).write(to: folder.appendingPathComponent("payload.rar"))
+        let names = ["data.par2", "data.vol0+2.par2", "data.vol2+1.par2", "data.vol3+1.par2"]
+
+        let session = OperationSession()
+        session.trashesParFilesWhenDone = true
+        session.open(
+            folder.appendingPathComponent("data.par2"),
+            thenVerifyUsing: ScriptedEngine(events: Self.extractedOK), autoRepair: true)
+        try await waitUntilIdle(session)
+        #expect(session.docStatus == .unreliableChecksums)
+
+        try await chainExtraction(session, folder: folder, events: Self.extractedOK)
+        #expect(session.docStatus == .extractedSuccessfully)
+        #expect(names.allSatisfy { exists(folder, $0) })
+    }
+
+    @Test func siblingsAreNotClaimedWhenTheSetIdIsUnverified() throws {
+        // Anyone can write a Recovery Set ID into a header; without the parser having
+        // recomputed it, only the files the parser itself read are the set's.
+        let folder = try stagePar2Set()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let full = try Par2Parser.loadSet(anchor: folder.appendingPathComponent("set.par2"))
+        let unverified = ParSet(
+            kind: .par2, parFiles: [folder.appendingPathComponent("set.par2")],
+            setIdentifier: full.setID, setIdentifierVerified: false, baseName: "set")
+
+        let found = ParSetMembers.files(of: unverified).map(\.lastPathComponent)
+        #expect(found == ["set.par2"])
+    }
+
+    @Test func siblingsMustCarryTheOpenedSetsBaseName() throws {
+        // The same Recovery Set ID under another name is another set as far as the sweep is
+        // concerned (a re-post, or a hostile set declaring this one's id).
+        let folder = try stagePar2Set()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.copyItem(
+            at: folder.appendingPathComponent("set.vol0+1.par2"),
+            to: folder.appendingPathComponent("other.vol0+1.par2"))
+        try FileManager.default.copyItem(
+            at: folder.appendingPathComponent("set.par2"),
+            to: folder.appendingPathComponent("set-copy.par2"))
+        let full = try Par2Parser.loadSet(anchor: folder.appendingPathComponent("set.par2"))
+        let anchorOnly = ParSet(
+            kind: .par2, parFiles: [folder.appendingPathComponent("set.par2")],
+            setIdentifier: full.setID, setIdentifierVerified: true, baseName: "set")
+
+        let found = Set(ParSetMembers.files(of: anchorOnly).map(\.lastPathComponent))
+        #expect(found == Set(Self.par2Names))
+    }
+
+    @Test func twoPar1SetsOverTheSameFilesAreSweptSeparately() async throws {
+        // Identical in-set files give identical PAR1 set hashes; the name keeps them apart.
+        let source = Self.fixtures.appendingPathComponent("par1")
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("parcleanup1b-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for name in ["archive.par", "archive.p01", "archive.p02", "alpha.dat", "beta.dat"] {
+            try FileManager.default.copyItem(
+                at: source.appendingPathComponent(name), to: folder.appendingPathComponent(name))
+        }
+        for ext in ["par", "p01", "p02"] {
+            try FileManager.default.copyItem(
+                at: folder.appendingPathComponent("archive.\(ext)"),
+                to: folder.appendingPathComponent("second.\(ext)"))
+        }
+        let session = try await openAndVerify(
+            folder.appendingPathComponent("archive.par"), endState: .restoredSuccessfully)
+        #expect(session.parSet?.setIdentifierVerified == true)
+
+        for ext in ["par", "p01", "p02"] {
+            #expect(!exists(folder, "archive.\(ext)"), "archive.\(ext)")
+            #expect(exists(folder, "second.\(ext)"), "second.\(ext)")
+        }
+    }
+
+    @Test func aSymlinkedParFileIsNeverTrashed() async throws {
+        // The parser reads through a symlink named like a volume; the sweep must not hand
+        // that link to trashItem — every candidate gets the plain-file check.
+        let folder = try stagePar2Set()
+        let elsewhere = FileManager.default.temporaryDirectory
+            .appendingPathComponent("parcleanup-target-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: elsewhere)
+        }
+        let target = elsewhere.appendingPathComponent("kept.par2")
+        try FileManager.default.copyItem(
+            at: folder.appendingPathComponent("set.vol3+4.par2"), to: target)
+        let link = folder.appendingPathComponent("set.vol7+4.par2")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        let session = try await openAndVerify(
+            folder.appendingPathComponent("set.par2"), endState: .restoredSuccessfully)
+        #expect(
+            session.parSet?.parFiles.contains { $0.lastPathComponent == "set.vol7+4.par2" }
+                == true, "the parser should have read the link")
+
+        #expect(Self.par2Names.allSatisfy { !exists(folder, $0) })
+        #expect(
+            (try? FileManager.default.destinationOfSymbolicLink(atPath: link.path)) != nil,
+            "the symlink must be left in place")
+        #expect(FileManager.default.fileExists(atPath: target.path))
     }
 }

@@ -25,6 +25,14 @@ public struct ParSet: Identifiable, Sendable {
     /// What every file of this set carries in its header: the PAR2 Recovery Set ID, or the
     /// PAR1 set hash. Nil when unknown (sets built by hand, e.g. previews).
     public let setIdentifier: MD5Digest?
+    /// Whether the parser recomputed `setIdentifier` from the set's own contents (PAR2: the
+    /// MD5 of the Main packet body; PAR1: the MD5 of the in-set file hashes). Only a verified
+    /// id may be used to claim files the parser did not read — anyone can WRITE a header.
+    public let setIdentifierVerified: Bool
+    /// The set's base name from the file that was opened (`name` for `name.par2`,
+    /// `name.vol3+4.par2`, `name.par`, `name.p01`). Sibling files must share it to count as
+    /// members: two PAR1 sets over identical files share a set hash.
+    public let baseName: String?
     /// Non-nil when the parser recognized a PAR2 set carrying the empty-file checksum defect
     /// ModernPAR 1.0.1 and earlier wrote. Such a set reports intact data as damaged, so no
     /// operation may repair against it. Always nil for PAR1, which has no slice checksums.
@@ -39,6 +47,8 @@ public struct ParSet: Identifiable, Sendable {
         files: [FileEntry] = [],
         parFiles: [URL] = [],
         setIdentifier: MD5Digest? = nil,
+        setIdentifierVerified: Bool = false,
+        baseName: String? = nil,
         emptyFileDefect: Par2EmptyFileDefect? = nil
     ) {
         self.id = id
@@ -49,6 +59,8 @@ public struct ParSet: Identifiable, Sendable {
         self.files = files
         self.parFiles = parFiles
         self.setIdentifier = setIdentifier
+        self.setIdentifierVerified = setIdentifierVerified
+        self.baseName = baseName
         self.emptyFileDefect = emptyFileDefect
     }
 }
