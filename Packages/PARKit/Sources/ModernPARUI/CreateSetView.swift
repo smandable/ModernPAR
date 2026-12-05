@@ -182,6 +182,18 @@ struct CreateSetView: View {
                             value:
                                 "\(create.sourceBlockCount) source + \(create.recoveryBlockCount) recovery · \(create.effectiveBlockSize.formatted(.byteCount(style: .file))) block"
                         )
+                        if let preview = create.recoveryPreview {
+                            LabeledContent("Recovery files") {
+                                VStack(alignment: .trailing, spacing: 2) {
+                                    Text(preview.summary)
+                                    if !preview.detail.isEmpty {
+                                        Text(preview.detail).font(.callout)
+                                    }
+                                }
+                                .multilineTextAlignment(.trailing)
+                                .monospacedDigit()
+                            }
+                        }
                     }
                     if let note = create.emptyFilesNote {
                         Text(note).font(.callout).foregroundStyle(.secondary)
@@ -220,11 +232,44 @@ struct CreateSetView: View {
                 .disabled(session.isBusy)
         }
 
-        Picker("Recovery files", selection: create.options.fileScheme) {
+        // par2 refuses -n with -l: a chosen number of files always shares the blocks out
+        // evenly. The size picker then shows "Uniform size" and is locked; the user's own
+        // choice is kept and comes back with "Automatic".
+        Picker("Recovery file sizes", selection: fileScheme) {
             Text("Limit to largest data file").tag(CreateOptions.FileScheme.limitToLargest)
             Text("Uniform size").tag(CreateOptions.FileScheme.uniform)
         }
+        .disabled(session.isBusy || self.create.options.recoveryFileCount != nil)
+
+        Picker("Number of recovery files", selection: fileCountMode) {
+            Text("Automatic").tag(FileCountMode.automatic)
+            Text("Choose a number").tag(FileCountMode.chosen)
+        }
         .disabled(session.isBusy)
+        if self.create.options.recoveryFileCount != nil {
+            LabeledContent("How many") {
+                HStack(spacing: 6) {
+                    TextField("Files", value: chosenFileCount, format: .number)
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 70)
+                    Stepper(
+                        "Files", value: chosenFileCount,
+                        in: CreateOptions
+                            .minimumRecoveryFileCount...self.create
+                            .maximumRecoveryFileCount
+                    )
+                    .labelsHidden()
+                }
+                .disabled(session.isBusy)
+            }
+            Text(
+                self.create.options.fileScheme == .limitToLargest
+                    ? "The recovery data is shared out evenly between the files you choose, so “Limit to largest data file” is off until you go back to Automatic."
+                    : "The recovery data is shared out evenly between the files you choose."
+            )
+            .font(.callout).foregroundStyle(.secondary)
+        }
     }
 
     /// The original's SaveOptions panel: Pnn count from the file count, or fixed.
@@ -246,6 +291,40 @@ struct CreateSetView: View {
                 .frame(maxWidth: 120)
                 .disabled(session.isBusy)
         }
+    }
+
+    // MARK: - Recovery-file binding glue
+
+    private enum FileCountMode: Hashable { case automatic, chosen }
+
+    /// Shows the scheme the engine will use: uniform while a count is chosen.
+    private var fileScheme: Binding<CreateOptions.FileScheme> {
+        Binding(
+            get: { create.options.effectiveFileScheme },
+            set: { create.options.fileScheme = $0 })
+    }
+
+    private var fileCountMode: Binding<FileCountMode> {
+        Binding(
+            get: { create.options.recoveryFileCount == nil ? .automatic : .chosen },
+            set: { mode in
+                switch mode {
+                case .automatic:
+                    create.options.recoveryFileCount = nil
+                case .chosen:
+                    guard create.options.recoveryFileCount == nil else { return }
+                    // Start from what Automatic would have made, so the preview doesn't jump.
+                    create.options.recoveryFileCount = max(1, create.automaticRecoveryFileCount)
+                }
+            })
+    }
+
+    private var chosenFileCount: Binding<Int> {
+        Binding(
+            get: { create.options.recoveryFileCount ?? 1 },
+            set: {
+                create.options.recoveryFileCount = max(CreateOptions.minimumRecoveryFileCount, $0)
+            })
     }
 
     // MARK: - Block-size binding glue

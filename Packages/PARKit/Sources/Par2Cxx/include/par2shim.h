@@ -95,7 +95,12 @@ Par2ShimResult par2shim_repair(
 /* Create a recovery set named `par2_path` covering `files` (absolute paths, all within one
  * folder — `base_path` NULL defaults like par2shim_repair). `block_size` must be a positive
  * multiple of 4. `recovery_block_count` is the explicit count (the Swift layer derives it
- * from a redundancy %). `recovery_file_count` 0 = automatic for the scheme.
+ * from a redundancy %). `recovery_file_count` 0 = automatic for the scheme; otherwise it
+ * must not exceed `recovery_block_count` (PAR2SHIM_INVALID_ARGS), and the LIMITED scheme
+ * ignores it and picks its own count (par2's CLI refuses `-n` with `-l`). VARIABLE with an
+ * explicit count can write volumes holding no recovery blocks, and overflows above 31, which
+ * is why the CLI turns `-n` into UNIFORM; the app does the same (ModernPARCore
+ * `RecoveryFileLayout` mirrors the resulting layout for the build window's preview).
  * 0-byte files are accepted and recorded as members with no slices (VENDORED.txt patch 6
  * makes that safe), unlike the CLI, which skips them. Apps should skip them too, as
  * EmbeddedCreate does: PAR2 readers (turbo and par2cmdline alike) cannot tell two empty
