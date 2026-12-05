@@ -335,6 +335,8 @@ public struct TurboOutputParser {
         guard line.hasSuffix("\".") else { return nil }
         let nameStart = line.index(line.startIndex, offsetBy: prefix.count)
         let nameEnd = line.index(line.endIndex, offsetBy: -2)
+        // `File: ".` ends with the prefix's own quote: no name, and the bounds would cross.
+        guard nameStart <= nameEnd else { return nil }
         var searchRange = nameStart..<nameEnd
         while let delimiter = line.range(
             of: "\" - is a match for \"", options: .backwards, range: searchRange)
@@ -352,8 +354,14 @@ public struct TurboOutputParser {
     /// The delimiter is matched BACKWARDS so filenames containing `" - ` parse correctly.
     private static func targetLine(_ line: String) -> (String, TargetDisposition)? {
         guard line.hasPrefix("Target: \"") else { return nil }
-        guard let nameEnd = line.range(of: "\" - ", options: .backwards) else { return nil }
-        let name = String(line[line.index(line.startIndex, offsetBy: 9)..<nameEnd.lowerBound])
+        // Search only after the prefix: in `Target: " - z` the prefix's own quote starts the
+        // delimiter, which would put the name's end before its start.
+        let nameStart = line.index(line.startIndex, offsetBy: 9)
+        guard
+            let nameEnd = line.range(
+                of: "\" - ", options: .backwards, range: nameStart..<line.endIndex)
+        else { return nil }
+        let name = String(line[nameStart..<nameEnd.lowerBound])
         let rest = line[nameEnd.upperBound...]
         if rest.hasPrefix("found") { return (name, .found) }
         if rest.hasPrefix("damaged") { return (name, .damaged) }
