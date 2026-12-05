@@ -43,18 +43,26 @@ enum MemberFileActions {
     /// cannot scan the whole set either.
     static let maxRowsChecked = 1_000
 
+    /// What one action found on disk.
+    struct Found {
+        /// The files to hand over, in order: at most `maxItems`.
+        var urls: [URL]
+        /// The rows that could be on disk (every row not marked missing).
+        var candidates: Int
+        /// How many of those were checked on disk: at most `maxRowsChecked`.
+        var checked: Int
+    }
+
     /// The on-disk URLs of `entries` that exist (and, for Quick Look, can be read), in order,
     /// up to `maxItems` of them from the first `maxRowsChecked` rows that are not missing.
     /// Call inside a `SetFolderAccess` so a granted folder is reachable.
-    static func urls(
-        of entries: [FileEntry], in folder: URL, readable: Bool
-    ) -> [URL] {
+    static func lookUp(_ entries: [FileEntry], in folder: URL, readable: Bool) -> Found {
         let fileManager = FileManager.default
-        var found: [URL] = []
-        var checked = 0
+        var found = Found(urls: [], candidates: 0, checked: 0)
         for entry in entries where !entry.status.isMissingFromDisk {
-            guard found.count < maxItems, checked < maxRowsChecked else { break }
-            checked += 1
+            found.candidates += 1
+            guard found.urls.count < maxItems, found.checked < maxRowsChecked else { continue }
+            found.checked += 1
             guard
                 let url = SetMemberLocation.url(ofMember: entry.nameOnDisk, inSetFolder: folder)
             else { continue }
@@ -62,25 +70,60 @@ enum MemberFileActions {
                 readable
                 ? fileManager.isReadableFile(atPath: url.path)
                 : fileManager.fileExists(atPath: url.path)
-            if present { found.append(url) }
+            if present { found.urls.append(url) }
         }
         return found
     }
 
-    /// Selects the files in a Finder window. Beeps when none of them is there.
-    static func reveal(_ entries: [FileEntry], setFolder: URL?) {
+    static func urls(of entries: [FileEntry], in folder: URL, readable: Bool) -> [URL] {
+        lookUp(entries, in: folder, readable: readable).urls
+    }
+
+    /// The output-log line for an action that did not take every selected file, or nil when
+    /// it took them all. `action` is the menu command ("Show in Finder", "Quick Look").
+    static func limitNote(_ found: Found, action: String) -> String? {
+        if found.urls.count == maxItems, found.candidates > maxItems {
+            return
+                "\(action) took the first \(maxItems) of \(found.candidates.formatted()) selected files."
+        }
+        if found.checked == maxRowsChecked, found.candidates > maxRowsChecked {
+            let result =
+                found.urls.isEmpty
+                ? "found none of them on disk" : "found \(found.urls.count.formatted()) on disk"
+            return
+                "\(action) checked the first \(maxRowsChecked.formatted()) of \(found.candidates.formatted()) selected files and \(result)."
+        }
+        return nil
+    }
+
+    /// A menu command's title for a selection of `count` files: it names the limit when the
+    /// selection is larger than one action takes.
+    static func title(_ action: String, selected count: Int) -> String {
+        guard count > maxItems else { return action }
+        switch action {
+        case "Show in Finder": return "Show First \(maxItems) in Finder"
+        default: return "\(action) First \(maxItems)"
+        }
+    }
+
+    /// Selects the files in a Finder window. Beeps when none of them is there. `log` gets a
+    /// line when the selection was larger than one action takes.
+    static func reveal(
+        _ entries: [FileEntry], setFolder: URL?, log: ((String) -> Void)? = nil
+    ) {
         guard let setFolder else {
             NSSound.beep()
             return
         }
         let access = SetFolderAccess(folder: setFolder)
         defer { access.end() }
-        let found = urls(of: entries, in: setFolder, readable: false)
-        guard !found.isEmpty else {
+        let found = lookUp(entries, in: setFolder, readable: false)
+        if let note = limitNote(found, action: "Show in Finder") { log?(note) }
+        guard !found.urls.isEmpty else {
             NSSound.beep()
             return
         }
-        NSWorkspace.shared.activateFileViewerSelecting(found)
+        NSWorkspace.shared.activateFileViewerSelecting(found.urls)
     }
 
     /// Puts the names on the pasteboard, one item per file — the same as Edit ▸ Copy.
