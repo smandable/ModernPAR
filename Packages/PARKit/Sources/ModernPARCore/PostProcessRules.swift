@@ -87,16 +87,24 @@ public struct PostProcessRules: Sendable, Equatable, Codable {
                 action: .builtInUnzip)
         ] + standard7zRules)
 
-    /// A rule list saved before the 7z rules existed, with them added once: after the
-    /// standard Unzip rule when it is there, otherwise just before the pinned Unrar rule.
-    /// Rules already present (by id) are not added twice.
+    /// A rule list saved before the 7z rules existed, with them added once — after every
+    /// existing user rule, so a rule the user wrote for 7z files before ModernPAR handled them
+    /// (`*.7z` → an app, `*.001`, `*.7z.001`) still matches first and keeps firing. A standard
+    /// rule that an existing rule already claims for its own kind of name is not added at
+    /// all: it could never fire. Rules already present (by id) are not added twice.
     public func addingStandard7zRules() -> PostProcessRules {
-        let missing = Self.standard7zRules.filter { rule in !rules.contains { $0.id == rule.id } }
+        let missing = Self.standard7zRules.filter { standard in
+            guard !rules.contains(where: { $0.id == standard.id }) else { return false }
+            let claimed = Self.sampleName(for: standard)
+            return !rules.contains { $0.matches(claimed) }
+        }
         guard !missing.isEmpty else { return self }
-        var updated = rules
-        let index = updated.firstIndex { $0.id == Self.standardUnzipID }.map { $0 + 1 }
-        updated.insert(contentsOf: missing, at: index ?? updated.endIndex)
-        return PostProcessRules(rules: updated)
+        return PostProcessRules(rules: rules + missing)
+    }
+
+    /// A file name only `rule` (one of the standard 7z rules) is there to match.
+    private static func sampleName(for rule: PostProcessRule) -> String {
+        rule.id == standard7zSplitID ? "archive.7z.001" : "archive.7z"
     }
 
     /// Top-to-bottom over `allRules`, first match wins, ONE rule fires per set. Within a
