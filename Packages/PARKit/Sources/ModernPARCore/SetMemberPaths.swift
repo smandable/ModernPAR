@@ -15,8 +15,10 @@ import Foundation
 /// - a bare `..` or `.` component (`..`, `sub/..`): the engine takes the parent folder (or the
 ///   root) for a damaged member and tries to rename it aside;
 /// - two members that name one file on this volume (`A.bin` and `a.bin` on a case-insensitive
-///   volume, or two Unicode spellings of one name): the repair moves the user's file aside as
-///   `.1` and then fails, leaving the set worse than it found it.
+///   volume, or two Unicode spellings of one name), or reach one file through a symbolic link
+///   or a hard link (`b` a link to `a`, `d2/x` with `d2` a link to `d1`): the repair moves the
+///   user's file aside as `.1` and then fails, leaving the set worse than it found it — or,
+///   when both are missing, writes one member's data over the other's.
 public enum SetMemberPaths {
     /// Why the engine must not open a set whose members are `names` (as the engine opens them,
     /// already translated) under `root`; nil when every name stays inside it. Reads the disk:
@@ -35,7 +37,8 @@ public enum SetMemberPaths {
                 return problem
             }
         }
-        return nil
+        // After the link check, so every path resolved here stays inside the root.
+        return identityProblem(names: names, root: root)
     }
 
     /// The folders holding at least one member, the root first, each at most once: where the
@@ -93,6 +96,51 @@ public enum SetMemberPaths {
                     "this .par2 is unsafe: it names “\(shown(earlier))” and “\(shown(name))”, which are the same file on this disk"
             }
             seen[key] = name
+        }
+        return nil
+    }
+
+    /// Two names that are one file by identity rather than spelling: the same device and inode
+    /// for files that exist (a symbolic link to another member, a hard link), and for the
+    /// rest the same resolved folder plus the same remaining name (`d2/x` with `d2` a link to
+    /// `d1`, where the repair would create both at `d1/x`).
+    static func identityProblem(names: [String], root: URL) -> String? {
+        let caseSensitive =
+            (try? root.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?
+            .volumeSupportsCaseSensitiveNames ?? false
+        var seen: [String: String] = [:]
+        for name in names {
+            guard let key = identityKey(name, root: root, caseSensitive: caseSensitive) else {
+                continue
+            }
+            if let earlier = seen[key] {
+                return
+                    "this .par2 is unsafe: it names “\(shown(earlier))” and “\(shown(name))”, which are the same file on this disk"
+            }
+            seen[key] = name
+        }
+        return nil
+    }
+
+    /// `inode:<dev>:<ino>` for a member that exists (following links), otherwise
+    /// `path:<resolved deepest existing folder>/<rest>`, folded like `collisionProblem`.
+    private static func identityKey(_ name: String, root: URL, caseSensitive: Bool) -> String? {
+        let path = root.path + "/" + name
+        var info = stat()
+        if stat(path, &info) == 0 {
+            return "inode:\(info.st_dev):\(info.st_ino)"
+        }
+        var parts = name.split(separator: "/").map(String.init)
+        var rest: [String] = []
+        while !parts.isEmpty {
+            rest.insert(parts.removeLast(), at: 0)
+            let folder = parts.isEmpty ? root.path : root.path + "/" + parts.joined(separator: "/")
+            if let real = realPath(folder) {
+                var key = (real + "/" + rest.joined(separator: "/"))
+                    .precomposedStringWithCanonicalMapping
+                if !caseSensitive { key = key.folding(options: [.caseInsensitive], locale: nil) }
+                return "path:" + key
+            }
         }
         return nil
     }

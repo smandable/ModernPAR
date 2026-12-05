@@ -74,6 +74,51 @@ struct SetMemberPathsTests {
             SetMemberPaths.containmentProblem(names: ["a.bin", "a.bin"], root: tree.root) != nil)
     }
 
+    @Test func aLinkToAnotherMemberIsTheSameFile() throws {
+        let tree = try makeTree()
+        defer { try? FileManager.default.removeItem(at: tree.base) }
+        try Data("a".utf8).write(to: tree.root.appendingPathComponent("a"))
+        try FileManager.default.createSymbolicLink(
+            at: tree.root.appendingPathComponent("b"),
+            withDestinationURL: tree.root.appendingPathComponent("a"))
+        #expect(
+            SetMemberPaths.containmentProblem(names: ["a", "b"], root: tree.root)?
+                .contains("same file") == true)
+    }
+
+    @Test func aHardLinkToAnotherMemberIsTheSameFile() throws {
+        let tree = try makeTree()
+        defer { try? FileManager.default.removeItem(at: tree.base) }
+        try Data("a".utf8).write(to: tree.root.appendingPathComponent("a"))
+        try FileManager.default.linkItem(
+            at: tree.root.appendingPathComponent("a"),
+            to: tree.root.appendingPathComponent("sub dir/h"))
+        #expect(
+            SetMemberPaths.containmentProblem(names: ["a", "sub dir/h"], root: tree.root)?
+                .contains("same file") == true)
+    }
+
+    @Test func twoFoldersThatAreOneFolderMakeOneFile() throws {
+        let tree = try makeTree()
+        defer { try? FileManager.default.removeItem(at: tree.base) }
+        try FileManager.default.createSymbolicLink(
+            at: tree.root.appendingPathComponent("d2"),
+            withDestinationURL: tree.root.appendingPathComponent("sub dir"))
+        // Existing files, and missing ones the repair would create at one path.
+        try Data("x".utf8).write(to: tree.root.appendingPathComponent("sub dir/x"))
+        for names in [
+            ["sub dir/x", "d2/x"], ["sub dir/new", "d2/NEW"], ["sub dir/m/n", "d2/m/n"],
+        ] {
+            #expect(
+                SetMemberPaths.containmentProblem(names: names, root: tree.root)?
+                    .contains("same file") == true, "\(names)")
+        }
+        // Different files behind the same link are fine.
+        #expect(
+            SetMemberPaths.containmentProblem(names: ["sub dir/x", "d2/y"], root: tree.root)
+                == nil)
+    }
+
     @Test func memberFoldersAreTheRootAndRealSubfoldersOnly() throws {
         let tree = try makeTree()
         defer { try? FileManager.default.removeItem(at: tree.base) }
