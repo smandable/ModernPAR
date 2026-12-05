@@ -88,6 +88,8 @@ re-running gives identical bytes). The shared entry list is `dir/`,
   AES folder. Nothing may be extracted, the plain file included.
 - `unsupported-method.7z` — LZMA2 plus the RISC-V filter ID (`0x0B`), which
   libarchive 3.7.4 does not implement: "unsupported", never "damaged".
+- `unsupported-header.7z` — the header itself packed with LZMA2 plus the
+  RISC-V filter: refused as unsupported while listing, before any entry.
 - `bad-utf16.7z` — `ok.txt`, a name holding a lone UTF-16 surrogate, and
   `after.txt`: the bad name is skipped and reported, the rest extract.
 - `unnamed-collision.7z` — a real file called `entry 2`, then an unreadable

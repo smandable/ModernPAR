@@ -344,8 +344,11 @@ struct SevenZipExtractorTests {
         expectUntouched(folder, inputs: ["\(name).7z"])
     }
 
-    @Test func anUnimplementedMethodIsUnsupportedNotDamaged() async throws {
-        let (events, folder) = try await runFixture("unsupported-method.7z")
+    /// Data behind the method (found while extracting) or the header itself (found while
+    /// listing): either way the code and the wording both say "unsupported".
+    @Test(arguments: ["unsupported-method.7z", "unsupported-header.7z"])
+    func anUnimplementedMethodIsUnsupportedNotDamaged(name: String) async throws {
+        let (events, folder) = try await runFixture(name)
         guard case .engine(let code, let message)? = finalError(events) else {
             Issue.record(
                 "expected an engine failure, got \(String(describing: finalResult(events)))")
@@ -353,7 +356,7 @@ struct SevenZipExtractorTests {
         }
         #expect(code == LibArchiveEngine.unsupportedCode)
         #expect(message.contains("compression method"))
-        expectUntouched(folder, inputs: ["unsupported-method.7z"])
+        expectUntouched(folder, inputs: [name])
     }
 
     // MARK: - Hostile archives
