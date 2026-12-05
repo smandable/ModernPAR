@@ -276,8 +276,8 @@ struct ChecksumEngineTests {
         }
         #expect(statuses.sorted { "\($0)" < "\($1)" } == [.ok, .unrecoverableCorrupt])
         #expect(run.docStatus == .checksumMismatch(ChecksumTally(damaged: 1)))
-        // Read once: only one file's bytes in the progress total.
-        #expect(run.roster.allSatisfy { $0.sizeBytes == 1 })
+        // Read once: one file opened and its one byte read, for both lines.
+        #expect(run.log.contains("Read 1 file (1 byte)."))
     }
 
     // MARK: - Cancel
