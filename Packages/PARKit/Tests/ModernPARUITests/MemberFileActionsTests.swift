@@ -103,3 +103,26 @@ struct MemberFileActionsTests {
             ).count == 1)
     }
 }
+
+/// Which list the app's one Quick Look panel belongs to (v1.2).
+@MainActor
+struct QuickLookOwnerTests {
+    @Test func onlyTheListShowingThePanelCanReleaseOrCloseIt() {
+        let owner = QuickLookOwner()
+        let a = UUID()
+        let b = UUID()
+        owner.claim(a)
+        // Another list takes the panel over; the first list's preview going away must not
+        // clear the new owner.
+        owner.claim(b)
+        owner.release(a)
+        #expect(owner.isShowing)
+        owner.close(ifOwnedBy: a)
+        #expect(owner.isShowing)
+        owner.close(ifOwnedBy: b)
+        #expect(!owner.isShowing)
+        owner.claim(a)
+        owner.release(a)
+        #expect(!owner.isShowing)
+    }
+}

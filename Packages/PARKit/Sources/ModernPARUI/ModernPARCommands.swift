@@ -69,11 +69,16 @@ public struct ModernPARCommands: Commands {
             }
             .disabled(fileRowActions?.revealSelection == nil)
 
+            // With the Quick Look panel key, no set window is focused; ⌘Y still closes it.
             Button("Quick Look") {
-                fileRowActions?.toggleQuickLook?()
+                if let toggle = fileRowActions?.toggleQuickLook {
+                    toggle()
+                } else {
+                    QuickLookOwner.shared.close()
+                }
             }
             .keyboardShortcut("y")
-            .disabled(fileRowActions?.toggleQuickLook == nil)
+            .disabled(fileRowActions?.toggleQuickLook == nil && !QuickLookOwner.shared.isShowing)
         }
 
         CommandMenu("Operation") {

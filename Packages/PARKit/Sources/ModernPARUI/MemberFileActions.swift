@@ -1,5 +1,7 @@
 import AppKit
 import ModernPARCore
+import Observation
+import Quartz
 
 /// Read access to a set's folder through its remembered sandbox grant, held for as long as
 /// Finder or Quick Look needs the files. Without a remembered grant nothing starts, and the
@@ -87,5 +89,39 @@ enum MemberFileActions {
         let pasteboard = NSPasteboard.general
         pasteboard.clearContents()
         pasteboard.writeObjects(entries.map { $0.name as NSString })
+    }
+}
+
+/// The Quick Look panel is one per app while every window's list drives its own preview, so
+/// this records which list is showing it. The File menu reads it to close the panel when the
+/// panel itself is key (the set window's focused actions are gone then), and a closing window
+/// takes its preview down with it.
+@MainActor
+@Observable
+final class QuickLookOwner {
+    static let shared = QuickLookOwner()
+
+    /// The list showing the panel, if any.
+    private(set) var owner: UUID?
+
+    var isShowing: Bool { owner != nil }
+
+    func claim(_ list: UUID) { owner = list }
+
+    func release(_ list: UUID) {
+        if owner == list { owner = nil }
+    }
+
+    /// Closes the panel. Its list hears about it through its preview binding.
+    func close() {
+        if QLPreviewPanel.sharedPreviewPanelExists(), QLPreviewPanel.shared().isVisible {
+            QLPreviewPanel.shared().close()
+        }
+        owner = nil
+    }
+
+    /// Closes the panel if `list` is showing it — for a list that is going away.
+    func close(ifOwnedBy list: UUID) {
+        if owner == list { close() }
     }
 }
