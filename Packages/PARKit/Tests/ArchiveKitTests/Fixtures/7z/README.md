@@ -1,0 +1,83 @@
+# 7z extraction fixtures
+
+Coverage for `SevenZipExtractor` (system libarchive, through the engine it
+shares with `ZipExtractor`): every codec bsdtar can write, branch filters,
+solid and non-solid layouts, splits, encrypted archives (refused), hostile
+names and damaged headers. Nothing here needs a tool that is not part of
+macOS, apart from Python 3 for the hand-built set.
+
+## Made with `/usr/bin/bsdtar` (bsdtar 3.5.3, libarchive 3.7.4; 2026-12-05)
+
+The tree for the codec fixtures:
+
+```
+a.txt                       9 B   "hello 7z\n"
+empty.bin                   0 B
+emptydir/
+sub/rand.bin           20 000 B   random (Python random.Random(42))
+sub/deeper/text.txt    49 890 B   "line N of some repetitive text\n", N = 0…1499
+Ünïcødé — 日本語.txt        13 B   "unicode name\n"
+```
+
+made with `xattr -cr tree`, then from inside it, once per codec:
+
+```
+bsdtar --format 7zip --options 7zip:compression=<codec> -cf ../<codec>.7z .
+```
+
+- `lzma1.7z`, `lzma2.7z`, `bzip2.7z`, `deflate.7z`, `ppmd.7z`, `copy.7z` —
+  one per codec. bsdtar always writes a single solid folder, so these are
+  also the solid fixtures. Each carries a `./` root entry (skipped quietly).
+- `truncated.7z` — the first 10 000 bytes of `lzma2.7z` (`head -c 10000`).
+- `split.7z.001` … `split.7z.003` — the same tree with
+  `compression=copy`, cut with `split -b 30000 -a 3` and renamed to
+  `.001`–`.003` (7-Zip's "split to volumes" naming).
+- `single.7z` — one top-level file, `single.txt` ("just one file\n"):
+  placed directly, without a wrapper folder.
+- `hostile.7z` — from a folder holding `ok.txt`, `p.txt`, `t1.txt`,
+  `t2.txt`, `st.txt` and three symlinks (`safe-link → ok.txt`,
+  `escape-link → ../../outside`, `abs-link → /etc/passwd`):
+
+  ```
+  bsdtar --format 7zip -P -cf hostile.7z \
+    -s ',^p.txt$,../../escape.txt,S' -s ',^t1.txt$,dup.txt,S' \
+    -s ',^t2.txt$,dup.txt,S' -s ',^st.txt$,.ModernPAR-extract-evil/st.txt,S' \
+    ok.txt p.txt t1.txt t2.txt st.txt safe-link escape-link abs-link
+  ```
+
+  A traversal name, a duplicate name (the second `dup.txt` holds "twin two"),
+  a staging-prefix name and two unsafe links next to a safe one.
+- `absolute.7z` — `ok.txt` plus `abs.txt` stored as `/tmp/abs-escape.txt`
+  (`-P -s ',^abs.txt$,/tmp/abs-escape.txt,S'`): re-rooted into the output,
+  never written to `/tmp`.
+- `not-a-7z.7z` — plain text with a `.7z` name.
+
+## Hand-built with `make-handbuilt-7z.py` (Python 3 standard library)
+
+bsdtar cannot write filters, non-solid archives or 7z encryption, so
+`python3 -I make-handbuilt-7z.py <folder>` writes these (deterministic;
+re-running gives identical bytes). The shared entry list is `dir/`,
+`dir/code.bin` (40 384 B with x86 call and ARM branch opcodes, SHA-256
+`c56395b8…`), `dir/notes.txt` (850 B) and an empty `empty.txt`.
+
+- `bcj-x86.7z`, `bcj-arm.7z` — LZMA2 behind the x86 BCJ / ARM branch filter.
+- `nonsolid.7z` — one folder per file.
+- `aes-data.7z` — file data in a folder that declares 7-Zip's AES-256 coder
+  (filler bytes, no real encryption: enough to test the refusal).
+- `aes-header.7z` — the header itself behind the AES coder.
+- `aes-partial.7z` — non-solid; `dir/code.bin` plain, `dir/notes.txt` in an
+  AES folder. Nothing may be extracted, the plain file included.
+- `unsupported-method.7z` — LZMA2 plus the RISC-V filter ID (`0x0B`), which
+  libarchive 3.7.4 does not implement: "unsupported", never "damaged".
+- `bad-utf16.7z` — `ok.txt`, a name holding a lone UTF-16 surrogate, and
+  `after.txt`: the bad name is skipped and reported, the rest extract.
+- `huge-count.7z` — a header claiming 99 999 999 files for two entries.
+
+## Wanted from a public corpus (not made locally)
+
+Real AES-256 7z archives can only be made with 7-Zip itself. libarchive's
+own test suite has them, BSD-2-Clause, at
+https://github.com/libarchive/libarchive/tree/v3.7.4/libarchive/test
+(uuencoded): `test_read_format_7zip_encryption_data.7z.uu`,
+`test_read_format_7zip_encryption_header.7z.uu` and
+`test_read_format_7zip_encryption_partially.7z.uu`, plus `test_read_format_7zip_bcj2_lzma2_1.7z.uu` for BCJ2.
