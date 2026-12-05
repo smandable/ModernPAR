@@ -51,10 +51,10 @@ public struct HelpView: View {
                     on name conflicts, and whether the archive segments are kept after a \
                     successful extraction. With "Move PAR files to the Trash after a \
                     successful repair or extraction" on (Settings ▸ Basic), a set's PAR \
-                    files also go to the Trash once a set that checked out fine has its \
-                    archive fully extracted from the set's window, or once a damaged set is \
-                    restored. A set that only verifies clean keeps its PAR files, and so \
-                    does one whose archive was only partly extracted.
+                    files also go to the Trash once a damaged set is restored, or once a \
+                    set that checked out (or was repaired) has its whole archive extracted \
+                    from the set's window. A partial extraction keeps them, and so does a \
+                    set that only verifies clean.
                     """)
 
                 section(
