@@ -58,6 +58,19 @@ struct StatusAnnouncementTests {
                 == true)
     }
 
+    @Test func anAbandonedPasswordRetryIsAnnouncedThen() {
+        var announcer = OutcomeAnnouncer()
+        _ = announcer.observe(.waitingToStart, isBusy: false)
+        _ = announcer.observe(.extracting, isBusy: true)
+        #expect(
+            announcer.observe(.extractionFailed, isBusy: false, retryingPassword: true) == nil)
+        // The retry never started (destination panel cancelled): the failure stands.
+        #expect(
+            announcer.observe(.extractionFailed, isBusy: false, retryingPassword: false)
+                == "Failed. Extraction failed.")
+        #expect(announcer.observe(.extractionFailed, isBusy: false) == nil)
+    }
+
     @Test func passingStatesAreNotOutcomes() {
         let passing: [DocStatus] = [
             .waitingToStart, .newParFileNeeded, .checking, .repairing, .extracting, .creating,

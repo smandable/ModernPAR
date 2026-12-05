@@ -63,6 +63,7 @@ public struct StatusBar: View {
         .onAppear { _ = announcer.observe(docStatus, isBusy: isBusy) }
         .onChange(of: isBusy) { observe() }
         .onChange(of: docStatus) { observe() }
+        .onChange(of: retryingPassword) { observe() }
         .onDisappear { presence.isShown = false }
     }
 
@@ -96,17 +97,20 @@ private final class Presence {
 struct OutcomeAnnouncer {
     private var wasBusy = false
     private var lastStatus: DocStatus?
+    private var wasRetrying = false
 
-    /// The words to announce for this state, or nil.
+    /// The words to announce for this state, or nil. A wrong-password failure is held back
+    /// while the window re-prompts; if the retry is abandoned instead, it is announced then.
     mutating func observe(
         _ status: DocStatus, isBusy: Bool, retryingPassword: Bool = false
     ) -> String? {
         defer {
             wasBusy = isBusy
             lastStatus = status
+            wasRetrying = retryingPassword
         }
         guard !isBusy, status.isRunOutcome, !retryingPassword else { return nil }
-        guard wasBusy || status != lastStatus else { return nil }
+        guard wasBusy || status != lastStatus || wasRetrying else { return nil }
         return status.spokenLabel
     }
 }

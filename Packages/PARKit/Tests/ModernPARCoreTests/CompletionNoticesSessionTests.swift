@@ -243,4 +243,41 @@ struct CompletionNoticesSessionTests {
         #expect(session.parSet != nil)
         #expect(session.fileListKind == .recoverySet)
     }
+
+    @Test func aWrongPasswordRetryThatNeverStartsEndsThePipeline() async {
+        // A chained extraction fails on a wrong password; the window's retry cannot start
+        // (the destination panel was cancelled). That is the pipeline's end: one "Extraction
+        // failed", and the run no longer reads as retrying.
+        let session = OperationSession()
+        var notices = CompletionNotices()
+        session.start(
+            SessionRoute(mode: .verifyRepair),
+            engine: verify(ending: .allFilesOK, result: .success(OperationSummary())))
+        await drain(session)
+        _ = notices.postProcessResolved(
+            session.lastRunEnd, chainedIntoExtraction: true, context: context)
+        session.chainIntoArchive(
+            URL(fileURLWithPath: "/tmp/payload.rar"), ruleName: "Built-in Unrar",
+            using: FakeExtractor(events: [
+                .docStatusChanged(.extracting), .finished(.failure(.badPassword)),
+            ]),
+            password: NoPassword(), conflicts: KeepBoth())
+        await drain(session)
+        #expect(notices.runEnded(session.lastRunEnd, context: context) == nil)
+        let endedBefore = session.runEnded
+
+        session.abandonPasswordRetry()
+        #expect(session.lastError == .passwordNeeded)
+        #expect(session.docStatus == .extractionFailed)
+        #expect(session.runEnded == endedBefore + 1, "the open queue must settle")
+        #expect(session.lastRunEnd?.willRetry == false)
+        let failed = notices.runEnded(session.lastRunEnd, context: context)
+        #expect(failed?.title == "Extraction failed")
+        #expect(!notices.awaitingChainedExtraction)
+
+        // Only a wrong-password failure can be abandoned.
+        let again = session.runEnded
+        session.abandonPasswordRetry()
+        #expect(session.runEnded == again)
+    }
 }
