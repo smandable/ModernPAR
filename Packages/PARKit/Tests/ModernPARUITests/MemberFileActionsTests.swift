@@ -34,6 +34,36 @@ struct MemberFileActionsTests {
         return urls.map { String($0.standardizedFileURL.path.dropFirst(base.count)) }
     }
 
+    @Test func membersInSubfoldersOpenAtTheirRelativePaths() throws {
+        let folder = try makeFolder(["Disc 1/Träck 01.flac", "Disc 1/Extras/notes.txt", "top.bin"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rows = [
+            row(ascii: "Disc 1/Träck 01.flac"), row(ascii: "Disc 1/Extras/notes.txt"),
+            row(ascii: "top.bin"), row(ascii: "Disc 2/gone.bin", status: .recoverableMissing),
+        ]
+        #expect(MemberFileActions.canOpen(rows, setFolder: folder))
+        let found = MemberFileActions.urls(of: rows, in: folder, readable: true)
+        #expect(
+            names(found, in: folder) == [
+                "Disc 1/Träck 01.flac", "Disc 1/Extras/notes.txt", "top.bin",
+            ])
+    }
+
+    @Test func aMemberReachedThroughALinkOutOfTheSetIsNotHandedOver() throws {
+        let folder = try makeFolder(["inside.bin"])
+        let outside = try makeFolder(["secret.bin"])
+        defer {
+            try? FileManager.default.removeItem(at: folder)
+            try? FileManager.default.removeItem(at: outside)
+        }
+        try FileManager.default.createSymbolicLink(
+            at: folder.appendingPathComponent("link"), withDestinationURL: outside)
+        let found = MemberFileActions.urls(
+            of: [row(ascii: "link/secret.bin"), row(ascii: "inside.bin")], in: folder,
+            readable: true)
+        #expect(names(found, in: folder) == ["inside.bin"])
+    }
+
     @Test func aUnicodeAliasOpensTheVerifiedFileNotTheAlias() throws {
         let folder = try makeFolder(["real.bin", "alias.bin"])
         defer { try? FileManager.default.removeItem(at: folder) }

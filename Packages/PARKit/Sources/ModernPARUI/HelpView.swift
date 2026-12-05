@@ -74,9 +74,13 @@ public struct HelpView: View {
                     "Creating recovery sets",
                     """
                     File ▸ New PAR 2 Set (⇧⌘S) or New PAR 1 Set opens a build window: add \
-                    files (all from one folder), pick the redundancy (PAR2) or the number \
-                    of parity volumes (PAR1), and Create. The recovery files are written \
-                    beside the data they protect and verify cleanly in other PAR tools. \
+                    files or folders, pick the redundancy (PAR2) or the number of parity \
+                    volumes (PAR1), and Create. A PAR2 set can span subfolders: a folder is \
+                    added with everything inside it, files from several subfolders share \
+                    their common folder, and the set stores each file by its path inside \
+                    that folder, where the recovery files are written. Hidden files and \
+                    symbolic links are left out. A PAR1 set holds files from one folder \
+                    only. The recovery files verify cleanly in other PAR tools. \
                     Empty (0-byte) files are left out of PAR2 sets — they hold no data to \
                     protect, and par2cmdline and the original MacPAR deLuxe skip them too. \
                     PAR1 sets include them.
@@ -128,8 +132,8 @@ public struct HelpView: View {
                     for .par2 and .par files, RAR and zip archives, and folders, and does \
                     exactly what opening them in ModernPAR does — selecting every volume \
                     of a set opens it once. "Create PAR2 Set with ModernPAR" appears for \
-                    any selection and opens a build window with those files added (all \
-                    from one folder, as when you drop them). Turn either command on or \
+                    any selection and opens a build window with those files and folders \
+                    added, as when you drop them. Turn either command on or \
                     off in System Settings ▸ Keyboard ▸ Keyboard Shortcuts… ▸ Services, \
                     under Files and Folders.
                     """)
