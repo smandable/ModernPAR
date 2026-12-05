@@ -102,8 +102,8 @@ extension EmbeddedEngine: Par2Creator {
             ))
 
         // A set already using this name is never this run's to delete. The engine refuses to
-        // overwrite it ("File already exists"), so that failure must not be cleaned up as if
-        // the run had written it — that deleted the existing set.
+        // overwrite it ("Could not create …: File exists"), so that failure must not be cleaned
+        // up as if the run had written it — that deleted the existing set.
         let preexisting = existingOutputNames(for: request)
 
         EngineRunSupport.noteThreadLimit(threads, run: .create, continuation: continuation)
