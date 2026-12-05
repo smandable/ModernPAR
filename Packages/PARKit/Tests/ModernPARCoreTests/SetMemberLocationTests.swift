@@ -77,6 +77,18 @@ struct SetMemberLocationTests {
         #expect(row(ascii: "naïve.bin", unicode: "naïve.bin").diskName == nil)
     }
 
+    @Test func namesThatDifferOnlyInNormalizationKeepTheEnginesBytes() {
+        // "é" decomposed (NFD) in the ASCII field, precomposed (NFC) in the Unicode name: equal
+        // as Swift strings, different files on a normalization-sensitive volume.
+        let nfd = "caf\u{0065}\u{0301}.bin"
+        let nfc = "caf\u{00E9}.bin"
+        #expect(nfd == nfc)  // canonical equivalence: why bytes must be compared
+        let entry = row(ascii: nfd, unicode: nfc)
+        #expect(entry.diskName != nil)
+        #expect(Array(entry.nameOnDisk.utf8) == Array(nfd.utf8))
+        #expect(Array(entry.name.utf8) == Array(nfc.utf8))
+    }
+
     @Test func translationMatchesTheEnginesRules() {
         #expect(Par2LocalName.translate("plain.bin") == "plain.bin")
         #expect(Par2LocalName.translate("/../x.bin") == "%2F%2E%2E/x.bin")
