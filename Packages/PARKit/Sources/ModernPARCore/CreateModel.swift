@@ -491,8 +491,23 @@ public final class CreateModel {
     /// Builds the engine request for an output `.par2`/`.par` URL in the source folder.
     public func makeRequest(parFile: URL, folderBookmark: Data?) -> CreateRequest {
         CreateRequest(
-            parFile: parFile, files: items.map(\.url), options: options,
+            parFile: parFile, files: requestFiles(writingTo: parFile), options: options,
             folderBookmark: folderBookmark,
             par1VolumeCount: kind == .par1 ? par1VolumeCount : nil)
+    }
+
+    /// The files spelled under the `.par2`'s own folder path. The engine stores each file by
+    /// cutting that path off the front of the file's, byte for byte, so the two must agree:
+    /// the items hold resolved paths (`/private/var/…`), while the `.par2` may be named
+    /// through another spelling of the same folder (`/var/…`, a link to it). When the
+    /// `.par2`'s folder is not the root, the items go as they are and the engine refuses.
+    private func requestFiles(writingTo parFile: URL) -> [URL] {
+        let output = parFile.deletingLastPathComponent()
+        guard let root, output.path != root.path,
+            let outputReal = SetMemberPaths.realPath(output.path),
+            outputReal == SetMemberPaths.realPath(root.path)
+        else { return items.map(\.url) }
+        let base = output.path.hasSuffix("/") ? output.path : output.path + "/"
+        return items.map { URL(fileURLWithPath: base + $0.relativePath) }
     }
 }

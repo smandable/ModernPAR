@@ -85,6 +85,26 @@ struct CreateSubfolderTests {
         #expect(request.files.count == 2)
     }
 
+    @Test func aParFileNamedThroughAnotherSpellingOfTheRootGetsThatSpelling() throws {
+        // The temporary folder is reached through /var, a link to /private/var: the items
+        // hold the resolved paths, the .par2 here is named through the link.
+        let root = try makeTree(["x/y.bin": 5, "w.bin": 5])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = CreateModel()
+        model.add([root])
+        let parFile = root.appendingPathComponent("set.par2")
+        try #require(parFile.deletingLastPathComponent().path != model.root?.path)
+        let request = model.makeRequest(parFile: parFile, folderBookmark: nil)
+        #expect(
+            request.files.map(\.path).sorted() == [root.path + "/w.bin", root.path + "/x/y.bin"])
+
+        // A .par2 somewhere else keeps the items as they are (and the engine refuses it).
+        let elsewhere = FileManager.default.temporaryDirectory.appendingPathComponent("set.par2")
+        #expect(
+            model.makeRequest(parFile: elsewhere, folderBookmark: nil).files
+                == model.items.map(\.url))
+    }
+
     @Test func hiddenEntriesAndLinksAreLeftOutAndPackagesAreKept() throws {
         let root = try makeTree([
             "keep.bin": 4, ".DS_Store": 4, ".hidden/inside.bin": 4, "Tool.app/Contents/bin": 4,
