@@ -140,6 +140,11 @@ applied to 1.5.0 without conflicts.
    treated as one with no description, and the rest of the set is verified. Regression test:
    EnginePatchRegressionTests.descriptionWithAnEmptyNameIsIgnoredInsteadOfFailingTheRun.
 
+12. src/par2repairer.cpp VerifyDataFile — in the !blockverifiable branch the whole-file MD5 is
+   written into the function's hashfull. Upstream declared a shadowing local, so in a set with
+   no IFSC packets at all no file ever matched its whole-file hash and an intact set read as
+   damaged. Regression test: EnginePatchRegressionTests.intactSetWithoutSliceChecksumsVerifiesClean.
+
 Success-path behavior is unchanged by all patches.
 
 SHIM-SIDE MITIGATION (not a patch to this tree; re-check it on every bump):
