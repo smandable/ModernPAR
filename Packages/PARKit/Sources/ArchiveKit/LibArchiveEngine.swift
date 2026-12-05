@@ -508,8 +508,7 @@ enum LibArchiveEngine {
             entryIndex += 1
             guard let rawName = entryName(entry) else {
                 // Not dropped silently: the run reports a skip and reads as partial.
-                bridge.skip(
-                    "entry \(entryIndex)", reason: "its name is not valid Unicode")
+                bridge.skipUnnamed(position: entryIndex, reason: "not valid Unicode")
                 if let stop = passOver() { return stop }
                 continue
             }

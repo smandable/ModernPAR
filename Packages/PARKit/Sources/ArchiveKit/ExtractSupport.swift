@@ -327,6 +327,16 @@ final class ExtractBridge: @unchecked Sendable {
         continuation.yield(.logLine("Skipped \"\(name)\" (\(reason))."))
     }
 
+    /// An entry with no usable name (not valid Unicode): there is no row to look up — a
+    /// name made up for it could be a real file's — so it is only counted and reported.
+    func skipUnnamed(position: Int, reason: String) {
+        lock.lock()
+        skippedCount += 1
+        lock.unlock()
+        continuation.yield(
+            .logLine("Skipped an entry with no usable name (entry \(position), \(reason))."))
+    }
+
     /// Engine code 21 (UNRARSHIM_UNKNOWN_ERROR) on a per-file basis means the entry was
     /// SKIPPED with a warning (e.g. an unsafe/absolute symlink the engine never extracts) —
     /// reported, but it must not read as data damage.

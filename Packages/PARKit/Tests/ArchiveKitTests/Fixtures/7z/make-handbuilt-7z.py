@@ -172,6 +172,9 @@ FIXTURES = {
         [("plain.txt", b"0123456789\n" * 100)], extra_coder=RISCV),
     "bad-utf16.7z": lambda: build(
         [("ok.txt", b"ok\n"), ("bad\ud800name.txt", b"bad\n"), ("after.txt", b"after\n")]),
+    # The unreadable name is the second entry; a real file is called "entry 2".
+    "unnamed-collision.7z": lambda: build(
+        [("entry 2", b"real\n"), ("bad\udc00name.txt", b"bad\n"), ("after.txt", b"after\n")]),
     "huge-count.7z": lambda: build(
         [("a.txt", b"a\n"), ("b.txt", b"b\n")], num_files=99_999_999),
 }

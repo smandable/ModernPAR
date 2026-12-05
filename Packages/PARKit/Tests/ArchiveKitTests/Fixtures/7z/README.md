@@ -71,6 +71,9 @@ re-running gives identical bytes). The shared entry list is `dir/`,
   libarchive 3.7.4 does not implement: "unsupported", never "damaged".
 - `bad-utf16.7z` — `ok.txt`, a name holding a lone UTF-16 surrogate, and
   `after.txt`: the bad name is skipped and reported, the rest extract.
+- `unnamed-collision.7z` — a real file called `entry 2`, then an unreadable
+  name as the second entry, then `after.txt`: the skip must not touch the
+  real file's row.
 - `huge-count.7z` — a header claiming 99 999 999 files for two entries.
 
 ## Wanted from a public corpus (not made locally)
