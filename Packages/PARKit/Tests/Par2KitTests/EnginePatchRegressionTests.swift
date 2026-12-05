@@ -104,6 +104,39 @@ struct EnginePatchRegressionTests {
         }
     }
 
+    /// A real set over small random files (4 KiB slices), made by the embedded engine.
+    private func makeSet(
+        in dir: URL, files: [(name: String, size: Int)], recoveryBlocks: UInt32 = 32
+    ) throws -> (par: URL, files: [URL]) {
+        var urls: [URL] = []
+        for file in files {
+            let url = dir.appendingPathComponent(file.name)
+            try Data((0..<file.size).map { _ in UInt8.random(in: .min ... .max) }).write(to: url)
+            urls.append(url)
+        }
+        let par = dir.appendingPathComponent("set.par2")
+        try Par2Create.createSet(
+            parFile: par, files: urls, blockSize: 4096, recoveryBlockCount: recoveryBlocks)
+        return (par, urls)
+    }
+
+    /// Rewrites the set's Main packet File ID lists.
+    private func rewriteMain(
+        in dir: URL, _ change: (_ recoverable: [Data], _ other: [Data]) -> ([Data], [Data])
+    ) throws {
+        try Par2Surgery.rewrite(folder: dir) { packet in
+            guard packet.type == Par2Surgery.mainType else { return [packet] }
+            let parts = Par2Surgery.mainParts(packet.body)
+            let (recoverable, other) = change(parts.recoverable, parts.other)
+            return [
+                Par2Surgery.Packet(
+                    type: packet.type,
+                    body: Par2Surgery.mainBody(
+                        sliceSize: parts.sliceSize, recoverable: recoverable, other: other))
+            ]
+        }
+    }
+
     // MARK: - Cancelling while two files are being scanned
 
     @Test func cancellingDuringAParallelScanReturnsInsteadOfDeadlocking() async throws {
@@ -130,5 +163,34 @@ struct EnginePatchRegressionTests {
         // The engine is usable again afterwards: an uncancelled verify of the same set passes.
         let again = runShim(anchor: parPath, repair: false, controller: Controller())
         #expect(again == PAR2SHIM_SUCCESS)
+    }
+
+    // MARK: - A Main packet that lists one File ID twice
+
+    @Test(arguments: ["repeated", "listedInBoth"])
+    func mainPacketRepeatingAFileIDIsRefused(_ shape: String) throws {
+        // The engine built one source-file object per Main packet ENTRY, so a repeated ID put
+        // the same object at two indices: blocks counted twice, two file threads on one file,
+        // and a repair that wrote past the end of its block lists. The engine now refuses the
+        // set before it scans or touches anything.
+        let dir = try scratchDirectory("dup-id")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
+        try rewriteMain(in: dir) { recoverable, other in
+            shape == "repeated"
+                ? (recoverable + [recoverable[0]], other) : (recoverable, other + [recoverable[0]])
+        }
+        let verify = Controller()
+        #expect(runShim(anchor: set.par, repair: false, controller: verify) == PAR2SHIM_LOGIC_ERROR)
+        #expect(verify.lines.contains { $0.contains("more than once") })
+
+        // A repair is refused the same way, and leaves the damaged file as it is.
+        var damaged = try Data(contentsOf: set.files[0])
+        damaged.replaceSubrange(0..<8192, with: Data(count: 8192))
+        try damaged.write(to: set.files[0])
+        let repair = Controller()
+        #expect(runShim(anchor: set.par, repair: true, controller: repair) == PAR2SHIM_LOGIC_ERROR)
+        #expect(try Data(contentsOf: set.files[0]) == damaged)
+        #expect(!FileManager.default.fileExists(atPath: set.files[0].path + ".1"))
     }
 }

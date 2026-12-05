@@ -20,6 +20,7 @@
 
 #include "libpar2internal.h"
 #include "foreach_parallel.h"
+#include <set> // MODERNPAR PATCH (see VENDORED.txt): CreateSourceFileList's File ID check
 
 #ifdef _MSC_VER
 #ifdef _DEBUG
@@ -994,10 +995,23 @@ bool Par2Repairer::CheckPacketConsistency(void)
 // into the correct order and determine their filenames
 bool Par2Repairer::CreateSourceFileList(void)
 {
+  // MODERNPAR PATCH (see VENDORED.txt): refuse a Main packet that lists one File ID more than
+  // once (twice as recoverable, or as both recoverable and non-recovery). Every index below
+  // would share one Par2RepairerSourceFile, so its blocks were allocated and counted twice,
+  // two file threads verified the same file, and a repair wrote past the end of its block
+  // lists in ComputeRSmatrix.
+  std::set<MD5Hash> seenfileids;
+
   // For each FileId entry in the main packet
   for (u32 filenumber=0; filenumber<mainpacket->TotalFileCount(); filenumber++)
   {
     const MD5Hash &fileid = mainpacket->FileId(filenumber);
+
+    if (!seenfileids.insert(fileid).second)
+    {
+      serr << "The main packet lists file number " << filenumber+1 << "'s ID more than once." << std::endl;
+      return false;
+    }
 
     // Look up the fileid in the source file map
     std::map<MD5Hash, Par2RepairerSourceFile*>::iterator sfmi = sourcefilemap.find(fileid);
