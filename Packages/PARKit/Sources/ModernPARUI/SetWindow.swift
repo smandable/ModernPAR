@@ -25,6 +25,8 @@ public struct SetWindow: View {
     @State private var claimedURL: URL?
     /// Table selection — powers Edit ▸ Copy (file names) and Select All Non-OK.
     @State private var selection: Set<UUID> = []
+    /// The "verify/repair finished" notification, one per pipeline.
+    @State private var completionNotifier = CompletionNotifier()
 
     let route: SessionRoute?
     public init(route: SessionRoute?) { self.route = route }
@@ -177,8 +179,15 @@ public struct SetWindow: View {
             // hands-off MacPAR/SABnzbd pipeline. AutoDeletePnn has already run inside the
             // session if this was a restore. (ROADMAP Phase 5; Phase 7 prefs)
             guard generation > 0 else { return }
-            guard model.settings.autoPostProcess else { return }
+            guard model.settings.autoPostProcess else {
+                completionNotifier.postProcessResolved(
+                    session, chainedIntoExtraction: false, settings: model.settings)
+                return
+            }
             let outcome = PostProcessor.apply(session: session, model: model, manual: false)
+            // A chained extraction's own notification stands for the whole pipeline.
+            completionNotifier.postProcessResolved(
+                session, chainedIntoExtraction: outcome == .chained, settings: model.settings)
             if model.settings.autoCloseAfterPostProcess {
                 switch outcome {
                 case .opened: dismiss()
@@ -188,6 +197,7 @@ public struct SetWindow: View {
             }
         }
         .onChange(of: session.runEnded) { _, _ in
+            completionNotifier.runEnded(session, settings: model.settings)
             // Settle the multi-open ticket one runloop tick later: a post-process chain or a
             // wrong-password retry fired by this same event has set the session busy again by
             // then, and the queue keeps waiting. Settling twice is harmless (no-op).

@@ -61,6 +61,11 @@ public final class OperationSession {
     /// runloop tick, so a chain/retry fired by the same event has already re-marked the
     /// session busy. (doc-01 §5.6 `SimultaneousProcessing`; ROADMAP Phase 7)
     public private(set) var runEnded = 0
+    /// How the last engine run ended — recorded in the same job that bumps `runEnded` for a
+    /// finished run, or by `cancel()`. The "operation finished" notification decides from
+    /// it (`CompletionNotices`); parse-only opens and declined grants record nothing.
+    public private(set) var lastRunEnd: RunEnd?
+    private var runEndSequence = 0
     /// `AutoDeletePnn` (doc-01 §5.1), mirrored from Settings by the window. When on, the set's
     /// par files go to the Trash once they have done their job: after a successful RESTORE,
     /// or after an extraction run from the set's window (the automatic post-process chain,
@@ -276,6 +281,7 @@ public final class OperationSession {
             // Unconditional while busy: a queued run cancelled before its engine claimed a
             // status is still a cancelled run. (ROADMAP Phase 8 polish)
             docStatus = .cancelled
+            recordRunEnd(wasCancelled: true, triggersPostProcess: false, willRetry: false)
             // A cancelled run ends the pipeline; the multi-open queue must not wait forever.
             runEnded += 1
         }
@@ -724,6 +730,19 @@ public final class OperationSession {
         return Scope(url: url, didStart: url.startAccessingSecurityScopedResource())
     }
 
+    private func recordRunEnd(wasCancelled: Bool, triggersPostProcess: Bool, willRetry: Bool) {
+        runEndSequence += 1
+        let kind: RunEnd.Kind
+        switch runKind {
+        case .verifyRepair: kind = .verifyRepair
+        case .extract: kind = .extract
+        case .create: kind = .create
+        }
+        lastRunEnd = RunEnd(
+            sequence: runEndSequence, kind: kind, status: docStatus, wasCancelled: wasCancelled,
+            triggersPostProcess: triggersPostProcess, willRetry: willRetry)
+    }
+
     /// `keepingDocument` preserves the parsed set, header, and anchor across an engine run
     /// (the engine re-emits the roster; the document identity does not change). `keepingLog`
     /// carries the output pane across a CHAINED operation (verify → post-process extraction)
@@ -876,7 +895,21 @@ public final class OperationSession {
                 }
                 // A green verify/repair end is the post-processing trigger (ROADMAP Phase 5).
                 // Extraction runs never bump it — a chained extraction must not re-chain.
+                var triggersPostProcess = false
                 if case .success = result, runKind == .verifyRepair, docStatus.isGreenEndState {
+                    triggersPostProcess = true
+                }
+                var wasCancelled = false
+                var willRetry = false
+                if case .failure(let error) = result {
+                    wasCancelled = error == .cancelled
+                    // The window re-prompts and re-runs a wrong-password extraction.
+                    willRetry = error == .badPassword && runKind == .extract
+                }
+                recordRunEnd(
+                    wasCancelled: wasCancelled, triggersPostProcess: triggersPostProcess,
+                    willRetry: willRetry)
+                if triggersPostProcess {
                     postProcessReady += 1
                 }
                 // Settlement signal LAST: by the time the queue's deferred check runs, any

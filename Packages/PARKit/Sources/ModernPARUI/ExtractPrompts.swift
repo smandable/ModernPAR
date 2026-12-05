@@ -102,7 +102,9 @@ public final class ExtractionNotifier: NSObject, UNUserNotificationCenterDelegat
         let show = UNNotificationAction(identifier: "show-in-finder", title: "Show in Finder")
         center.setNotificationCategories([
             UNNotificationCategory(
-                identifier: "extraction-finished", actions: [show], intentIdentifiers: [])
+                identifier: "extraction-finished", actions: [show], intentIdentifiers: []),
+            UNNotificationCategory(
+                identifier: "operation-finished", actions: [show], intentIdentifiers: []),
         ])
     }
 
@@ -114,6 +116,23 @@ public final class ExtractionNotifier: NSObject, UNUserNotificationCenterDelegat
         content.body = "“\(url.lastPathComponent)” was extracted."
         content.userInfo = ["path": url.path]
         content.categoryIdentifier = "extraction-finished"
+        content.sound = .default
+        post(content)
+    }
+
+    /// A verify, repair or create finished (`CompletionNotices` decides when and what).
+    /// Delivered exactly like "Extraction finished": same permission flow, a banner even
+    /// while the app is frontmost, and Show in Finder when there is something to reveal.
+    public func notify(_ notice: CompletionNotice) {
+        guard Bundle.main.bundleIdentifier != nil else { return }
+        prepare()
+        let content = UNMutableNotificationContent()
+        content.title = notice.title
+        content.body = notice.body
+        if let reveal = notice.revealURL {
+            content.userInfo = ["path": reveal.path]
+            content.categoryIdentifier = "operation-finished"
+        }
         content.sound = .default
         post(content)
     }
