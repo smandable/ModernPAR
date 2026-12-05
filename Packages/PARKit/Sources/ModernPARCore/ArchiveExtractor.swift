@@ -29,6 +29,9 @@ public struct ExtractOptions: Sendable {
     /// Consulted when `filenameEncoding` is `.automatic` and names need a non-UTF-8 decode;
     /// nil falls back to lossy UTF-8.
     public var encodingPicker: (any FilenameEncodingPicker)?
+    /// The run's point of no return, shared with whoever may cancel it (the session). nil:
+    /// the extractor makes its own, cancelled only when its event stream is dropped.
+    public var commitGate: ExtractCommitGate?
 
     public init(
         destination: ExtractDestination = .besideArchive,
@@ -42,6 +45,55 @@ public struct ExtractOptions: Sendable {
         self.segmentDisposal = segmentDisposal
         self.filenameEncoding = filenameEncoding
         self.encodingPicker = encodingPicker
+    }
+}
+
+/// One extraction run's point of no return: the moment, after every prompt, just before the
+/// extracted output starts changing the user's folder. The extractor asks to `commit()` there;
+/// the session's Cancel asks to `cancel()`. Whichever comes first wins, decided under one lock:
+/// a cancel that wins means nothing is placed; a cancel that loses means the output is already
+/// being moved into place and the run finishes as it would have without it.
+public final class ExtractCommitGate: @unchecked Sendable {
+    /// Where `commit()` calls a test hold (see `init(hold:)`).
+    public enum Moment: Sendable { case aboutToCommit, committed }
+
+    private enum State { case open, cancelled, committed }
+    private let lock = NSLock()
+    private var state = State.open
+    private let hold: (@Sendable (Moment) -> Void)?
+
+    public init() { hold = nil }
+
+    /// For tests: `hold` runs on the extractor's thread just before it asks to commit and just
+    /// after a commit succeeds, and may block there so a test can cancel on either side.
+    public init(hold: @escaping @Sendable (Moment) -> Void) { self.hold = hold }
+
+    /// Cancels unless the run already committed. Returns whether the run is cancelled: true if
+    /// this (or an earlier) cancel won and nothing will be placed; false if it came too late.
+    @discardableResult
+    public func cancel() -> Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        if state == .open { state = .cancelled }
+        return state == .cancelled
+    }
+
+    /// The extractor's side: true = go ahead and place the output (no cancel can stop it now);
+    /// false = the run was cancelled first.
+    public func commit() -> Bool {
+        hold?(.aboutToCommit)
+        lock.lock()
+        if state == .open { state = .committed }
+        let committed = state == .committed
+        lock.unlock()
+        if committed { hold?(.committed) }
+        return committed
+    }
+
+    public var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return state == .cancelled
     }
 }
 

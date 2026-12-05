@@ -177,11 +177,15 @@ public final class OperationSession {
         return a.count - i < b.count - j
     }
     private var task: Task<Void, Never>?
+    /// The running extraction's point of no return, shared with its extractor.
+    private var extractGate: ExtractCommitGate?
+    /// This run already said its Cancel came too late.
+    private var reportedLateCancel = false
 
     public init() {}
 
     public func start(_ route: SessionRoute, engine: any PAR2Engine) {
-        cancel()
+        stopRun()
         reset(keepingDocument: true)
         // Only a verify/repair run may arm the post-process chain — a future create run
         // (Phase 6) ending green over a roster that names the source archive must NOT
@@ -270,7 +274,26 @@ public final class OperationSession {
         return !FileManager.default.isReadableFile(atPath: folder.path)
     }
 
+    /// The user's Cancel. An extraction already past its point of no return (moving its output
+    /// into place, see `ExtractCommitGate`) is not stopped: it finishes as it would have, and the
+    /// log says the Cancel came too late.
     public func cancel() {
+        if isBusy, let extractGate, !extractGate.cancel() {
+            if !reportedLateCancel {
+                reportedLateCancel = true
+                log.append(
+                    "Too late to cancel: the extracted files were already being moved into place.")
+            }
+            return
+        }
+        stopRun()
+    }
+
+    /// Ends the current run now, if there is one: the user's Cancel that won, or a new run (or
+    /// document) replacing it. An extraction that already committed keeps its placed output;
+    /// only a run whose Cancel won delivered nothing.
+    private func stopRun() {
+        let cancelWon = extractGate?.cancel() ?? true
         task?.cancel()
         task = nil
         // The cancelled task's completion is discarded (`!Task.isCancelled` guard), so terminal
@@ -281,7 +304,7 @@ public final class OperationSession {
             // Unconditional while busy: a queued run cancelled before its engine claimed a
             // status is still a cancelled run. (ROADMAP Phase 8 polish)
             docStatus = .cancelled
-            if runKind == .extract, placedURL == nil { withdrawUndeliveredRows() }
+            if runKind == .extract, placedURL == nil, cancelWon { withdrawUndeliveredRows() }
             recordRunEnd(wasCancelled: true, triggersPostProcess: false, willRetry: false)
             // A cancelled run ends the pipeline; the multi-open queue must not wait forever.
             runEnded += 1
@@ -311,7 +334,7 @@ public final class OperationSession {
         conflicts: any ConflictResolver,
         preservingHistory: Bool = false
     ) {
-        cancel()
+        stopRun()
         reset(keepingDocument: true, keepingLog: preservingHistory)
         runKind = .extract
         lastExtractionFullyDelivered = false
@@ -327,6 +350,11 @@ public final class OperationSession {
         // docStatus stays .waitingToStart until the engine's own .docStatusChanged(.extracting)
         // arrives — RAR runs serialize process-wide, so this run may be QUEUED behind another
         // window's extraction and must not claim to be extracting while it waits.
+        // One gate per run, shared with the extractor (a caller may supply its own).
+        var options = options
+        let gate = options.commitGate ?? ExtractCommitGate()
+        options.commitGate = gate
+        extractGate = gate
         let stream = extractor.extract(
             route, options: options, password: password, conflicts: conflicts)
         task = Task { [weak self] in
@@ -340,7 +368,7 @@ public final class OperationSession {
     /// verify/repair, so the window renders progress with identical machinery; on success the
     /// created `.par2` becomes `placedURL` (powering "Show in Finder").
     public func startCreate(_ request: CreateRequest, using creator: any Par2Creator) {
-        cancel()
+        stopRun()
         reset(keepingDocument: true)
         runKind = .create
         openedURL = request.parFile
@@ -375,7 +403,7 @@ public final class OperationSession {
     /// then grant — read as one dialog repeating, and cancelling the second silently killed
     /// the run (r/macapps report, 2026-07). Follow with `requestExtract`.
     public func stageArchive(_ url: URL) {
-        cancel()
+        stopRun()
         reset()
         openedURL = url
         anchorURL = url
@@ -561,7 +589,7 @@ public final class OperationSession {
         thenVerifyUsing engine: (any PAR2Engine)? = nil,
         autoRepair: Bool = true
     ) {
-        cancel()
+        stopRun()
         reset()
         setBusy(true)
         docStatus = .checking
@@ -791,6 +819,8 @@ public final class OperationSession {
         }
         placedURL = nil
         lastError = nil
+        extractGate = nil
+        reportedLateCancel = false
         if !keepingDocument {
             parSet = nil
             openedURL = nil

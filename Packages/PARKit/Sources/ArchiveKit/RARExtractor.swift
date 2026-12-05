@@ -30,7 +30,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         conflicts: any ConflictResolver
     ) -> AsyncStream<EngineEvent> {
         AsyncStream { continuation in
-            let token = ExtractCancelToken()
+            let token = ExtractCancelToken(gate: options.commitGate)
             continuation.onTermination = { _ in token.cancel() }
             Self.queue.async {
                 // Quit gating: the run owns its staging folder until execute's defers finish,
@@ -237,6 +237,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 staging: staging, destFolder: destFolder, fallbackName: archiveBase,
                 isReservedTarget: { RARVolumes.belongsToSet($0, firstVolume: firstVolume) },
                 conflicts: ConflictBroker(resolver: conflicts, token: token),
+                commit: { token.commit() },
                 continuation: continuation)
             {
             case .placed(let url):
@@ -280,6 +281,11 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 return
             case .cancelledByUser:
                 continuation.yield(.logLine("Extraction cancelled at the destination conflict."))
+                bridge.withdrawUndelivered()
+                continuation.yield(.finished(.failure(.cancelled)))
+                return
+            case .cancelledBeforePlacing:
+                continuation.yield(.logLine("Extraction cancelled."))
                 bridge.withdrawUndelivered()
                 continuation.yield(.finished(.failure(.cancelled)))
                 return
