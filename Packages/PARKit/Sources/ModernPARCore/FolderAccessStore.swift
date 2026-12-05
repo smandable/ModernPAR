@@ -50,7 +50,11 @@ public enum OpenFilesBroker {
         }
     }
 
+    /// Fed from two places: the set window's `onOpenURL` (SwiftUI hands it the first URL of
+    /// an open event) and the app delegate's `application(_:open:)`, which then receives only
+    /// the remaining URLs — often none. An empty delivery is a no-op.
     public static func deliver(_ urls: [URL]) {
+        guard !urls.isEmpty else { return }
         if let handler {
             handler(urls)
         } else {
