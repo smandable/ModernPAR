@@ -653,6 +653,18 @@ bool Par2Repairer::LoadDescriptionPacket(DiskFile *diskfile, u64 offset, PACKET_
     // Does the source file already have a description packet
     if (sourcefile->GetDescriptionPacket())
     {
+      // MODERNPAR PATCH (see VENDORED.txt): a second description of the same file that says
+      // something else (another name, size or hash) makes the set ambiguous: which one is
+      // used would depend on the order the files were read in.
+      const DescriptionPacket *existing = sourcefile->GetDescriptionPacket();
+      if (existing->FileName() != packet->FileName() ||
+          existing->FileSize() != packet->FileSize() ||
+          existing->HashFull() != packet->HashFull() ||
+          existing->Hash16k() != packet->Hash16k())
+      {
+        conflictingfileids.insert(fileid);
+      }
+
       // Yes. We don't need another copy
       delete packet;
       return false;
@@ -1012,6 +1024,13 @@ bool Par2Repairer::CreateSourceFileList(void)
   // two file threads verified the same file, and a repair wrote past the end of its block
   // lists in ComputeRSmatrix.
   std::set<MD5Hash> seenfileids;
+
+  // MODERNPAR PATCH (see VENDORED.txt): refuse a set that describes one file two ways.
+  if (!conflictingfileids.empty())
+  {
+    serr << "The recovery files describe " << conflictingfileids.size() << " file(s) in two different ways." << std::endl;
+    return false;
+  }
 
   // For each FileId entry in the main packet
   for (u32 filenumber=0; filenumber<mainpacket->TotalFileCount(); filenumber++)
