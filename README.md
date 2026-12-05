@@ -31,6 +31,8 @@ Built with **Swift 6 + SwiftUI** (Xcode 26, macOS 14+).
 - **Create** PAR2 recovery sets: add files (all in one folder), pick redundancy %, block size
   (automatic or manual), and recovery-file sizing, then `⇧⌘S` — the index and recovery volumes
   land in the folder and verify clean in `par2cmdline`/MultiPar.
+- **Finder integration**: right-click files in Finder ▸ Services to verify, extract, or start
+  a new PAR2 set.
 - Drag-and-drop, dock-open, completion notifications with "Show in Finder", and a one-time
   per-folder access grant that the sandbox needs (remembered across launches).
 

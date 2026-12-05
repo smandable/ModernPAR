@@ -42,7 +42,7 @@ public struct SettingsView: View {
                 "Move PAR files to the Trash after a successful repair or extraction",
                 isOn: settings.autoDeleteParFiles)
             Text(
-                "After a damaged set is restored, or after its archive extracts successfully from the set's window. A set that only verifies clean keeps its PAR files. Nothing is deleted permanently: where there is no Trash, the files stay in place."
+                "After a damaged set is restored, or after a set that checked out fine has its archive fully extracted from the set's window. A set that only verifies clean keeps its PAR files. Nothing is deleted permanently: where there is no Trash, the files stay in place."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
