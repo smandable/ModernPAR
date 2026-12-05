@@ -32,11 +32,23 @@ final class CompletionNotifier {
         _ session: OperationSession, settings: ModernPARCore.Settings
     ) -> CompletionNoticeContext {
         // The set's .par2 for a verify, the new .par2 for a create, the archive for a chained
-        // extraction. Show in Finder reveals the created set, or the verified one.
+        // extraction. Show in Finder reveals the created set, or the verified one — unless it
+        // is already gone (a repair with "Move PAR files to the Trash" on trashes the set,
+        // anchor included, before the run end is recorded): then it opens the set's folder.
         let document = session.anchorURL ?? session.openedURL
+        let target = session.placedURL ?? session.anchorURL
+        let folder = target?.deletingLastPathComponent()
+        let file: URL? =
+            switch RevealAction.choose(
+                file: target, folder: folder,
+                exists: { FileManager.default.fileExists(atPath: $0.path) })
+            {
+            case .selectFile(let url): url
+            case .openFolder, .nothing: nil
+            }
         return CompletionNoticeContext(
             documentName: document?.lastPathComponent ?? "the set",
-            revealURL: session.placedURL ?? session.anchorURL,
+            revealURL: file, revealFolder: folder,
             unattended: settings.unattendedOperation)
     }
 }

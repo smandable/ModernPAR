@@ -280,4 +280,66 @@ struct CompletionNoticesTests {
         #expect(notice(.create, .createFailed, unattended: true)?.outcome == .failed)
         #expect(notice(.create, .createdSuccessfully, unattended: true)?.outcome == .created)
     }
+
+    // MARK: - Show in Finder
+
+    @Test func showInFinderFallsBackToTheSetsFolderOnceTheParFilesAreTrashed() {
+        let folder = URL(fileURLWithPath: "/tmp/sets", isDirectory: true)
+        let present: Set<String> = [folder.path, anchor.path]
+        // The set is still there: select it.
+        #expect(
+            RevealAction.choose(file: anchor, folder: folder, exists: { present.contains($0.path) })
+                == .selectFile(anchor))
+        // "Move PAR files to the Trash" took the anchor away (at post time, or by the time
+        // the user clicks): open the set's folder instead of revealing a dead path.
+        #expect(
+            RevealAction.choose(file: anchor, folder: folder, exists: { $0.path == folder.path })
+                == .openFolder(folder))
+        // Posted with the anchor already gone: no file, the folder.
+        #expect(
+            RevealAction.choose(file: nil, folder: folder, exists: { $0.path == folder.path })
+                == .openFolder(folder))
+        // The folder itself is gone too: nothing to show (the click beeps).
+        #expect(
+            RevealAction.choose(file: anchor, folder: folder, exists: { _ in false }) == .nothing)
+        // Never a path outside the set's folder.
+        let elsewhere = URL(fileURLWithPath: "/tmp/other/movie.par2")
+        #expect(
+            RevealAction.choose(file: elsewhere, folder: folder, exists: { _ in true })
+                == .openFolder(folder))
+        #expect(
+            RevealAction.choose(
+                file: URL(fileURLWithPath: "/tmp/sets-2/movie.par2"), folder: folder,
+                exists: { _ in true }) == .openFolder(folder))
+    }
+
+    @Test func aNoticeCarriesTheSetsFolderButAFailureRevealsNothing() throws {
+        let folder = URL(fileURLWithPath: "/tmp/sets", isDirectory: true)
+        let trashed = CompletionNoticeContext(
+            documentName: "movie.par2", revealURL: nil, revealFolder: folder, unattended: false)
+        let repaired = try #require(
+            CompletionNotices.verifyNotice(status: .restoredSuccessfully, context: trashed))
+        #expect(repaired.revealURL == nil)
+        #expect(repaired.revealFolder == folder)
+        #expect(repaired.canReveal)
+        let failed = try #require(
+            CompletionNotices.verifyNotice(status: .notValid, context: trashed))
+        #expect(!failed.canReveal)
+        let createFailed = try #require(
+            CompletionNotices.createNotice(status: .createFailed, context: trashed))
+        #expect(!createFailed.canReveal)
+    }
+
+    // MARK: - Presentation
+
+    @Test func runFinishedNoticesAreQuietWhileTheAppIsActive() {
+        #expect(NoticePresentation.choose(isRunFinished: true, appIsActive: true) == .listOnly)
+        #expect(
+            NoticePresentation.choose(isRunFinished: true, appIsActive: false) == .bannerAndSound)
+        // "Extraction finished" and unattended failures keep their banner and sound.
+        #expect(
+            NoticePresentation.choose(isRunFinished: false, appIsActive: true) == .bannerAndSound)
+        #expect(
+            NoticePresentation.choose(isRunFinished: false, appIsActive: false) == .bannerAndSound)
+    }
 }

@@ -88,10 +88,12 @@ public struct HelpView: View {
                     When a verify, repair or create finishes, ModernPAR posts a \
                     notification with the set's name: all files correct, repaired, repair \
                     not possible (with how many more recovery blocks the set needs), set \
-                    created, or failed — click it, or Show in Finder, to reveal the set. \
-                    When a successful check goes on to extract an archive, the "Extraction \
-                    finished" notification covers the whole run. A cancelled run posts \
-                    nothing. Turn them off or change their style in System Settings ▸ \
+                    created, or failed — click it, or Show in Finder, to reveal the set (or \
+                    its folder, once the PAR files have gone to the Trash). While ModernPAR \
+                    is the active app the notification goes quietly to Notification Center, \
+                    without a banner or sound. When a successful check goes on to extract an \
+                    archive, the "Extraction finished" notification covers the whole run. A \
+                    cancelled run posts nothing. Turn them off or change their style in System Settings ▸ \
                     Notifications ▸ ModernPAR.
                     """)
 

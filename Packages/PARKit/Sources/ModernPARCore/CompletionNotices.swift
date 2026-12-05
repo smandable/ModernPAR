@@ -34,7 +34,8 @@ public struct RunEnd: Equatable, Sendable {
 }
 
 /// One "operation finished" user notification: a short title, the set's name in the body,
-/// and what "Show in Finder" reveals (nil = no action).
+/// and what "Show in Finder" reveals: `revealURL` (a file to select) when it still exists,
+/// else `revealFolder` (the set's folder, opened). Both nil = no action.
 public struct CompletionNotice: Equatable, Sendable {
     public enum Outcome: Equatable, Sendable {
         case allFilesOK
@@ -49,22 +50,42 @@ public struct CompletionNotice: Equatable, Sendable {
     public let title: String
     public let body: String
     public let revealURL: URL?
+    public let revealFolder: URL?
+
+    public init(
+        outcome: Outcome, title: String, body: String, revealURL: URL?, revealFolder: URL? = nil
+    ) {
+        self.outcome = outcome
+        self.title = title
+        self.body = body
+        self.revealURL = revealURL
+        self.revealFolder = revealFolder
+    }
+
+    /// There is something for Show in Finder to show.
+    public var canReveal: Bool { revealURL != nil || revealFolder != nil }
 }
 
 /// What the window knows about the document when a notice is decided.
 public struct CompletionNoticeContext: Equatable, Sendable {
     /// The set's (or archive's, or new set's) file name, shown in the body.
     public var documentName: String
-    /// What "Show in Finder" reveals on a non-failure outcome: the set's `.par2` for a
-    /// verify, the created `.par2` for a create.
+    /// What "Show in Finder" selects on a non-failure outcome: the set's `.par2` for a
+    /// verify, the created `.par2` for a create — nil when it is already gone (a repair
+    /// that moved the PAR files to the Trash), so the folder is shown instead.
     public var revealURL: URL?
+    /// The set's folder: what Show in Finder opens when `revealURL` is gone.
+    public var revealFolder: URL?
     /// `UnattendedOperation` is on: the set window already posts its own notification for
     /// every failure end state (`DocStatus.isFailureEndState`).
     public var unattended: Bool
 
-    public init(documentName: String, revealURL: URL?, unattended: Bool) {
+    public init(
+        documentName: String, revealURL: URL?, revealFolder: URL? = nil, unattended: Bool
+    ) {
         self.documentName = documentName
         self.revealURL = revealURL
+        self.revealFolder = revealFolder
         self.unattended = unattended
     }
 }
@@ -154,7 +175,8 @@ public struct CompletionNotices: Sendable {
         {
             CompletionNotice(
                 outcome: outcome, title: title, body: body,
-                revealURL: outcome == .failed ? nil : context.revealURL)
+                revealURL: outcome == .failed ? nil : context.revealURL,
+                revealFolder: outcome == .failed ? nil : context.revealFolder)
         }
         if status.isFailureEndState, context.unattended { return nil }
         switch status {
@@ -204,7 +226,8 @@ public struct CompletionNotices: Sendable {
         case .createdSuccessfully:
             return CompletionNotice(
                 outcome: .created, title: "PAR set created",
-                body: "“\(context.documentName)” is ready.", revealURL: context.revealURL)
+                body: "“\(context.documentName)” is ready.", revealURL: context.revealURL,
+                revealFolder: context.revealFolder)
         case .createFailed, .notValid, .internalError:
             return CompletionNotice(
                 outcome: .failed, title: "Could not create the PAR set",
@@ -212,5 +235,43 @@ public struct CompletionNotices: Sendable {
         default:
             return nil
         }
+    }
+}
+
+/// What "Show in Finder" on a run-finished notification does, decided when the notice is
+/// posted and again when it is clicked (possibly hours later): select the file if it still
+/// exists inside the set's folder, else open that folder, else nothing is left to show.
+/// Never anything outside the set's folder.
+public enum RevealAction: Equatable, Sendable {
+    case selectFile(URL)
+    case openFolder(URL)
+    case nothing
+
+    public static func choose(file: URL?, folder: URL?, exists: (URL) -> Bool) -> RevealAction {
+        if let file, exists(file), folder.map({ isInside(file, folder: $0) }) ?? true {
+            return .selectFile(file)
+        }
+        if let folder, exists(folder) { return .openFolder(folder) }
+        return .nothing
+    }
+
+    static func isInside(_ file: URL, folder: URL) -> Bool {
+        let parts = file.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+        let base = folder.standardizedFileURL.resolvingSymlinksInPath().pathComponents
+        return parts.count > base.count && Array(parts.prefix(base.count)) == base
+    }
+}
+
+/// How a notification shows while ModernPAR is the active app. A run-finished notice goes
+/// quietly to Notification Center then: the user is watching the window, which already
+/// shows (and announces to VoiceOver) the outcome. When ModernPAR is in the background, and
+/// for every other notification ("Extraction finished", unattended failures), banner and
+/// sound as always.
+public enum NoticePresentation: Equatable, Sendable {
+    case bannerAndSound
+    case listOnly
+
+    public static func choose(isRunFinished: Bool, appIsActive: Bool) -> NoticePresentation {
+        isRunFinished && appIsActive ? .listOnly : .bannerAndSound
     }
 }
