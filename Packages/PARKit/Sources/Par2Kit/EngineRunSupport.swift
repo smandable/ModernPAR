@@ -87,7 +87,13 @@ enum EngineRunSupport {
         let parSet = ParSet(par2: set)
         continuation.yield(.scanningStarted(totalFiles: parSet.files.count))
         continuation.yield(.filesDiscovered(parSet.files))
-        if let reason = rejectionReason(for: set) {
+        // Member paths are untrusted too: a set that reaches outside its own folder (or
+        // tramples two members onto one file) is refused here, before the engine opens it.
+        let names = targetNames(for: set)
+        if let reason = rejectionReason(for: set)
+            ?? SetMemberPaths.containmentProblem(
+                names: names, root: anchor.deletingLastPathComponent())
+        {
             continuation.yield(.logLine("[err] \(reason)"))
             return Roster(rejection: reason)
         }
@@ -99,7 +105,7 @@ enum EngineRunSupport {
             duplicateBlockCounts: duplicateBlockCounts(for: set),
             nonRecoveryIDs: Set(set.nonRecoveryFileIDs.map(\.uuid))
                 .subtracting(set.recoveryFileIDs.map(\.uuid)),
-            targetNames: targetNames(for: set))
+            targetNames: names)
     }
 
     /// Source blocks per recovery-set file. Non-recovery files are left out on purpose: no
@@ -212,15 +218,21 @@ enum EngineRunSupport {
     /// Names containing control characters are left out too. The engine prints an extra file's
     /// name verbatim in its `File: "…"` lines, and the output is split into lines on CR and LF,
     /// so such a name could forge whole engine lines (a found file, a block count, a verdict).
+    ///
+    /// A set whose members live in subfolders gets each of those folders scanned too (one
+    /// level each, never through a symbolic link out of the set's folder): that is where a
+    /// renamed member and the engine's `name.1` backup of a damaged one end up.
     static func extraFiles(near anchor: URL, targetNames: [String] = []) -> [URL] {
         let keys: Set<URLResourceKey> = [
             .isRegularFileKey, .fileSizeKey, .fileResourceIdentifierKey,
         ]
         let folder = anchor.deletingLastPathComponent()
-        guard
-            let entries = try? FileManager.default.contentsOfDirectory(
-                at: folder, includingPropertiesForKeys: Array(keys))
-        else { return [] }
+        let entries = SetMemberPaths.memberFolders(names: targetNames, root: folder)
+            .flatMap { member -> [URL] in
+                (try? FileManager.default.contentsOfDirectory(
+                    at: member, includingPropertiesForKeys: Array(keys))) ?? []
+            }
+        guard !entries.isEmpty else { return [] }
         let targetIDs: [any NSObjectProtocol] = targetNames.compactMap { name in
             try? folder.appendingPathComponent(name)
                 .resourceValues(forKeys: [.fileResourceIdentifierKey]).fileResourceIdentifier
@@ -241,7 +253,7 @@ enum EngineRunSupport {
             }
             let ext = url.pathExtension.lowercased()
             return ext != "par2" && ext != "par"
-        }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        }.sorted { $0.path < $1.path }
     }
 
     /// The names the engine opens as target files: each described file's Description-packet
