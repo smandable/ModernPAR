@@ -224,6 +224,9 @@ final class ExtractBridge: @unchecked Sendable {
     private var visitedVolumePaths: [String] = []
     /// Rows shown as extracting whose entry has not ended yet (started, not done or skipped).
     private var openRows: Set<UUID> = []
+    /// Rows shown as extracted. They only reach the user's folder if the run places its
+    /// staging output; see `withdrawUndelivered()`.
+    private var extractedRows: Set<UUID> = []
 
     let broker: PasswordBroker
     let token: ExtractCancelToken
@@ -285,6 +288,20 @@ final class ExtractBridge: @unchecked Sendable {
         for id in rows { continuation.yield(.fileStatusChanged(id: id, status: status)) }
     }
 
+    /// The run ends without placing its output: the staging folder (and everything unpacked
+    /// into it, broken files kept by "Keep incorrectly expanded files" included) is removed,
+    /// so nothing reached the user's folder. Rows shown as extracted go back to "not
+    /// extracted yet"; rows that failed or were skipped keep saying so. Call before the
+    /// run's final `.finished`, after `endOpenEntries`.
+    func withdrawUndelivered() {
+        lock.lock()
+        let rows = extractedRows
+        extractedRows.removeAll()
+        lock.unlock()
+        for id in rows { continuation.yield(.fileStatusChanged(id: id, status: .pending)) }
+        continuation.yield(.logLine("Nothing was extracted."))
+    }
+
     /// Raw diagnostic line into the par-output pane (engine error details).
     func note(_ line: String) {
         continuation.yield(.logLine(line))
@@ -326,6 +343,9 @@ final class ExtractBridge: @unchecked Sendable {
         lock.unlock()
         guard let row else { return }
         if code == 0 {
+            lock.lock()
+            extractedRows.insert(row.id)
+            lock.unlock()
             continuation.yield(.fileStatusChanged(id: row.id, status: .ok))
         } else if code == Int32(UNRARSHIM_UNKNOWN_ERROR.rawValue) {
             continuation.yield(.fileStatusChanged(id: row.id, status: .notInSet))

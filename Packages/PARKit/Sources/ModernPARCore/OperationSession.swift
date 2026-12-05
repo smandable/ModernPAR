@@ -281,10 +281,23 @@ public final class OperationSession {
             // Unconditional while busy: a queued run cancelled before its engine claimed a
             // status is still a cancelled run. (ROADMAP Phase 8 polish)
             docStatus = .cancelled
+            if runKind == .extract, placedURL == nil { withdrawUndeliveredRows() }
             recordRunEnd(wasCancelled: true, triggersPostProcess: false, willRetry: false)
             // A cancelled run ends the pipeline; the multi-open queue must not wait forever.
             runEnded += 1
         }
+    }
+
+    /// A cancelled extraction drops its event stream, so the extractor's own end-of-run row
+    /// handling never arrives: nothing was placed (the extractor's staging folder is removed),
+    /// so rows shown as extracted or extracting go back to "not extracted yet". Rows that
+    /// failed or were skipped keep saying so.
+    private func withdrawUndeliveredRows() {
+        for i in rows.indices where rows[i].status == .ok || rows[i].status == .checking {
+            rows[i].status = .pending
+        }
+        let line = "Nothing was extracted."
+        if log.last != line { log.append(line) }
     }
 
     /// Starts an archive extraction (ROADMAP Phase 4). The roster, progress, statuses, and the

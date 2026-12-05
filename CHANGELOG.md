@@ -69,6 +69,9 @@ All notable changes to ModernPAR are documented here. The format follows
   displayed name in the same folder.
 - An archive entry no longer stays shown as in progress after a wrong password or a
   cancelled password prompt.
+- Archive entries no longer read "Extracted" after an extraction that left nothing in the
+  folder (a wrong password, a cancel, or a failure before the output was moved into place).
+  They read "Not extracted yet", and the output log says nothing was extracted.
 - Settings ▸ Par 1 no longer says PAR1 creation is still to come, and the Unrar destination
   heading reads "Where should unrar create the extracted items".
 

@@ -41,6 +41,13 @@ encryption schemes, and hostile inputs.
   staging-prefix top-level component must be refused so it cannot be reaped by
   a later run's stale-staging sweep.
 
+## Added for undelivered-output rows (2026-12-05, macOS `/usr/bin/zip`)
+
+- `mixed.zip` — `open.txt` (29 B, deflate, NOT encrypted) followed by
+  `secret.txt` (31 B, stored, ZipCrypto, password `password`): with a wrong
+  password the first entry unpacks before the second fails, and nothing may
+  read as extracted afterwards.
+
 ## From the libarchive test corpus (BSD-2-Clause)
 
 `aes128.zip` / `aes256.zip` are `test_read_format_zip_winzip_aes{128,256}.zip`
