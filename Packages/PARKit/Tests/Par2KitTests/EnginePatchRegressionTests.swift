@@ -354,4 +354,24 @@ struct EnginePatchRegressionTests {
         #expect(try Data(contentsOf: other) == original, "the non-recovery file was moved")
         #expect(!controller.lines.contains { $0.contains("is a match for \"a.bin\"") })
     }
+
+    @Test func intactNonRecoveryFileHoldingARecoverableBlockIsConfirmedPresent() throws {
+        // 0n.bin is a non-recovery member whose first slice is also a slice of a.bin, and it
+        // is scanned first (one file thread, sorted by name). Its scan found that slice and
+        // returned early, so its own whole-file check never ran and the intact file was never
+        // confirmed: the app reported it missing. It now still gets the whole-file check.
+        let dir = try scratchDirectory("other-partial-match")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
+        var content = try Data(contentsOf: set.files[0]).prefix(4096)
+        content.append(Data((0..<5000).map { _ in UInt8.random(in: .min ... .max) }))
+        try addNonRecoveryMember("0n.bin", content: Data(content), to: dir)
+
+        let controller = Controller()
+        _ = runShim(anchor: set.par, repair: false, threads: 1, controller: controller)
+        #expect(
+            controller.lines.contains {
+                $0.hasSuffix("/0n.bin is a perfect match for 0n.bin")
+            }, "\(controller.lines)")
+    }
 }
