@@ -71,6 +71,27 @@ struct StatusAnnouncementTests {
         #expect(announcer.observe(.extractionFailed, isBusy: false) == nil)
     }
 
+    @Test func aRepeatedFolderGrantOutcomeIsAnnouncedAgain() {
+        // A second decline (or a chosen folder that does not cover the set) ends where the
+        // first did, never busy; the pipeline-end counter still moves.
+        var announcer = OutcomeAnnouncer()
+        _ = announcer.observe(.waitingToStart, isBusy: false, sequence: 0)
+        let first = announcer.observe(.folderAccessNeeded, isBusy: false, sequence: 1)
+        #expect(first?.hasPrefix("Folder access needed") == true)
+        #expect(announcer.observe(.folderAccessNeeded, isBusy: false, sequence: 1) == nil)
+        #expect(announcer.observe(.folderAccessNeeded, isBusy: false, sequence: 2) == first)
+    }
+
+    @Test func aRunEndChangingStatusBusyAndCounterAtOnceIsAnnouncedOnce() {
+        var announcer = OutcomeAnnouncer()
+        _ = announcer.observe(.waitingToStart, isBusy: false, sequence: 4)
+        _ = announcer.observe(.checking, isBusy: true, sequence: 4)
+        // The three observers fire for one change.
+        #expect(announcer.observe(.allFilesOK, isBusy: false, sequence: 5) != nil)
+        #expect(announcer.observe(.allFilesOK, isBusy: false, sequence: 5) == nil)
+        #expect(announcer.observe(.allFilesOK, isBusy: false, sequence: 5) == nil)
+    }
+
     @Test func passingStatesAreNotOutcomes() {
         let passing: [DocStatus] = [
             .waitingToStart, .newParFileNeeded, .checking, .repairing, .extracting, .creating,
