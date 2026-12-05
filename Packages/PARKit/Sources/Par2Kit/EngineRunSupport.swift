@@ -80,6 +80,11 @@ enum EngineRunSupport {
     static func paintRoster(
         anchor: URL, continuation: AsyncStream<EngineEvent>.Continuation
     ) -> Roster {
+        if let reason = pathProblem(anchor) {
+            continuation.yield(.scanningStarted(totalFiles: 0))
+            continuation.yield(.logLine("[err] \(reason)"))
+            return Roster(rejection: reason)
+        }
         guard let set = try? Par2Parser.loadSet(anchor: anchor) else {
             continuation.yield(.scanningStarted(totalFiles: 0))
             return Roster()
@@ -106,6 +111,17 @@ enum EngineRunSupport {
             nonRecoveryIDs: Set(set.nonRecoveryFileIDs.map(\.uuid))
                 .subtracting(set.recoveryFileIDs.map(\.uuid)),
             targetNames: names)
+    }
+
+    /// Why the set's own path can't be handed to the engine, if it can't. The engine prints
+    /// absolute paths in its output (a whole-file match, an I/O error) and that output is read
+    /// line by line, so a line break anywhere in the path would split one line into several,
+    /// each read as a line the engine printed: a folder named to look like a verdict could
+    /// forge one.
+    static func pathProblem(_ anchor: URL) -> String? {
+        guard anchor.path.unicodeScalars.contains(where: { $0.value < 0x20 }) else { return nil }
+        return "this set's path contains a line break or another control character; "
+            + "rename the folder (or the .par2 file) and open it again"
     }
 
     /// Source blocks per recovery-set file. Non-recovery files are left out on purpose: no
