@@ -63,7 +63,7 @@ Developer-ID only). No engineering effort is spent on MAS packaging.
 
 | Decision | Value |
 |---|---|
-| Engine | **par2cmdline-turbo** (animetosho), pinned to **v1.4.0** |
+| Engine | **par2cmdline-turbo** (animetosho), pinned to **v1.5.0** |
 | License | GPL-2.0-or-later (07 Claim 1) — same license family as ModernPAR itself (§0) |
 | Integration (primary) | **Embedded in-process**: vendored turbo `src/` in a C++ SwiftPM target (`Par2Cxx`) + a hand-written, committed `arm64-apple` `config.h`, behind `Par2Shim.{h,cpp}` — an `extern "C"` umbrella that catches **every** C++ exception (libpar2 throws) and exposes only POD structs, `const char*`, and function-pointer progress callbacks. Swift consumes the shim as a plain **C** module, so no `.Cxx` interop mode propagates (§2). |
 | Integration (fallback) | **Bundled CLI helper** at `Contents/Helpers/par2`, invoked via `Foundation.Process`, stdout/stderr parsed into events by a version-pinned, snapshot-tested parser. Built and protocol-tested anyway; ships for MVP if the Phase-2 embed spike fails, and is the license firewall for any future permissive/closed build (§0). |
@@ -177,7 +177,7 @@ target directly hurts testability.
        │    drives Contents/Helpers/par2 via Foundation.Process
        │    + a snapshot-tested stdout/stderr parser (§4.3)
        └─ depends on ▶ Par2Cxx (C++ target, Phase 2)
-            vendors turbo v1.4.0 src/ + committed config.h; Par2Shim.{h,cpp} is an
+            vendors turbo v1.5.0 src/ + committed config.h; Par2Shim.{h,cpp} is an
             extern "C" umbrella — catches all C++ exceptions, imported by Swift as
             a plain C module (so Par2Kit needs no .Cxx interop)
 
@@ -201,7 +201,7 @@ target directly hurts testability.
 | **ModernPARUI** | Swift/SwiftUI | All views, scene graph, menu commands, Settings. | **No** |
 | **ModernPARCore** | Swift | Models, state machine, native parser, native PAR1, protocols, bookmark + settings services. | **No** |
 | **Par2Kit** | Swift | `EmbeddedEngine` (primary — drives `Par2Cxx` via the C shim) + `HelperProcessEngine` (fallback — runs the bundled `par2`, parses output) → `EngineEvent`. Consumes `Par2Cxx` as a plain C module. | **No** (`Par2Cxx`'s umbrella header is `extern "C"`) |
-| **Par2Cxx** *(Phase 2)* | C++ | Vendors par2cmdline-turbo v1.4.0 `src/` + committed `arm64-apple` `config.h`; `Par2Shim.{h,cpp}` catches **all** C++ exceptions, exposes POD/`const char*`/fn-ptr C ABI only. | (C++ contained here) |
+| **Par2Cxx** *(Phase 2)* | C++ | Vendors par2cmdline-turbo v1.5.0 `src/` + committed `arm64-apple` `config.h`; `Par2Shim.{h,cpp}` catches **all** C++ exceptions, exposes POD/`const char*`/fn-ptr C ABI only. | (C++ contained here) |
 | **ArchiveKit** *(Phase 4)* | Swift | `RARExtractor` (`ZipExtractor` in Phase 5); password/volume/destination/placement logic in Swift around the shims. | **No** (`CUnrar`'s umbrella header is `extern "C"`) |
 | **CUnrar** *(Phase 4)* | C++ | Vendors `unrarsrc` 7.2.4 (3 local patches, `vendor/VENDORED.txt`); `unrarshim.{h,cpp}` catches all C++ exceptions, exposes a C-only extraction/listing API (no creation — UnRAR license). | (C++ contained here) |
 | **CLibArchive** *(Phase 5)* | C | Header bridge to the SYSTEM libarchive: vendored `archive.h`/`archive_entry.h` (3.7.4, version-pinned by `_Static_assert`) + `.linkedLibrary("archive")`. Only long-stable APIs may be used (version-skew rule in `VENDORED.txt`). | n/a |
@@ -434,7 +434,7 @@ public final class OperationSession {
 The helper engine's `EngineEvent`s come from parsing turbo's stdout/stderr (04; 07 Claim 4 — CLI
 parsing is "brittle … pin the helper version and snapshot-test the parser"). Mitigations baked in:
 
-1. **Pin the helper to v1.4.0**; the parser is version-gated.
+1. **Pin the helper to the vendored version (v1.5.0)**; the parser is version-gated.
 2. **Snapshot tests** of real turbo output (scan progress lines, "Repairing", per-file
    "damaged/missing/found at offset", "You need N more recovery blocks") drive the parser.
 3. The **native read-only parser is the source of truth for the file list**; turbo output only

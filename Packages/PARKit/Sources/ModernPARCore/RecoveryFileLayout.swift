@@ -1,7 +1,7 @@
 import Foundation
 
 /// The recovery files a PAR2 create will write, worked out in advance for the build window's
-/// preview. This mirrors par2cmdline-turbo 1.4.0 exactly — `ComputeRecoveryFileCount`
+/// preview. This mirrors par2cmdline-turbo 1.5.0 exactly — `ComputeRecoveryFileCount`
 /// (libpar2.cpp) for the number of files, `Par2Creator::InitialiseOutputFiles`
 /// (par2creator.cpp) for how many recovery blocks each file holds, how the files are named and
 /// how many copies of the set's critical packets each one carries — so the file count, the
@@ -80,10 +80,10 @@ public struct RecoveryFileLayout: Sendable, Equatable {
     public var fewestBlocksPerVolume: Int? { volumes.map(\.blockCount).min() }
     public var mostBlocksPerVolume: Int? { volumes.map(\.blockCount).max() }
 
-    /// The creator packet's text — par2creator.cpp writes `"Created by " X_PACKAGE " version "
-    /// X_VERSION "."`. Its length is part of every file's size; Par2KitTests checks it against
+    /// The creator packet's text — creatorpacket.cpp writes `"Created by " PACKAGE " version "
+    /// VERSION "."`. Its length is part of every file's size; Par2KitTests checks it against
     /// the engine's reported version so an engine bump cannot silently skew the preview.
-    public static let creatorText = "Created by par2cmdline-turbo version 1.4.0."
+    public static let creatorText = "Created by par2cmdline-turbo version 1.5.0."
 
     /// Plans the files for `files` (the members the engine will be given — the app leaves
     /// empty files out first) at `blockSize`, with `recoveryBlockCount` recovery blocks.
