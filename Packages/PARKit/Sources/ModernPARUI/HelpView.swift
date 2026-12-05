@@ -83,13 +83,30 @@ public struct HelpView: View {
                     """)
 
                 section(
+                    "Notifications",
+                    """
+                    When a verify, repair or create finishes, ModernPAR posts a \
+                    notification with the set's name: all files correct, repaired, repair \
+                    not possible (with how many more recovery blocks the set needs), set \
+                    created, or failed — click it, or Show in Finder, to reveal the set. \
+                    When a successful check goes on to extract an archive, the "Extraction \
+                    finished" notification covers the whole run. A cancelled run posts \
+                    nothing. Turn them off or change their style in System Settings ▸ \
+                    Notifications ▸ ModernPAR.
+                    """)
+
+                section(
                     "Preferences",
                     """
                     ModernPAR ▸ Settings (⌘,) mirrors the original's six panes: Basic \
                     (automatic repair, par-file cleanup, unattended operation), Par 1 and \
                     Par 2 creation defaults, Unrar (destination, conflicts, segments, \
                     legacy file-name encodings), Post-processing rules, and Other \
-                    (one-by-one vs simultaneous processing).
+                    (one-by-one vs simultaneous processing, and CPU cores). "Limit PAR2 \
+                    processing to N of the CPU cores" keeps the Mac responsive during a \
+                    long repair or create and can help when verifying from a slow or \
+                    network disk; it takes effect from the next run. PAR1 sets always use \
+                    a single core.
                     """)
 
                 section(
