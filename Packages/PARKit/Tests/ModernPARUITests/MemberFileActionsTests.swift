@@ -74,4 +74,32 @@ struct MemberFileActionsTests {
             of: [FileEntry(name: "plain.bin", status: .ok)], in: folder, readable: true)
         #expect(names(found, in: folder) == ["plain.bin"])
     }
+
+    @Test func oneActionTakesAtMostMaxItemsFiles() throws {
+        let count = MemberFileActions.maxItems + 20
+        let files = (0..<count).map { "f\($0).bin" }
+        let folder = try makeFolder(files)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rows = files.map { FileEntry(name: $0, status: .ok) }
+        let found = MemberFileActions.urls(of: rows, in: folder, readable: false)
+        #expect(names(found, in: folder) == Array(files.prefix(MemberFileActions.maxItems)))
+    }
+
+    @Test func aMostlyAbsentSelectionStopsCheckingAfterMaxRowsChecked() throws {
+        let folder = try makeFolder(["late.bin"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Missing rows cost no disk check and do not count; absent files do.
+        let missing = (0..<50).map { FileEntry(name: "m\($0)", status: .recoverableMissing) }
+        let absent = (0..<MemberFileActions.maxRowsChecked).map {
+            FileEntry(name: "gone\($0).bin", status: .ok)
+        }
+        let late = FileEntry(name: "late.bin", status: .ok)
+        #expect(
+            MemberFileActions.urls(of: missing + absent + [late], in: folder, readable: false)
+                .isEmpty)
+        #expect(
+            MemberFileActions.urls(
+                of: missing + absent.dropLast() + [late], in: folder, readable: false
+            ).count == 1)
+    }
 }
