@@ -133,6 +133,13 @@ applied to 1.5.0 without conflicts.
    found: a recoverable set read as unrecoverable. Regression test:
    EnginePatchRegressionTests.renamedDataIsFoundInAFolderWhoseNameContainsPar2.
 
+11. src/descriptionpacket.cpp — DescriptionPacket::Load rejects a FileDesc whose name is empty
+   once cut at its first NUL, and both filename translations check for an empty name before
+   reading its first character. Upstream threw std::out_of_range from ComputeTargetFileName:
+   the in-process run ended as PAR2SHIM_CXX_EXCEPTION and the CLI aborted. The member is now
+   treated as one with no description, and the rest of the set is verified. Regression test:
+   EnginePatchRegressionTests.descriptionWithAnEmptyNameIsIgnoredInsteadOfFailingTheRun.
+
 Success-path behavior is unchanged by all patches.
 
 SHIM-SIDE MITIGATION (not a patch to this tree; re-check it on every bump):
