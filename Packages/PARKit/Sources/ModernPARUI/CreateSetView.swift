@@ -17,6 +17,8 @@ struct CreateSetView: View {
     /// A new create window starts from the matching Settings tab's persisted defaults —
     /// applied once, then the window's own knobs take over. (doc-01 §5.2/§5.3)
     @State private var seededFromSettings = false
+    /// The "PAR set created" notification.
+    @State private var completionNotifier = CompletionNotifier()
 
     /// The window's route id — the key for files a Finder service staged for this window
     /// (`CreateSourcesInbox`).
@@ -82,6 +84,10 @@ struct CreateSetView: View {
             guard !session.isBusy else { return false }
             create.add(urls)
             return true
+        }
+        .onChange(of: session.runEnded) { _, _ in
+            // "PAR set created" / "Could not create the PAR set".
+            completionNotifier.runEnded(session, settings: model.settings)
         }
         .onChange(of: session.docStatus) { _, status in
             // Reveal the created set in Finder on success (the original's behavior).
