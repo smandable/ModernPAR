@@ -125,7 +125,7 @@ public final class OperationSession {
     /// digit-vs-non-digit FIRST (never by raw scalar value) is what makes this a strict
     /// weak ordering — fullwidth digits (U+FF10…) have scalar values above ASCII letters
     /// and the mixed rule produced sort cycles. (Phase 8 review)
-    nonisolated private static func numericAwareLess(_ ka: SortKey, _ kb: SortKey) -> Bool {
+    nonisolated static func numericAwareLess(_ ka: SortKey, _ kb: SortKey) -> Bool {
         let a = ka.scalars
         let b = kb.scalars
         var i = 0

@@ -8,6 +8,12 @@ import SwiftUI
 public struct FileTable: View {
     let rows: [FileEntry]
     @Binding var selection: Set<UUID>
+    /// The header the user last clicked; empty until then, which keeps the rows in the
+    /// session's Finder name order. Lives as long as the window, never persisted.
+    @State private var sortOrder: [FileEntryComparator] = []
+    /// Remembers the sorted order between updates — a verify redraws the list many times a
+    /// second, and most redraws change no sort key.
+    @State private var sorter = FileListSorter()
     /// Column order/visibility/width persist app-wide (ROADMAP Phase 7 "column-width
     /// persistence"; the original's NSTableView autosave).
     @AppStorage("FileTableColumns")
@@ -19,18 +25,25 @@ public struct FileTable: View {
     }
 
     public var body: some View {
-        Table(rows, selection: $selection, columnCustomization: $columnCustomization) {
-            TableColumn("") { row in
+        let displayed = sorter.arrange(rows, by: sortOrder.first)
+        Table(
+            displayed, selection: $selection, sortOrder: $sortOrder,
+            columnCustomization: $columnCustomization
+        ) {
+            TableColumn("", sortUsing: FileEntryComparator(.status)) { row in
                 StatusIconImage(icon: row.status.icon)
             }
-            .width(24)
+            // Wide enough for the header's sort indicator next to the icon.
+            .width(40)
             .customizationID("status")
             .disabledCustomizationBehavior(.visibility)
 
-            TableColumn("Name", value: \.name)
-                .customizationID("name")
+            TableColumn("Name", sortUsing: FileEntryComparator(.name)) { row in
+                Text(row.name)
+            }
+            .customizationID("name")
 
-            TableColumn("Size") { row in
+            TableColumn("Size", sortUsing: FileEntryComparator(.size)) { row in
                 Text(row.sizeBytes.formatted(.byteCount(style: .file)))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -38,7 +51,7 @@ public struct FileTable: View {
             .width(min: 80, ideal: 90)
             .customizationID("size")
 
-            TableColumn("Blocks needed") { row in
+            TableColumn("Blocks needed", sortUsing: FileEntryComparator(.blocksNeeded)) { row in
                 Text(row.blocksNeeded == 0 ? "—" : row.blocksNeeded.formatted())
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -48,7 +61,8 @@ public struct FileTable: View {
         }
         // Edit ▸ Copy (⌘C) on a focused table copies the selected file names — the
         // original's "Copy selected file names to clipboard" (v3.7; doc-01 §7.1).
-        .copyable(rows.filter { selection.contains($0.id) }.map(\.name))
+        // In display order, so a paste matches what the list shows.
+        .copyable(displayed.filter { selection.contains($0.id) }.map(\.name))
         .overlay {
             if rows.isEmpty {
                 ContentUnavailableView(
