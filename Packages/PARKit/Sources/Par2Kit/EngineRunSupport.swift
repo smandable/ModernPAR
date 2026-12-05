@@ -46,6 +46,8 @@ enum EngineRunSupport {
     struct Roster {
         var fileIDsByName: [String: UUID] = [:]
         var blockCounts: [UUID: Int] = [:]
+        /// Per recovery-set file, its slices whose content occurs more than once in the set.
+        var duplicateBlockCounts: [UUID: Int] = [:]
         var nonRecoveryIDs: Set<UUID> = []
         /// The names the engine will open as target files, for `extraFiles(near:targetNames:)`.
         var targetNames: [String] = []
@@ -94,6 +96,7 @@ enum EngineRunSupport {
         // since the Main packet stores the recoverable IDs first).
         return Roster(
             fileIDsByName: rosterNames(for: set), blockCounts: blockCounts(for: set),
+            duplicateBlockCounts: duplicateBlockCounts(for: set),
             nonRecoveryIDs: Set(set.nonRecoveryFileIDs.map(\.uuid))
                 .subtracting(set.recoveryFileIDs.map(\.uuid)),
             targetNames: targetNames(for: set))
@@ -107,6 +110,32 @@ enum EngineRunSupport {
             guard let description = set.descriptions[id] else { continue }
             counts[id.uuid] = RecoveryMath.sourceBlocks(
                 fileSize: description.length, sliceSize: set.sliceSize)
+        }
+        return counts
+    }
+
+    /// Per recovery-set file, how many of its slices carry an MD5+CRC32 pair that occurs more
+    /// than once among the set's recovery files (all-zero runs, repeated padding). A scan can
+    /// credit such a block to any slot with the same checksums, so the "Blocks needed"
+    /// estimate treats these slots differently. Files with none are left out.
+    static func duplicateBlockCounts(for set: Par2RecoverySet) -> [UUID: Int] {
+        struct Key: Hashable {
+            let md5: MD5Digest
+            let crc32: UInt32
+        }
+        let ids = Array(Set(set.recoveryFileIDs))
+        var occurrences: [Key: Int] = [:]
+        for id in ids {
+            for slice in set.sliceChecksums[id] ?? [] {
+                occurrences[Key(md5: slice.md5, crc32: slice.crc32), default: 0] += 1
+            }
+        }
+        var counts: [UUID: Int] = [:]
+        for id in ids {
+            let shared = (set.sliceChecksums[id] ?? []).count {
+                (occurrences[Key(md5: $0.md5, crc32: $0.crc32)] ?? 0) > 1
+            }
+            if shared > 0 { counts[id.uuid] = shared }
         }
         return counts
     }

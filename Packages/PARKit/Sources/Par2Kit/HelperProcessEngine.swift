@@ -97,6 +97,7 @@ public final class HelperProcessEngine: PAR2Engine, Sendable {
         let bridge = LineBridge(
             parser: TurboOutputParser(
                 fileIDsByName: roster.fileIDsByName, blockCounts: roster.blockCounts,
+                duplicateBlockCounts: roster.duplicateBlockCounts,
                 nonRecoveryIDs: roster.nonRecoveryIDs, repairsAutomatically: repairs),
             continuation: continuation)
 

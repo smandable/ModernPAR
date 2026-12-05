@@ -116,6 +116,63 @@ struct Par2BlocksNeededTests {
         #expect(DamagedVolumeSet.missingDataBlocks(in: events) == 7)
     }
 
+    @Test func zeroRunsClaimedByADamagedVolumeStayOnThatVolume() async throws {
+        // Two volumes with all-zero tails; a.bin loses 15 blocks of unique data to a zeroed
+        // region. Scanned first, a.bin's zero blocks fill b.bin's zero slots too, so the
+        // engine reports a.bin "from several target files" and the intact b.bin ten short.
+        // The truth is a.bin 15, b.bin 0. One file thread and a.bin first in the set's order
+        // make the scan order fixed.
+        let block = DamagedVolumeSet.blockSize
+        func volume(zeroFrom start: Int) -> Data {
+            var bytes = [UInt8](repeating: 0, count: block * 100)
+            arc4random_buf(&bytes, block * start)
+            return Data(bytes)
+        }
+        var attempt = 0
+        while true {
+            attempt += 1
+            let folder = FileManager.default.temporaryDirectory
+                .appendingPathComponent("blocks-zero-runs-\(UUID().uuidString)")
+            try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            let a = folder.appendingPathComponent("a.bin")
+            let b = folder.appendingPathComponent("b.bin")
+            try volume(zeroFrom: 80).write(to: a)
+            try volume(zeroFrom: 90).write(to: b)
+            let parFile = folder.appendingPathComponent("zero.par2")
+            try Par2Create.createSet(
+                parFile: parFile, files: [a, b], blockSize: UInt64(block), recoveryBlockCount: 30)
+            let set = try Par2Parser.loadSet(anchor: parFile)
+            let names = Dictionary(
+                uniqueKeysWithValues: set.descriptions.values.map {
+                    ($0.fileID.uuid, $0.preferredName)
+                })
+            // File IDs hash the content, so the order is a coin toss per attempt.
+            guard set.recoveryFileIDs.map({ names[$0.uuid] }) == ["a.bin", "b.bin"] else {
+                try #require(attempt < 40)
+                continue
+            }
+            var damaged = try Data(contentsOf: a)
+            damaged.replaceSubrange(block * 10..<block * 25, with: Data(count: block * 15))
+            try damaged.write(to: a)
+
+            var events: [EngineEvent] = []
+            let route = SessionRoute(
+                mode: .verifyRepair, folderBookmark: try? ScopedAccess.bookmark(for: folder),
+                anchorBookmark: try ScopedAccess.bookmark(for: parFile))
+            let engine = EmbeddedEngine(repairsAutomatically: false, threadCount: 1)
+            for await event in engine.run(route) { events.append(event) }
+            var counts: [String: Int] = [:]
+            for case .fileBlocksNeeded(let id, let blocks) in events {
+                counts[names[id] ?? "?"] = blocks
+            }
+            #expect(counts["a.bin"] == 15)
+            #expect((counts["b.bin"] ?? 0) == 0)
+            #expect(DamagedVolumeSet.missingDataBlocks(in: events) == 15)
+            return
+        }
+    }
+
     @Test func insufficientRecoveryStillReportsPerFileCounts() async throws {
         let set = try DamagedVolumeSet.make(recoveryBlocks: 20)
         defer { set.remove() }
