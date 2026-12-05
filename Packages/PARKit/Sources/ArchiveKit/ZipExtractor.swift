@@ -230,6 +230,7 @@ public final class ZipExtractor: ArchiveExtractor, Sendable {
                 return
             case .cancelledByUser:
                 continuation.yield(.logLine("Extraction cancelled at the destination conflict."))
+                bridge.withdrawUndelivered()
                 continuation.yield(.finished(.failure(.cancelled)))
                 return
             case .nothingToPlace:
@@ -240,12 +241,16 @@ public final class ZipExtractor: ArchiveExtractor, Sendable {
                     return
                 }
             case .failed(let message):
+                bridge.withdrawUndelivered()
                 yieldExtractFailure(
                     .engine(code: 19, message: message), continuation: continuation)
                 return
             }
         }
 
+        // Not placed (a wrong password, a cancel, a fatal error, or nothing staged after a
+        // failure): the staging folder goes with this scope, so nothing was delivered.
+        bridge.withdrawUndelivered()
         yieldExtractFailure(
             terminalError ?? .engine(code: 21, message: "Extraction ended unexpectedly."),
             continuation: continuation)

@@ -280,6 +280,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 return
             case .cancelledByUser:
                 continuation.yield(.logLine("Extraction cancelled at the destination conflict."))
+                bridge.withdrawUndelivered()
                 continuation.yield(.finished(.failure(.cancelled)))
                 return
             case .nothingToPlace:
@@ -304,6 +305,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                     return
                 }
             case .failed(let message):
+                bridge.withdrawUndelivered()
                 yieldExtractFailure(
                     .engine(code: Int32(UNRARSHIM_WRITE_ERROR.rawValue), message: message),
                     continuation: continuation)
@@ -311,6 +313,9 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
             }
         }
 
+        // Not placed (a wrong password, a cancel, a fatal error, or nothing staged after a
+        // failure): the staging folder goes with this scope, so nothing was delivered.
+        bridge.withdrawUndelivered()
         yieldExtractFailure(
             terminalError
                 ?? .engine(
