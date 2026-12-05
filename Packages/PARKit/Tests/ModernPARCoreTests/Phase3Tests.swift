@@ -32,8 +32,8 @@ struct Phase3Tests {
     static let fixtures = Bundle.module.url(forResource: "Fixtures", withExtension: nil)!
         .appendingPathComponent("par2cmdline")
 
-    private func waitUntilIdle(_ session: OperationSession) async throws {
-        for _ in 0..<400 where session.isBusy {
+    private func waitUntilIdle(_ session: OperationSession, polls: Int = 400) async throws {
+        for _ in 0..<polls where session.isBusy {
             try await Task.sleep(for: .milliseconds(25))
         }
         #expect(!session.isBusy)
@@ -127,24 +127,35 @@ struct Phase3Tests {
     @Test func thirtyTwoThousandRowsApplyFast() async throws {
         // PAR2's ceiling is 32 768 source blocks/files; the session must fold a full-scale
         // roster + a status sweep without quadratic behavior. (UI fps is measured in the
-        // running app; this pins the data path.) The budget is a QUADRATIC tripwire, not a
-        // perf SLA: linear runs in well under a second of compute (~17s observed as pure
-        // wall-clock contention on a loaded shared CI runner), while O(n²) at this scale
-        // takes minutes anywhere.
+        // running app; this pins the data path.)
         let rows = (0..<32768).map { FileEntry(name: "file-\($0).bin", sizeBytes: 1000) }
         var events: [EngineEvent] = [.filesDiscovered(rows)]
         events.append(contentsOf: rows.map { .fileStatusChanged(id: $0.id, status: .ok) })
+
+        // The timed half folds the events one at a time, as `consume` does, but inside one
+        // main-actor job. Timing the stream instead measures the test process, not the
+        // fold: every event is a suspension point, and with the engine suites running in
+        // the same process on a shared CI runner 32k of them took 44–62s of pure
+        // scheduling latency. The budget is a QUADRATIC tripwire, not a perf SLA: the
+        // linear fold measures ~0.07s in a debug build, and a deliberately quadratic one
+        // (a linear search per status event) ~33s on the same machine.
+        let folded = OperationSession()
+        let start = ContinuousClock.now
+        for event in events { folded.apply([event]) }
+        let elapsed = start.duration(to: .now)
+
+        #expect(folded.rows.count == 32768)
+        #expect(folded.rows.allSatisfy { $0.status == .ok })
+        #expect(elapsed < .seconds(10), "32k apply took \(elapsed)")
+
+        // The same events through the real stream path, end to end and untimed.
         events.append(.finished(.success(OperationSummary())))
         let engine = ScriptedEngine(events: events)
         let session = OperationSession()
-
-        let start = ContinuousClock.now
         session.start(SessionRoute(mode: .verifyRepair), engine: engine)
-        try await waitUntilIdle(session)
-        let elapsed = start.duration(to: .now)
+        try await waitUntilIdle(session, polls: 12_000)
 
         #expect(session.rows.count == 32768)
         #expect(session.rows.allSatisfy { $0.status == .ok })
-        #expect(elapsed < .seconds(45), "32k apply took \(elapsed)")
     }
 }
