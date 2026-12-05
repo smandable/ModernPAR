@@ -28,7 +28,7 @@ public enum Acknowledgements {
             licenseResource: "GPL-2.0"),
         Component(
             name: "par2cmdline-turbo",
-            version: "1.4.0",
+            version: "1.5.0",
             licenseName: "GPL-2.0-or-later",
             role: "PAR2 create, verify, and repair engine, embedded in-process.",
             licenseResource: "GPL-2.0"),

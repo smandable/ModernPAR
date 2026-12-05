@@ -55,7 +55,7 @@ struct EmbeddedEngineSpikeTests {
     }
 
     @Test func linkedEngineReportsPinnedVersion() {
-        #expect(String(cString: par2shim_version()) == "par2cmdline-turbo 1.4.0")
+        #expect(String(cString: par2shim_version()) == "par2cmdline-turbo 1.5.0")
     }
 
     @Test func verifyIntactGoldenSetSucceeds() throws {
