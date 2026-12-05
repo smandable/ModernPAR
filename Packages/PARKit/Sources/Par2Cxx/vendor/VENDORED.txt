@@ -160,6 +160,13 @@ applied to 1.5.0 without conflicts.
    repair copies them. Closes patch 5's known gap (a). Regression test:
    EnginePatchRegressionTests.repairNeverMovesANonRecoveryFileOntoARecoverableName.
 
+15. src/par2repairer.cpp VerifyDataFile — after a partial block match, a non-recovery target
+   still gets its whole-file check against its own description. Upstream returned right after
+   the scan, so an intact non-recovery file that happened to contain one unclaimed recoverable
+   block was never confirmed present (no "is a perfect match" line), and the app reported it
+   missing. Closes patch 5's known gap (b). Regression test:
+   EnginePatchRegressionTests.intactNonRecoveryFileHoldingARecoverableBlockIsConfirmedPresent.
+
 Success-path behavior is unchanged by all patches.
 
 SHIM-SIDE MITIGATION (not a patch to this tree; re-check it on every bump):

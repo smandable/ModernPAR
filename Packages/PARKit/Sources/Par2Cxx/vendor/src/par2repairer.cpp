@@ -1435,7 +1435,9 @@ bool Par2Repairer::VerifyDataFile(DiskFile *diskfile, Par2RepairerSourceFile *so
   MD5Hash hash16k;     // The MD5 Hash of the files 16k of the file
 
   // MODERNPAR PATCH (see VENDORED.txt): a non-recovery target is only ever checked as a whole
-  // file, against its own description: another member's description must not claim it.
+  // file, against its own description. Its block scan can still find (and credit) blocks of
+  // recoverable members, but that must not end its verification early or let another
+  // member's description claim it.
   Par2RepairerSourceFile *const scannedtarget = sourcefile;
   const bool nonrecoverytarget = scannedtarget != 0 && !scannedtarget->BlocksAllocated();
 
@@ -1469,7 +1471,8 @@ bool Par2Repairer::VerifyDataFile(DiskFile *diskfile, Par2RepairerSourceFile *so
           // We found some data.
 
           // Return them.
-          return true;
+          if (!nonrecoverytarget) // MODERNPAR PATCH (see above)
+            return true;
         }
         break;
       case eFullMatch:
