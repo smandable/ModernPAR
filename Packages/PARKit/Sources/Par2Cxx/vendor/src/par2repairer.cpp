@@ -34,6 +34,16 @@ static char THIS_FILE[]=__FILE__;
 // static variable
 u32 Par2Repairer::filethreads = _FILE_THREADS;
 
+// MODERNPAR PATCH (see VENDORED.txt): whether an extra file is a PAR2 file is decided by its
+// own name. Upstream searched the whole path for ".par2", so every file in a folder such as
+// "show.par2-files" was packet-loaded and never scanned for data.
+static bool NameContainsPar2(const std::string &filename)
+{
+  std::string path, name;
+  DiskFile::SplitFilename(filename, path, name);
+  return std::string::npos != name.find(".par2") || std::string::npos != name.find(".PAR2");
+}
+
 
 Par2Repairer::Par2Repairer(std::ostream &sout, std::ostream &serr, const NoiseLevel noiselevel)
 : sout(sout)
@@ -859,8 +869,7 @@ bool Par2Repairer::LoadPacketsFromExtraFiles(const std::vector<std::string> &ext
     std::string filename = *i;
 
     // If the filename contains ".par2" anywhere
-    if (std::string::npos != filename.find(".par2") ||
-        std::string::npos != filename.find(".PAR2"))
+    if (NameContainsPar2(filename)) // MODERNPAR PATCH (see VENDORED.txt)
     {
       LoadPacketsFromFile(filename);
     }
@@ -1374,8 +1383,7 @@ bool Par2Repairer::VerifyExtraFiles(const std::vector<std::string> &extrafiles, 
       std::string filename = extrafile;
 
       // If the filename does not include ".par2" we are interested in it.
-      if (std::string::npos == filename.find(".par2") &&
-          std::string::npos == filename.find(".PAR2"))
+      if (!NameContainsPar2(filename)) // MODERNPAR PATCH (see VENDORED.txt)
       {
         filename = DiskFile::GetCanonicalPathname(filename);
 

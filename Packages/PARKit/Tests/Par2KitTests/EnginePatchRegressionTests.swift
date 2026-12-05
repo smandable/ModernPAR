@@ -221,4 +221,27 @@ struct EnginePatchRegressionTests {
             #expect(duplicates.count == 1, "\(controller.lines)")
         }
     }
+
+    // MARK: - ".par2" in a folder name
+
+    @Test func renamedDataIsFoundInAFolderWhoseNameContainsPar2() throws {
+        // The engine decided whether an extra file was a PAR2 file by looking for ".par2"
+        // anywhere in its full path, so in a folder such as "show.par2-files" every data file
+        // was skipped by the scan and renamed data was never found.
+        let parent = try scratchDirectory("par2-in-path")
+        defer { try? FileManager.default.removeItem(at: parent) }
+        let dir = parent.appendingPathComponent("show.par2-files")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let set = try makeSet(
+            in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)], recoveryBlocks: 4)
+        let renamed = dir.appendingPathComponent("b-renamed.bin")
+        try FileManager.default.moveItem(at: set.files[1], to: renamed)
+
+        let controller = Controller()
+        let result = runShim(
+            anchor: set.par, extraFiles: [set.files[0], renamed], repair: false,
+            controller: controller)
+        #expect(result == PAR2SHIM_REPAIR_POSSIBLE)
+        #expect(controller.lines.contains { $0.hasSuffix("is a match for \"b.bin\".") })
+    }
 }
