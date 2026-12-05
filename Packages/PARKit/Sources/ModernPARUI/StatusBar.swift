@@ -9,17 +9,24 @@ public struct StatusBar: View {
     let docStatus: DocStatus
     let progress: Double
     let isBusy: Bool
+    /// The run just failed on a wrong password and the window is about to ask again: the
+    /// failure is not announced, the new prompt speaks for itself.
+    let retryingPassword: Bool
     let onCancel: () -> Void
+    @State private var announcer = OutcomeAnnouncer()
+    @State private var presence = Presence()
 
     public init(
         docStatus: DocStatus,
         progress: Double,
         isBusy: Bool,
+        retryingPassword: Bool = false,
         onCancel: @escaping () -> Void
     ) {
         self.docStatus = docStatus
         self.progress = progress
         self.isBusy = isBusy
+        self.retryingPassword = retryingPassword
         self.onCancel = onCancel
     }
 
@@ -50,20 +57,61 @@ public struct StatusBar: View {
         .padding(.horizontal, 12)
         .frame(height: 28)
         .background(.bar)
-        .onChange(of: isBusy) { wasBusy, busy in
-            // One announcement per finished run (verify, repair, extract, create — or a
-            // cancel), never during progress.
-            guard wasBusy, !busy, docStatus.isRunOutcome else { return }
-            AccessibilityNotification.Announcement(docStatus.spokenLabel).post()
+        // One announcement per outcome — a finished run (verify, repair, extract, create, or
+        // a cancel), and the states a window reaches without running (a declined folder
+        // grant, a set that cannot be opened) — never during progress.
+        .onAppear { _ = announcer.observe(docStatus, isBusy: isBusy) }
+        .onChange(of: isBusy) { observe() }
+        .onChange(of: docStatus) { observe() }
+        .onDisappear { presence.isShown = false }
+    }
+
+    private func observe() {
+        guard
+            let text = announcer.observe(
+                docStatus, isBusy: isBusy, retryingPassword: retryingPassword)
+        else { return }
+        // Posted a turn later, and only if the window is still open: closing a busy window
+        // cancels its run, and that cancel is not news.
+        let presence = presence
+        Task { @MainActor in
+            guard presence.isShown else { return }
+            AccessibilityNotification.Announcement(text).post()
         }
     }
 
     private var label: String { docStatus.label }
 }
 
+/// Whether the status bar is still on screen, read by announcements posted a turn later.
+@MainActor
+private final class Presence {
+    var isShown = true
+}
+
+/// Decides when the status line is announced to VoiceOver: when the window settles (not busy)
+/// on an outcome it was not already showing, or after any run, even one that ends where the
+/// last one did. Fed every change of the status and of the busy flag; when both change at once
+/// it announces once.
+struct OutcomeAnnouncer {
+    private var wasBusy = false
+    private var lastStatus: DocStatus?
+
+    /// The words to announce for this state, or nil.
+    mutating func observe(
+        _ status: DocStatus, isBusy: Bool, retryingPassword: Bool = false
+    ) -> String? {
+        defer {
+            wasBusy = isBusy
+            lastStatus = status
+        }
+        guard !isBusy, status.isRunOutcome, !retryingPassword else { return nil }
+        guard wasBusy || status != lastStatus else { return nil }
+        return status.spokenLabel
+    }
+}
+
 extension DocStatus {
-    /// The status line as VoiceOver says it: the line itself, led by the outcome its colour
-    /// shows on screen, so success and failure never rest on colour alone.
     /// Whether this is how a run ended, worth announcing — not a state the window passes
     /// through (an automatic post-process step that stages an archive without running it
     /// ends busy at "Waiting to start").
@@ -76,6 +124,8 @@ extension DocStatus {
         }
     }
 
+    /// The status line as VoiceOver says it: the line itself, led by the outcome its colour
+    /// shows on screen, so success and failure never rest on colour alone.
     var spokenLabel: String {
         if isGreenEndState { return "Succeeded. " + label }
         if isFailureEndState { return "Failed. " + label }
