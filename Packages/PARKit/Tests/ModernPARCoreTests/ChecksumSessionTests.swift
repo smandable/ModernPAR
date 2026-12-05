@@ -271,6 +271,17 @@ struct ChecksumSessionTests {
         #expect(
             CompletionNotices.verifyNotice(status: .notChecksumFile, context: context)?.outcome
                 == .failed)
+        // Nothing damaged or missing: the notice says the check was incomplete instead.
+        let incomplete = CompletionNotices.verifyNotice(
+            status: .checksumMismatch(ChecksumTally(unreadable: 1, notChecked: 2)),
+            context: context)
+        #expect(incomplete?.outcome == .checkIncomplete)
+        #expect(incomplete?.title == "Not every file was checked")
+        #expect(incomplete?.body == "“set.sfv”: 1 unreadable, 2 not checked.")
+        #expect(
+            CompletionNotices.verifyNotice(
+                status: .checksumMismatch(ChecksumTally(missing: 1, notChecked: 2)),
+                context: context)?.title == "Files do not match")
         // Unattended mode posts its own failure notification.
         let unattended = CompletionNoticeContext(
             documentName: "set.sfv", revealURL: nil, unattended: true)

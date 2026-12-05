@@ -176,4 +176,24 @@ struct StatusAnnouncementTests {
         #expect(SpokenMessage.text("2 skipped.", color: .orange) == "Warning: 2 skipped.")
         #expect(SpokenMessage.text("Ready.", color: .secondary) == "Ready.")
     }
+
+    /// A checksum check's status line says files do not match only when something is damaged
+    /// or missing; otherwise it says the check could not cover every file.
+    @Test func checksumStatusLineSaysWhatHappened() {
+        #expect(
+            DocStatus.checksumMismatch(ChecksumTally(damaged: 1, missing: 2)).label
+                == "Files do not match their checksums: 1 damaged, 2 missing.")
+        #expect(
+            DocStatus.checksumMismatch(ChecksumTally(missing: 1, notChecked: 1)).label
+                == "Files do not match their checksums: 1 missing, 1 not checked.")
+        #expect(
+            DocStatus.checksumMismatch(ChecksumTally(notChecked: 2)).label
+                == "Not every file could be checked: 2 not checked.")
+        #expect(
+            DocStatus.checksumMismatch(ChecksumTally(unreadable: 1, linesNotUnderstood: 3)).label
+                == "Not every file could be checked: 1 unreadable, 3 lines not understood.")
+        #expect(
+            DocStatus.checksumMismatch(ChecksumTally(notChecked: 2)).spokenLabel
+                == "Failed. Not every file could be checked: 2 not checked.")
+    }
 }
