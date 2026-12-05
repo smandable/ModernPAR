@@ -46,7 +46,8 @@ struct HostileMemberPathTests {
             EngineRunSupport.serialQueue.async {
                 let ok =
                     (try? Par2Create.createSet(
-                        parFile: anchor, files: files, blockSize: 4096, recoveryBlockCount: recoveryBlocks))
+                        parFile: anchor, files: files, blockSize: 4096,
+                        recoveryBlockCount: recoveryBlocks))
                     != nil
                 continuation.resume(returning: ok)
             }
