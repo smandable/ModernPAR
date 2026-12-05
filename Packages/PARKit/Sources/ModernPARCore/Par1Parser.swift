@@ -176,7 +176,8 @@ extension ParSet {
     /// Bridge a parsed PAR1 archive into the UI-facing document model. The row id mixes the
     /// entry index into the hash — two identical-content files share a file MD5, and duplicate
     /// row ids would both trap `Dictionary(uniqueKeysWithValues:)` and confuse `Table` diffing.
-    public init(par1 archive: Par1Archive) {
+    /// `file` is the `.par`/`.pNN` it was read from, when known.
+    public init(par1 archive: Par1Archive, file: URL? = nil) {
         let entries = archive.files.enumerated().map { index, file in
             var indexLE = Data(count: 8)
             for i in 0..<8 {
@@ -191,6 +192,8 @@ extension ParSet {
                 status: file.isInParitySet ? FileStatus.pending : .notInSet
             )
         }
-        self.init(kind: .par1, files: entries)
+        self.init(
+            kind: .par1, files: entries, parFiles: file.map { [$0] } ?? [],
+            setIdentifier: archive.setHash)
     }
 }

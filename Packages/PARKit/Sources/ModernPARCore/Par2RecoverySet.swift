@@ -209,6 +209,7 @@ extension ParSet {
             recoveryBlocksAvailable: set.recoveryBlockCount,
             files: entries,
             parFiles: set.sourceFiles,
+            setIdentifier: set.setID,
             emptyFileDefect: set.emptyFileDefect
         )
     }

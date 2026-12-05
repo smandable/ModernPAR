@@ -61,6 +61,20 @@ public final class OperationSession {
     /// runloop tick, so a chain/retry fired by the same event has already re-marked the
     /// session busy. (doc-01 §5.6 `SimultaneousProcessing`; ROADMAP Phase 7)
     public private(set) var runEnded = 0
+    /// `AutoDeletePnn` (doc-01 §5.1), mirrored from Settings by the window. When on, the set's
+    /// par files go to the Trash once they have done their job: after a successful RESTORE,
+    /// or after an extraction run from the set's window (the automatic post-process chain,
+    /// Apply Rule, or the Extract button that follows it) succeeds. A clean verify alone
+    /// never sweeps — a set kept for safekeeping must stay intact. See `parFilesAreDone`.
+    public var trashesParFilesWhenDone = false
+    /// Set once this document's par files were swept (or the sweep was attempted), so a
+    /// restore followed by a chained extraction only ever trashes once. Cleared when a
+    /// different document is opened.
+    public private(set) var parFilesSwept = false
+    /// The folder grant the last engine run used. A chained extraction replaces `openedURL`
+    /// with the archive, so a set opened as a dropped FOLDER would otherwise have no scope
+    /// left to trash its par files in.
+    private var lastRunFolderBookmark: Data?
 
     /// Which kind of operation the current/last run was — post-processing only chains off
     /// verify/repair, and the UI's archive affordances key off extraction.
@@ -198,6 +212,7 @@ public final class OperationSession {
     private func mintBookmarks(into route: inout SessionRoute, anchor: URL) {
         let folderBookmark = folderGrantBookmark()
         route.folderBookmark = folderBookmark
+        if let folderBookmark { lastRunFolderBookmark = folderBookmark }
         if let folderBookmark, let scope = try? ScopedAccess.resolve(folderBookmark) {
             defer { if scope.didStart { scope.url.stopAccessingSecurityScopedResource() } }
             route.anchorBookmark = try? ScopedAccess.bookmark(for: anchor)
@@ -399,27 +414,38 @@ public final class OperationSession {
         log.append(line)
     }
 
-    /// The `AutoDeletePnn` trigger: par files are swept only after an actual RESTORE — a
-    /// plain all-OK verify of a set the user means to keep must leave them alone (the
-    /// preference's own label: "after a successful restore"). (doc-01 §5.1; Phase 7 review)
-    public func trashParFilesAfterSuccessfulRestore() {
-        guard docStatus == .restoredSuccessfully || docStatus == .restoredWithRenames else {
-            return
+    /// Whether the run that just ended leaves this set's par files with nothing left to do —
+    /// the `AutoDeletePnn` trigger. A RESTORE used them, and a successful extraction from the
+    /// set's window means the payload is out. A plain all-OK verify does not count: the user
+    /// may be keeping the set (the preference used to say "after a successful restore" for
+    /// that reason). An extraction counts only while the window still holds a parsed set —
+    /// an archive opened on its own has no par files to sweep. (doc-01 §5.1; Phase 7 review)
+    public var parFilesAreDone: Bool {
+        guard parSet != nil, !isBusy else { return false }
+        switch runKind {
+        case .verifyRepair:
+            return docStatus == .restoredSuccessfully || docStatus == .restoredWithRenames
+        case .extract:
+            return docStatus == .extractedSuccessfully
+        case .create:
+            return false
         }
-        trashParFiles()
     }
 
-    /// `AutoDeletePnn` (doc-01 §5.1): moves the set's contributing par files to the Trash
-    /// after a successful restore. Trash-only by design — when the Trash is unavailable
-    /// (some network volumes), files are LEFT IN PLACE and logged, never permanently deleted.
-    /// The UI calls this on the green verify/repair end when the preference is on.
+    /// `AutoDeletePnn` (doc-01 §5.1): moves the set's par files to the Trash — the ones the
+    /// parser read plus every file in the folder whose header names this set
+    /// (`ParSetMembers`). Trash-only by design, like the extractors' segment disposal: where
+    /// the Trash is unavailable (some network volumes) files are LEFT IN PLACE and logged,
+    /// never permanently deleted. Runs itself at the end of a run when
+    /// `trashesParFilesWhenDone` is on and `parFilesAreDone`.
     public func trashParFiles() {
-        guard let parFiles = parSet?.parFiles, !parFiles.isEmpty else { return }
+        guard let parSet, !parSet.parFiles.isEmpty else { return }
+        parFilesSwept = true
         // The par files live beside the data files — bracket in the same folder grant the
-        // engine runs use (the open scope may have lapsed by the time the verify ends).
+        // engine runs use (the open scope may have lapsed by the time the run ends).
         var scopeURL: URL?
-        if let bookmark = folderGrantBookmark(), let scope = try? ScopedAccess.resolve(bookmark),
-            scope.didStart
+        if let bookmark = folderGrantBookmark() ?? lastRunFolderBookmark,
+            let scope = try? ScopedAccess.resolve(bookmark), scope.didStart
         {
             scopeURL = scope.url
         }
@@ -427,7 +453,7 @@ public final class OperationSession {
 
         var trashed = 0
         var failed = 0
-        for url in parFiles {
+        for url in ParSetMembers.files(of: parSet) {
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
             do {
                 try FileManager.default.trashItem(at: url, resultingItemURL: nil)
@@ -609,7 +635,7 @@ public final class OperationSession {
                 }
             } else {
                 let archive = try Par1Parser.parse(fileURL: anchor)
-                let parSet = ParSet(par1: archive)
+                let parSet = ParSet(par1: archive, file: anchor)
                 outcome.parSet = parSet
                 outcome.rows = parSet.files
                 outcome.logLines.append(
@@ -695,6 +721,8 @@ public final class OperationSession {
             openedURL = nil
             anchorURL = nil
             anchorIsArchive = false
+            parFilesSwept = false
+            lastRunFolderBookmark = nil
         }
     }
 
@@ -796,6 +824,15 @@ public final class OperationSession {
                 // clear in the SAME main-actor job that published the error (the post-consume
                 // setBusy(false) is a backstop that runs a suspension point later).
                 setBusy(false)
+                // AutoDeletePnn before the post-process chain fires: a restore's par files are
+                // done with, and so are a set's once its payload extracted. Same main-actor
+                // job as the terminal status, so a window that closes on that status
+                // (AutoCloseDocument) has already swept. At most once per document.
+                if case .success = result, trashesParFilesWhenDone, !parFilesSwept,
+                    parFilesAreDone
+                {
+                    trashParFiles()
+                }
                 // A green verify/repair end is the post-processing trigger (ROADMAP Phase 5).
                 // Extraction runs never bump it — a chained extraction must not re-chain.
                 if case .success = result, runKind == .verifyRepair, docStatus.isGreenEndState {

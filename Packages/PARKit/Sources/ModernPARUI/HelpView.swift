@@ -49,7 +49,11 @@ public struct HelpView: View {
                     Password-protected and encrypted-header archives prompt once per \
                     archive. The Unrar preferences control where output lands, what happens \
                     on name conflicts, and whether the archive segments are kept after a \
-                    successful extraction.
+                    successful extraction. With "Move PAR files to the Trash after a \
+                    successful repair or extraction" on (Settings ▸ Basic), a set's PAR \
+                    files also go to the Trash once its archive extracts successfully from \
+                    the set's window, or once a damaged set is restored. A set that only \
+                    verifies clean keeps its PAR files.
                     """)
 
                 section(

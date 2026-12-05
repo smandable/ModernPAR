@@ -39,8 +39,13 @@ public struct SettingsView: View {
             }
             Toggle("Repair automatically after verifying", isOn: settings.autoRepair)
             Toggle(
-                "Move PAR files to the Trash after a successful restore",
+                "Move PAR files to the Trash after a successful repair or extraction",
                 isOn: settings.autoDeleteParFiles)
+            Text(
+                "After a damaged set is restored, or after its archive extracts successfully from the set's window. A set that only verifies clean keeps its PAR files. Nothing is deleted permanently: where there is no Trash, the files stay in place."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
             Toggle(
                 "Close the window after automatic post-processing",
                 isOn: settings.autoCloseAfterPostProcess)

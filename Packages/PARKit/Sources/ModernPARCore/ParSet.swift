@@ -17,10 +17,14 @@ public struct ParSet: Identifiable, Sendable {
     public let sourceBlockCount: Int
     public let recoveryBlocksAvailable: Int
     public let files: [FileEntry]
-    /// The `.par2` files that contributed packets to this set — what `AutoDeletePnn` moves
-    /// to the Trash after a successful restore. Empty for PAR1 until Phase 8 wires its
-    /// verify path. (doc-01 §5.1; ROADMAP Phase 7)
+    /// The PAR files the parser read for this set: the `.par2` files that contributed packets,
+    /// or the PAR1 file that was opened. A sandboxed open often cannot list the folder yet,
+    /// so this can be just the anchor — `AutoDeletePnn` also looks for the set's other files
+    /// on disk by `setIdentifier` (`ParSetMembers`). (doc-01 §5.1; ROADMAP Phase 7)
     public let parFiles: [URL]
+    /// What every file of this set carries in its header: the PAR2 Recovery Set ID, or the
+    /// PAR1 set hash. Nil when unknown (sets built by hand, e.g. previews).
+    public let setIdentifier: MD5Digest?
     /// Non-nil when the parser recognized a PAR2 set carrying the empty-file checksum defect
     /// ModernPAR 1.0.1 and earlier wrote. Such a set reports intact data as damaged, so no
     /// operation may repair against it. Always nil for PAR1, which has no slice checksums.
@@ -34,6 +38,7 @@ public struct ParSet: Identifiable, Sendable {
         recoveryBlocksAvailable: Int = 0,
         files: [FileEntry] = [],
         parFiles: [URL] = [],
+        setIdentifier: MD5Digest? = nil,
         emptyFileDefect: Par2EmptyFileDefect? = nil
     ) {
         self.id = id
@@ -43,6 +48,7 @@ public struct ParSet: Identifiable, Sendable {
         self.recoveryBlocksAvailable = recoveryBlocksAvailable
         self.files = files
         self.parFiles = parFiles
+        self.setIdentifier = setIdentifier
         self.emptyFileDefect = emptyFileDefect
     }
 }
