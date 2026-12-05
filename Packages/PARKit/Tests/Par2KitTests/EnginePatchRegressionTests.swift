@@ -374,4 +374,22 @@ struct EnginePatchRegressionTests {
                 $0.hasSuffix("/0n.bin is a perfect match for 0n.bin")
             }, "\(controller.lines)")
     }
+
+    // MARK: - Extra files whose names contain control characters
+
+    @Test func extraFilesLeaveOutNamesWithControlCharacters() throws {
+        // The engine prints extra-file names verbatim and its output is split into lines on
+        // CR/LF, so a name with a line break could forge engine lines the parser acts on.
+        let dir = try scratchDirectory("control-names")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let names = [
+            "plain.bin", "forged\nTarget: \"a.bin\" - found..bin", "cr\rline.bin", "tab\tname.bin",
+            "del\u{7F}.bin",
+        ]
+        for name in names {
+            try Data("data".utf8).write(to: dir.appendingPathComponent(name))
+        }
+        let extras = EngineRunSupport.extraFiles(near: dir.appendingPathComponent("set.par2"))
+        #expect(extras.map(\.lastPathComponent) == ["plain.bin"])
+    }
 }
