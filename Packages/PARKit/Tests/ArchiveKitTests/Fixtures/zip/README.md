@@ -48,6 +48,25 @@ encryption schemes, and hostile inputs.
   password the first entry unpacks before the second fails, and nothing may
   read as extracted afterwards.
 
+## Twin names (2026-12-05)
+
+`case-twins.zip` — made with `/usr/bin/bsdtar` (libarchive 3.7.4) from a tree whose files have
+distinct names, renamed with `-s` because a Mac disk cannot hold the twins
+side by side (`$NFC` / `$NFD` are `café.txt` in each Unicode form):
+
+```
+LC_ALL=en_US.UTF-8 bsdtar --format zip -cf case-twins.zip \
+  -s ',^r1.txt$,Readme.txt,' -s ',^r2.txt$,README.txt,' \
+  -s ",^c1.txt\$,$NFC," -s ",^c2.txt\$,$NFD," -s ',^n$,notes,' \
+  -s ',^d$,NOTES,' -s ',^d/,NOTES/,' -s ',^k2$,docs,' \
+  -s ',^k$,Docs,' -s ',^k/,Docs/,' r1.txt r2.txt c1.txt c2.txt n d k k2
+```
+
+Contents: `Readme.txt` ("first readme"), `README.txt` ("second readme"), the
+two café.txt ("nfc", "nfd"), a file `notes`, a folder `NOTES/` holding
+`inner.txt`, a folder `Docs/` holding `x.txt`, and a file `docs`. Names the
+disk treats as one must not replace each other in staging.
+
 ## From the libarchive test corpus (BSD-2-Clause)
 
 `aes128.zip` / `aes256.zip` are `test_read_format_zip_winzip_aes{128,256}.zip`

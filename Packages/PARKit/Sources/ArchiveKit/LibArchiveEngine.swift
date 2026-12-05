@@ -79,6 +79,10 @@ enum LibArchiveEngine {
     // MARK: - Blocking engine drive (engine queue)
 
     private struct ListedEntry {
+        /// 1-based header position; the extract pass counts headers the same way, so rows
+        /// are found by position — two entries can share a name, or have names Swift
+        /// compares as equal (NFC / NFD) while the archive holds different bytes.
+        var position: Int
         var name: String
         var unpackedSize: UInt64
         var isDirectory: Bool
@@ -202,9 +206,9 @@ enum LibArchiveEngine {
         }
 
         let rows = files.map { FileEntry(name: $0.name, sizeBytes: $0.unpackedSize) }
-        var idsByName: [String: UUID] = [:]
-        for (entry, row) in zip(files, rows) where idsByName[entry.name] == nil {
-            idsByName[entry.name] = row.id
+        var rowsByIndex: [Int: ExtractRowRef] = [:]
+        for (entry, row) in zip(files, rows) {
+            rowsByIndex[entry.position] = ExtractRowRef(id: row.id, name: row.name)
         }
         let totalBytes = files.reduce(UInt64(0)) { total, file in
             let (sum, overflow) = total.addingReportingOverflow(file.unpackedSize)
@@ -244,10 +248,11 @@ enum LibArchiveEngine {
 
         // ZipCrypto's 1-byte verifier means a wrong password CAN slip through to a CRC
         // failure — same shape as legacy RAR, so encrypted names feed the same heuristic.
+        // Rows are found by position only (no name map), see `ListedEntry.position`.
         let bridge = ExtractBridge(
-            continuation: continuation, idsByName: idsByName,
-            legacyEncryptedNames: Set(files.filter(\.isEncrypted).map(\.name)),
-            totalBytes: totalBytes, broker: broker, token: token)
+            continuation: continuation, idsByName: [:], legacyEncryptedNames: [],
+            totalBytes: totalBytes, broker: broker, token: token, rowsByIndex: rowsByIndex,
+            legacyEncryptedIndices: Set(files.filter(\.isEncrypted).map(\.position)))
 
         let result = extractEntries(
             format: format, volumes: volumes, into: staging, keepBroken: keepBroken,
@@ -390,6 +395,7 @@ enum LibArchiveEngine {
             return .failure(.engine(code: 13, message: format.notValidMessage))
         }
         var listing = Listing()
+        var position = 0
         var entry: OpaquePointer?
         while true {
             if token.isCancelled { return .failure(.cancelled) }
@@ -405,6 +411,7 @@ enum LibArchiveEngine {
                     .engine(code: 12, message: failureMessage(from: a, format: format).text))
             }
             guard r == ARCHIVE_OK || r == ARCHIVE_WARN, let entry else { continue }
+            position += 1
             let isEncrypted = archive_entry_is_data_encrypted(entry) != 0
             guard let rawName = entryName(entry) else {
                 listing.unnamed += 1
@@ -421,6 +428,7 @@ enum LibArchiveEngine {
             let declared = archive_entry_size(entry)
             listing.entries.append(
                 ListedEntry(
+                    position: position,
                     name: safeName,
                     unpackedSize: declared > 0 ? UInt64(declared) : 0,
                     isDirectory: isDirectory,
@@ -496,7 +504,9 @@ enum LibArchiveEngine {
         // Genuine data damage (CRC / lying size) — distinct from safety/permission SKIPS,
         // which are warnings that must not read as "the archive is damaged".
         var sawDataFailure = false
-        var seenNames = Set<String>()
+        // Byte-exact: names Swift compares as equal but that differ in Unicode form are not
+        // duplicates; the file system decides below whether they collide.
+        var seenNames = Set<[UInt8]>()
         var entryIndex = 0
         var entry: OpaquePointer?
         while true {
@@ -523,8 +533,8 @@ enum LibArchiveEngine {
 
             // A duplicate entry name (legal in zip and 7z, common in crafted archives) would
             // silently overwrite the first and double-count — skip the later twin.
-            guard seenNames.insert(safeName).inserted else {
-                bridge.skip(safeName, reason: "duplicate entry name")
+            guard seenNames.insert(Array(safeName.utf8)).inserted else {
+                bridge.skip(safeName, reason: "duplicate entry name", index: entryIndex)
                 if let stop = passOver() { return stop }
                 continue
             }
@@ -533,15 +543,47 @@ enum LibArchiveEngine {
             // one that escapes the destination) — SECURE_SYMLINKS only blocks writing THROUGH
             // such a link, not creating it.
             if let unsafeTarget = unsafeSymlinkTarget(entry) {
-                bridge.skip(safeName, reason: "unsafe link → \(unsafeTarget)")
+                bridge.skip(
+                    safeName, reason: "unsafe link → \(unsafeTarget)", index: entryIndex)
                 if let stop = passOver() { return stop }
                 continue
             }
 
-            let outputURL = stagingRoot.appendingPathComponent(safeName)
+            // Names the Mac's file system treats as one (Readme.txt / README.txt, NFC / NFD
+            // forms of café.txt) would land on each other: libarchive replaces a file in the
+            // way, and removes one standing where a folder has to go. lstat decides what
+            // counts as the same name, as the disk does. An earlier entry always keeps its
+            // place: a later file is saved under a free sibling name, and an entry that
+            // needs a folder where a file already is gets skipped.
+            var outputURL = stagingRoot.appendingPathComponent(safeName)
+            if let blocker = fileInTheWay(of: safeName, under: stagingRoot) {
+                bridge.skip(
+                    safeName, reason: "\"\(blocker)\" is a file here, not a folder",
+                    index: entryIndex)
+                if let stop = passOver() { return stop }
+                continue
+            }
+            switch occupancy(outputURL.path) {
+            case .free:
+                break
+            case .directory where isDirectory:
+                break  // The folder already exists (made for an earlier entry): merge.
+            case .other where isDirectory:
+                bridge.skip(
+                    safeName, reason: "a file of the same name is already here",
+                    index: entryIndex)
+                if let stop = passOver() { return stop }
+                continue
+            case .directory, .other:
+                let free = freeSibling(of: outputURL)
+                bridge.note(
+                    "Saved \"\(safeName)\" as \"\(free.lastPathComponent)\": an earlier entry already uses that name here (names that differ only in letter case or Unicode form are the same name on this disk)."
+                )
+                outputURL = free
+            }
             archive_entry_set_pathname_utf8(entry, outputURL.path)
 
-            if !isDirectory { bridge.fileStart(safeName) }
+            if !isDirectory { bridge.fileStart(safeName, index: entryIndex) }
 
             let headerResult = archive_write_header(disk, entry)
             if headerResult < ARCHIVE_WARN {
@@ -550,7 +592,7 @@ enum LibArchiveEngine {
                 // or the "archive damaged" verdict.
                 let detail =
                     archive_error_string(disk).map { String(cString: $0) } ?? "unknown error"
-                bridge.skip(safeName, reason: detail)
+                bridge.skip(safeName, reason: detail, index: entryIndex)
                 if let stop = passOver() { return stop }
                 continue
             }
@@ -582,12 +624,12 @@ enum LibArchiveEngine {
                 case .perFileFailures:
                     sawDataFailure = true
                     if !isDirectory {
-                        bridge.fileDone(safeName, code: 12)
+                        bridge.fileDone(safeName, code: 12, index: entryIndex)
                         if !keepBroken { try? FileManager.default.removeItem(at: outputURL) }
                     }
                 }
             } else if !isDirectory {
-                bridge.fileDone(safeName, code: 0)
+                bridge.fileDone(safeName, code: 0, index: entryIndex)
             }
         }
         return sawDataFailure ? .perFileFailures : nil
@@ -672,6 +714,46 @@ enum LibArchiveEngine {
     }
 
     // MARK: - Helpers
+
+    /// What already stands at a path in staging, by lstat: a link counts as "other".
+    private enum Occupancy { case free, directory, other }
+
+    private static func occupancy(_ path: String) -> Occupancy {
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return .free }
+        return (info.st_mode & S_IFMT) == S_IFDIR ? .directory : .other
+    }
+
+    /// The first parent folder of `relativePath` that already exists in staging as a file or
+    /// link, as a relative path; nil when every parent is a folder or not made yet.
+    private static func fileInTheWay(of relativePath: String, under root: URL) -> String? {
+        let parents = relativePath.split(separator: "/").dropLast()
+        var url = root
+        for (depth, part) in parents.enumerated() {
+            url.appendPathComponent(String(part))
+            switch occupancy(url.path) {
+            case .free: return nil
+            case .directory: continue
+            case .other: return parents.prefix(depth + 1).joined(separator: "/")
+            }
+        }
+        return nil
+    }
+
+    /// "README 2.txt", "README 3.txt", … beside `url`: the first name nothing stands at.
+    private static func freeSibling(of url: URL) -> URL {
+        let folder = url.deletingLastPathComponent()
+        let name = url.lastPathComponent as NSString
+        let ext = name.pathExtension
+        let stem = name.deletingPathExtension
+        var number = 2
+        while true {
+            let candidate = folder.appendingPathComponent(
+                ext.isEmpty ? "\(stem) \(number)" : "\(stem) \(number).\(ext)")
+            if occupancy(candidate.path) == .free { return candidate }
+            number += 1
+        }
+    }
 
     /// AE_IFDIR is a casting macro in archive_entry.h and does not import into Swift.
     private static func entryIsDirectory(_ entry: OpaquePointer) -> Bool {
