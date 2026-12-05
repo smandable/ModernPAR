@@ -144,4 +144,26 @@ struct PostProcessRulesTests {
         let decoded = try JSONDecoder().decode(PostProcessRules.self, from: data)
         #expect(decoded == original)
     }
+
+    @Test func theRuleMatchesTheShownNameButHandsOverTheVerifiedFile() throws {
+        // A set whose Unicode name ("alias.rar") differs from the name the engine verified:
+        // the pattern sees what the list shows, the extractor gets the verified file.
+        let rows = [
+            FileEntry(name: "readme.txt", status: .ok),
+            FileEntry(name: "alias.rar", status: .ok, diskName: "real.rar"),
+        ]
+        let match = try #require(PostProcessRules.standard.firstMatch(inRows: rows))
+        #expect(match.rule.action == .builtInUnrar)
+        #expect(match.file.name == "alias.rar")
+        #expect(PostProcessRules.payloadName(for: match.file) == "real.rar")
+        // A plain row hands over its own name.
+        #expect(PostProcessRules.payloadName(for: FileEntry(name: "data.zip")) == "data.zip")
+    }
+
+    @Test func anUnsafeOnDiskNameIsRefusedEvenUnderASafeShownName() {
+        for disk in ["sub/real.rar", "%2E%2E/real.rar", ".hidden.rar", ""] {
+            let file = FileEntry(name: "safe.rar", status: .ok, diskName: disk)
+            #expect(PostProcessRules.payloadName(for: file) == nil, "\(disk)")
+        }
+    }
 }

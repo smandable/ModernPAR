@@ -26,8 +26,9 @@ public enum PostProcessor {
         guard !session.isBusy, let anchor = session.anchorURL,
             !session.anchorIsArchive
         else { return .none }
-        let names = session.rows.map(\.name)
-        guard let match = model.settings.postProcessRules.firstMatch(in: names) else {
+        // Patterns match the names the list shows; the action gets the file the engine
+        // verified (`nameOnDisk`), which a crafted Unicode name can differ from.
+        guard let match = model.settings.postProcessRules.firstMatch(inRows: session.rows) else {
             if manual {
                 session.note("No post-processing rule matches the files in this set.")
             }
@@ -36,19 +37,17 @@ public enum PostProcessor {
         // The matched name comes from the parsed PAR2 roster (untrusted). Refuse anything but
         // a single safe path component so a hostile set cannot point the action at a sibling
         // or parent folder (an out-of-folder powerbox prompt, or worse). (Phase 5 review)
-        guard match.filename == (match.filename as NSString).lastPathComponent,
-            !match.filename.hasPrefix("."), !match.filename.contains("/")
-        else {
-            session.note("Refusing post-process target \"\(match.filename)\" (unsafe name).")
+        guard let filename = PostProcessRules.payloadName(for: match.file) else {
+            session.note("Refusing post-process target \"\(match.file.nameOnDisk)\" (unsafe name).")
             return .none
         }
-        let payload = anchor.deletingLastPathComponent().appendingPathComponent(match.filename)
+        let payload = anchor.deletingLastPathComponent().appendingPathComponent(filename)
 
         switch match.rule.action {
         case .builtInUnrar, .builtInUnzip:
             guard let extractor = model.extractor(for: match.rule.action) else {
                 session.note(
-                    "Rule \(match.rule.name) matched \(match.filename), but its extractor is unavailable."
+                    "Rule \(match.rule.name) matched \(filename), but its extractor is unavailable."
                 )
                 return .none
             }
@@ -63,17 +62,17 @@ public enum PostProcessor {
 
         case .openInFinder:
             // The original's PostProcess1: open as if double-clicked in Finder.
-            session.note("Post-processing (\(match.rule.name)): opening \(match.filename).")
+            session.note("Post-processing (\(match.rule.name)): opening \(filename).")
             let opened = withFolderScope(of: anchor) { NSWorkspace.shared.open(payload) }
             if !opened {
-                session.note("Could not open \(match.filename).")
+                session.note("Could not open \(filename).")
                 return .none
             }
             return .opened
 
         case .openWithApp(let appPath, let appName):
             session.note(
-                "Post-processing (\(match.rule.name)): opening \(match.filename) with \(appName)."
+                "Post-processing (\(match.rule.name)): opening \(filename) with \(appName)."
             )
             let appURL = URL(fileURLWithPath: appPath, isDirectory: true)
             withFolderScope(of: anchor) {

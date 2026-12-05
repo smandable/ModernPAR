@@ -81,6 +81,30 @@ public struct PostProcessRules: Sendable, Equatable, Codable {
         return nil
     }
 
+    /// `firstMatch(in:)` over a set's rows: patterns match the name the list shows, and the
+    /// matched row comes back so the caller can hand over the file on disk (`nameOnDisk`) —
+    /// the one the engine verified, which a crafted Unicode name can differ from.
+    public func firstMatch(inRows rows: [FileEntry]) -> (rule: PostProcessRule, file: FileEntry)? {
+        for rule in allRules {
+            if let file = rows.first(where: { rule.matches($0.name) }) {
+                return (rule, file)
+            }
+        }
+        return nil
+    }
+
+    /// The name of the file a post-process action may be handed for `file`: its on-disk name,
+    /// when that is a single, non-hidden path component in the set's folder. The roster is
+    /// untrusted, so anything else is refused (nil) — a hostile set must not point an action
+    /// at a sibling or parent folder.
+    public static func payloadName(for file: FileEntry) -> String? {
+        let name = file.nameOnDisk
+        guard !name.isEmpty, name == (name as NSString).lastPathComponent,
+            !name.hasPrefix("."), !name.contains("/")
+        else { return nil }
+        return name
+    }
+
     // MARK: - Editor operations (ROADMAP Phase 7 "New/Modify/Delete/Up/Down/Standard")
 
     /// The pinned rule rejects every edit; these are no-ops for it and out-of-range ids.
