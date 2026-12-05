@@ -3,7 +3,8 @@ import ModernPARCore
 import SwiftUI
 import UniformTypeIdentifiers
 
-/// The build-a-set window (ROADMAP Phase 6): add source files (all in one folder), pick
+/// The build-a-set window (ROADMAP Phase 6): add source files and folders (PAR2: anything under
+/// one common folder, subfolders included; PAR1: one folder), pick
 /// redundancy / block size / scheme, and Create → a `.par2` index + recovery volumes land in
 /// the source folder. Runs through the same `OperationSession` + `EngineEvent` machinery as
 /// verify/extract, so progress, the output pane, and cancellation are identical.
@@ -82,7 +83,7 @@ struct CreateSetView: View {
         .modifier(CreateSourcesInbox(routeID: routeID, create: create, session: session))
         .dropDestination(for: URL.self) { urls, _ in
             guard !session.isBusy else { return false }
-            create.add(urls)
+            Task { await create.addInBackground(urls) }
             return true
         }
         .onChange(of: session.runEnded) { _, _ in
@@ -97,14 +98,19 @@ struct CreateSetView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    if let urls = AddFilesPanel.present(startingIn: create.folder) {
-                        create.add(urls)
+                    if let urls = AddFilesPanel.present(startingIn: create.root, kind: create.kind)
+                    {
+                        Task { await create.addInBackground(urls) }
                     }
                 } label: {
                     Label("Add Files", systemImage: "plus")
                 }
-                .help("Add source files to protect (all must be in one folder)")
-                .disabled(session.isBusy)
+                .help(
+                    isPar1
+                        ? "Add source files to protect (all must be in one folder)"
+                        : "Add files or folders to protect (a folder adds everything inside it)"
+                )
+                .disabled(session.isBusy || create.isCollecting)
 
                 Button {
                     showOutput.toggle()
@@ -157,12 +163,19 @@ struct CreateSetView: View {
         }
         .onDeleteCommand { removeSelected() }
         .overlay {
-            if create.items.isEmpty {
+            if create.isCollecting {
+                ProgressView("Looking through the folders…")
+                    .padding(12)
+                    .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 8))
+            } else if create.items.isEmpty {
                 ContentUnavailableView(
                     "No files yet",
                     systemImage: "doc.badge.plus",
                     description: Text(
-                        "Add or drop the files to protect. They must all be in one folder."))
+                        isPar1
+                            ? "Add or drop the files to protect. They must all be in one folder."
+                            : "Add or drop the files or folders to protect. Folders are added with everything inside them."
+                    ))
             }
         }
     }
@@ -269,8 +282,16 @@ struct CreateSetView: View {
     private var summaryRows: [SummaryRow] {
         let bytes = { (value: UInt64) in value.formatted(.byteCount(style: .file)) }
         let set = "\(create.includedItemCount) file(s), \(bytes(create.totalBytes))"
+        let folderRow = create.root.map {
+            SummaryRow(
+                label: "Folder", value: ($0.path as NSString).abbreviatingWithTildeInPath,
+                detail: isPar1
+                    ? nil
+                    : "The recovery files are written here; files in its subfolders are stored with their paths."
+            )
+        }
         if isPar1 {
-            return [
+            return (folderRow.map { [$0] } ?? []) + [
                 SummaryRow(label: "Set", value: set),
                 SummaryRow(
                     label: "Parity",
@@ -279,13 +300,14 @@ struct CreateSetView: View {
                 ),
             ]
         }
-        var rows = [
-            SummaryRow(
-                label: "Set",
-                value:
-                    "\(set) · \(create.sourceBlockCount) source + \(create.recoveryBlockCount) recovery blocks of \(bytes(create.effectiveBlockSize))"
-            )
-        ]
+        var rows =
+            (folderRow.map { [$0] } ?? []) + [
+                SummaryRow(
+                    label: "Set",
+                    value:
+                        "\(set) · \(create.sourceBlockCount) source + \(create.recoveryBlockCount) recovery blocks of \(bytes(create.effectiveBlockSize))"
+                )
+            ]
         if let preview = create.recoveryPreview {
             rows.append(
                 SummaryRow(
@@ -476,15 +498,16 @@ struct CreateSetView: View {
     }
 
     private func runCreate() {
-        guard create.canCreate, let folder = create.folder,
+        guard create.canCreate, let folder = create.root,
             let creator = model.creator(for: create.kind)
         else { return }
 
-        // Acquire read-write access covering the source folder. A remembered grant may be the
-        // folder itself OR an ancestor — pass that bookmark straight through (re-minting a
-        // child bookmark would need the scope open). The OUTPUT, however, must always go in
-        // the SOURCE folder, never the granted ancestor, or the recovery files separate from
-        // the data they protect and record subdirectory-prefixed names. (Phase 6 review)
+        // Acquire read-write access covering the set's root (every source file is inside it).
+        // A remembered grant may be the root itself OR an ancestor — pass that bookmark
+        // straight through (re-minting a child bookmark would need the scope open). The
+        // OUTPUT, however, must always go in the ROOT, never the granted ancestor, or the
+        // recovery files separate from the data they protect and record names prefixed with
+        // the wrong folders. (Phase 6 review)
         let folderBookmark: Data?
         if let remembered = FolderAccessStore.bookmark(forFolder: folder) {
             folderBookmark = remembered
@@ -523,16 +546,19 @@ struct CreateSetView: View {
     }
 }
 
-/// Open panel for adding source files to a new set. Files only; when a folder is already
-/// established, it opens there so the "one folder" rule is easy to satisfy. (ROADMAP Phase 6)
+/// Open panel for adding source files (and folders) to a new set; when a root is already
+/// established, it opens there. (ROADMAP Phase 6)
 @MainActor
 enum AddFilesPanel {
-    static func present(startingIn folder: URL?) -> [URL]? {
+    static func present(startingIn folder: URL?, kind: ParKind = .par2) -> [URL]? {
         let panel = NSOpenPanel()
         panel.canChooseFiles = true
         panel.canChooseDirectories = true  // a folder adds all its files
         panel.allowsMultipleSelection = true
-        panel.message = "Choose the files to protect (they must all be in one folder)."
+        panel.message =
+            kind == .par1
+            ? "Choose the files to protect (they must all be in one folder)."
+            : "Choose the files or folders to protect (all inside one common folder)."
         panel.prompt = "Add"
         if let folder { panel.directoryURL = folder }
         return panel.runModal() == .OK ? panel.urls : nil

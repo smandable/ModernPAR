@@ -149,8 +149,9 @@ public struct CreateOptions: Sendable, Equatable, Codable {
     }
 }
 
-/// A fully-specified create operation: the output `.par2` and the source files (all in one
-/// folder), plus the chosen options. `folderBookmark` is the security-scoped grant for writing
+/// A fully-specified create operation: the output `.par2` and the source files, plus the
+/// chosen options. Every PAR2 source file lies under the output's folder (the set's root) and
+/// is recorded by its path relative to it; a PAR1 set's files are all in that one folder. `folderBookmark` is the security-scoped grant for writing
 /// the recovery files. (ROADMAP Phase 6)
 public struct CreateRequest: Sendable {
     public var parFile: URL
@@ -192,8 +193,13 @@ extension CreateRequest {
     /// icon's file is named "Icon\r") become %XX, the way the engine prints such names, so a
     /// name can never break a message across lines.
     public static func displayName(of url: URL) -> String {
+        displayName(url.lastPathComponent)
+    }
+
+    /// `displayName(of:)` for a name or relative path already in hand.
+    public static func displayName(_ text: String) -> String {
         var name = ""
-        for scalar in url.lastPathComponent.unicodeScalars {
+        for scalar in text.unicodeScalars {
             if scalar.value < 32 {
                 name += String(format: "%%%02X", scalar.value)
             } else {

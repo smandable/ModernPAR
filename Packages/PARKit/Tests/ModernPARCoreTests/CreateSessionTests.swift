@@ -125,12 +125,21 @@ struct CreateSessionTests {
             try? FileManager.default.removeItem(at: dirA)
             try? FileManager.default.removeItem(at: dirB)
         }
-        let model = CreateModel()
+        // PAR1 records no folders: a file elsewhere is refused.
+        let model = CreateModel(kind: .par1)
         model.add([dirA.appendingPathComponent("a.bin")])
         let added = model.add([dirB.appendingPathComponent("b.bin")])
         #expect(added.isEmpty, "a file in a different folder must be rejected")
         #expect(model.items.count == 1)
         #expect(model.lastRejection?.contains("one folder") == true)
+
+        // PAR2 widens the root to the folder both share and records the paths below it.
+        let par2 = CreateModel()
+        par2.add([dirA.appendingPathComponent("a.bin")])
+        let both = par2.add([dirB.appendingPathComponent("b.bin")])
+        #expect(both == ["\(dirB.lastPathComponent)/b.bin"])
+        #expect(par2.items.count == 2)
+        #expect(par2.root?.lastPathComponent == dirA.deletingLastPathComponent().lastPathComponent)
     }
 
     @Test func modelExpandsADroppedFolder() throws {

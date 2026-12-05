@@ -5,10 +5,11 @@ import Foundation
 extension CreateModel {
     /// The members the engine will be given: empty files are left out (EmbeddedCreate skips
     /// them), and so are files whose size could not be read — they hold no blocks the preview
-    /// could count, and the engine reports them when the create runs.
+    /// could count, and the engine reports them when the create runs. Names are the paths the
+    /// set records (relative to the root), which size the index's description packets.
     public var layoutSourceFiles: [RecoveryFileLayout.SourceFile] {
         items.filter { $0.sizeBytes > 0 }.map {
-            RecoveryFileLayout.SourceFile(name: $0.name, size: $0.sizeBytes)
+            RecoveryFileLayout.SourceFile(name: $0.relativePath, size: $0.sizeBytes)
         }
     }
 

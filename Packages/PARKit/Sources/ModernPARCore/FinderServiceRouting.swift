@@ -55,8 +55,8 @@ public enum FinderServiceRouting {
     }
 
     /// "Create PAR2 Set with ModernPAR": every selected item, exactly as a drag-and-drop of
-    /// the same selection onto a create window would deliver them — `CreateModel.add` then
-    /// applies the one-folder rule and the one-level folder expansion (with its notes).
+    /// the same selection onto a create window would deliver them — `CreateModel` then walks
+    /// selected folders and applies the common-folder rule (with its notes).
     /// Only exact duplicates are dropped.
     public static func createSources(from urls: [URL]) -> Result<[URL], Rejection> {
         if let rejection = sizeRejection(urls) { return .failure(rejection) }

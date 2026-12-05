@@ -1,0 +1,197 @@
+import Foundation
+import Testing
+
+@testable import ModernPARCore
+
+/// The New PAR 2 Set window takes folder trees (v1.3): one common root, paths relative to it.
+@MainActor
+struct CreateSubfolderTests {
+    private func makeTree(_ files: [String: Int], folders: [String] = []) throws -> URL {
+        let root = FileManager.default.temporaryDirectory
+            .appendingPathComponent("subfolders-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        for folder in folders {
+            try FileManager.default.createDirectory(
+                at: root.appendingPathComponent(folder), withIntermediateDirectories: true)
+        }
+        for (path, size) in files {
+            let url = root.appendingPathComponent(path)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(repeating: 7, count: size).write(to: url)
+        }
+        return root
+    }
+
+    @Test func aDroppedTreeIsAddedWithRelativePaths() throws {
+        let root = try makeTree([
+            "top.bin": 10, "Disc 1/Träck 01.flac": 20, "a b/c d/e é.txt": 30,
+            "Disc 1/empty.bin": 0,
+        ])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = CreateModel()
+        model.add([root])
+
+        #expect(
+            model.items.map(\.name) == [
+                "a b/c d/e é.txt", "Disc 1/empty.bin", "Disc 1/Träck 01.flac", "top.bin",
+            ])
+        #expect(model.root?.lastPathComponent == root.lastPathComponent)
+        #expect(model.defaultParName == root.lastPathComponent)
+        #expect(model.skippedEmptyItems.map(\.name) == ["Disc 1/empty.bin"])
+        #expect(model.includedItemCount == 3)
+        // The preview counts the names the set stores: the relative paths.
+        #expect(
+            model.layoutSourceFiles.map(\.nameByteCount).sorted()
+                == model.items.filter { !$0.isEmpty }.map(\.relativePath.utf8.count).sorted())
+        #expect(model.canCreate)
+    }
+
+    @Test func accentedFolderAndFileNamesStayUnderTheRoot() throws {
+        let root = try makeTree([:])
+        defer { try? FileManager.default.removeItem(at: root) }
+        // Written through POSIX, so the disk holds the precomposed (NFC) bytes.
+        try #require(mkdir(root.path + "/caf\u{E9}", 0o755) == 0)
+        let path = root.path + "/caf\u{E9}/r\u{E9}sum\u{E9}.txt"
+        let descriptor = open(path, O_CREAT | O_WRONLY, 0o644)
+        try #require(descriptor >= 0)
+        _ = write(descriptor, "x", 1)
+        close(descriptor)
+
+        let model = CreateModel()
+        model.add([root])
+        let name = try #require(model.items.first?.relativePath)
+        // Recorded in the spelling every path reaches the engine in (URL paths decompose).
+        #expect(
+            Array(name.utf8)
+                == Array("caf\u{E9}/r\u{E9}sum\u{E9}.txt".decomposedStringWithCanonicalMapping.utf8)
+        )
+        let parFile = try #require(model.root).appendingPathComponent("set.par2")
+        let request = model.makeRequest(parFile: parFile, folderBookmark: nil)
+        #expect(
+            request.files.first?.path.hasPrefix(parFile.deletingLastPathComponent().path + "/")
+                == true)
+    }
+
+    @Test func everyRequestPathStartsWithTheRootSpelling() throws {
+        let root = try makeTree(["x/y/z.bin": 5, "w.bin": 5])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = CreateModel()
+        model.add([root])
+        let parFile = try #require(model.root).appendingPathComponent("set.par2")
+        let request = model.makeRequest(parFile: parFile, folderBookmark: nil)
+        let prefix = parFile.deletingLastPathComponent().path + "/"
+        #expect(request.files.allSatisfy { $0.path.hasPrefix(prefix) })
+        #expect(request.files.count == 2)
+    }
+
+    @Test func hiddenEntriesAndLinksAreLeftOutAndPackagesAreKept() throws {
+        let root = try makeTree([
+            "keep.bin": 4, ".DS_Store": 4, ".hidden/inside.bin": 4, "Tool.app/Contents/bin": 4,
+        ])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let outside = try makeTree(["far.bin": 4])
+        defer { try? FileManager.default.removeItem(at: outside) }
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent("loop"), withDestinationURL: root)
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent("away"), withDestinationURL: outside)
+        try FileManager.default.createSymbolicLink(
+            at: root.appendingPathComponent("file-link"),
+            withDestinationURL: outside.appendingPathComponent("far.bin"))
+
+        let model = CreateModel()
+        model.add([root])
+        #expect(model.items.map(\.name) == ["keep.bin", "Tool.app/Contents/bin"])
+        #expect(model.lastRejection?.contains("3 symbolic links") == true)
+    }
+
+    @Test func emptyFoldersAddNothingAndSaySo() throws {
+        let root = try makeTree([:], folders: ["a/b", "c"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = CreateModel()
+        model.add([root])
+        #expect(model.items.isEmpty)
+        #expect(model.lastRejection?.contains("holds no files") == true)
+    }
+
+    @Test func anUnreadableFolderIsNamed() throws {
+        let root = try makeTree(["ok.bin": 4, "locked/secret.bin": 4])
+        let locked = root.appendingPathComponent("locked")
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: locked.path)
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: locked.path)
+            try? FileManager.default.removeItem(at: root)
+        }
+        let model = CreateModel()
+        model.add([root])
+        #expect(model.items.map(\.name) == ["ok.bin"])
+        #expect(model.lastRejection?.contains("“locked”") == true)
+    }
+
+    @Test func aTreeOverTheFileCeilingIsRefusedWhole() throws {
+        let root = try makeTree([:], folders: ["a", "b"])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let count = CreateOptions.maxSourceBlocks + 1
+        for index in 0..<count {
+            let folder = index % 2 == 0 ? "a" : "b"
+            FileManager.default.createFile(
+                atPath: root.appendingPathComponent("\(folder)/f\(index)").path, contents: nil)
+        }
+        let model = CreateModel()
+        model.add([root])
+        #expect(model.items.isEmpty)
+        #expect(model.lastRejection?.contains("more than 32,768 files") == true)
+    }
+
+    @Test func filesFromSiblingFoldersShareTheirParentAsRoot() throws {
+        let root = try makeTree(["A/one.bin": 4, "B/two.bin": 4, "loose.bin": 4])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = CreateModel()
+        model.add([root.appendingPathComponent("A")])
+        #expect(model.items.map(\.name) == ["one.bin"])
+        model.add([root.appendingPathComponent("loose.bin")])
+        #expect(model.items.map(\.name) == ["A/one.bin", "loose.bin"])
+        model.add([root.appendingPathComponent("B/two.bin")])
+        #expect(model.items.map(\.name) == ["A/one.bin", "B/two.bin", "loose.bin"])
+
+        // Taking files out narrows the root again.
+        model.remove(Set(model.items.filter { !$0.name.hasPrefix("A/") }.map(\.id)))
+        #expect(model.items.map(\.name) == ["one.bin"])
+        #expect(model.root?.lastPathComponent == "A")
+    }
+
+    @Test func filesWithNoUsableCommonFolderAreRefused() throws {
+        // /tmp and the per-user temporary folder share only /private.
+        let tmp = URL(fileURLWithPath: "/tmp").appendingPathComponent(
+            "subfolders-\(UUID().uuidString).bin")
+        try Data([1]).write(to: tmp)
+        defer { try? FileManager.default.removeItem(at: tmp) }
+        let root = try makeTree(["here.bin": 4])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = CreateModel()
+        model.add([root.appendingPathComponent("here.bin")])
+        let added = model.add([tmp])
+        #expect(added.isEmpty)
+        #expect(model.lastRejection?.contains("one common folder") == true)
+    }
+
+    @Test func aPAR1WindowGivenATreeSaysItHasNoFolders() throws {
+        let root = try makeTree(["top.bin": 4, "sub/deep.bin": 4])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = CreateModel(kind: .par1)
+        model.add([root])
+        #expect(model.items.map(\.name) == ["top.bin"])
+        #expect(model.lastRejection?.contains("a PAR1 set has no folders") == true)
+    }
+
+    @Test func backgroundAddMatchesTheDirectOne() async throws {
+        let root = try makeTree(["x/1.bin": 4, "2.bin": 4])
+        defer { try? FileManager.default.removeItem(at: root) }
+        let model = CreateModel()
+        let added = await model.addInBackground([root])
+        #expect(added == ["2.bin", "x/1.bin"])
+        #expect(!model.isCollecting)
+    }
+}

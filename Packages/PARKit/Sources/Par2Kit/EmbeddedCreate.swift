@@ -51,14 +51,30 @@ extension EmbeddedEngine: Par2Creator {
         // them (`sourceFileSize`), and only a size actually READ as 0 counts: an unreadable or
         // missing file stays in the list, so the engine fails loudly instead of the set
         // silently covering fewer files than the user chose.
+        //
+        // Every file must lie under the recovery files' folder (the set's root): the engine
+        // records each one by cutting the root's length off its path, so a file anywhere else
+        // would be stored under a garbled name. The create window builds every path from the
+        // root's own spelling; this refuses anything else instead of writing a broken set.
+        guard let relativePaths = Self.relativePaths(of: request.files, root: request.parFile)
+        else {
+            continuation.yield(
+                .logLine(
+                    "[err] Every file must be inside the folder the recovery files are written to."
+                ))
+            continuation.yield(.docStatusChanged(.createFailed))
+            continuation.yield(
+                .finished(.failure(.launchFailed("a file is outside the set's folder"))))
+            return
+        }
         var files: [URL] = []
         var sizes: [UInt64] = []
-        for url in request.files {
+        for (url, relativePath) in zip(request.files, relativePaths) {
             let size = CreateRequest.sourceFileSize(of: url)
             if size == 0 {
                 continuation.yield(
                     .logLine(
-                        "Skipping empty file “\(CreateRequest.displayName(of: url))” — a 0-byte file has no data to protect."
+                        "Skipping empty file “\(CreateRequest.displayName(relativePath))” — a 0-byte file has no data to protect."
                     ))
                 continue
             }
@@ -143,6 +159,24 @@ extension EmbeddedEngine: Par2Creator {
         continuation.yield(.finished(.success(OperationSummary())))
     }
 
+    /// Each file's path relative to the folder of `root` (the `.par2` being written), compared
+    /// byte for byte as the engine does; nil when a file is not strictly inside that folder or
+    /// its relative path has an empty, `.` or `..` component.
+    static func relativePaths(of files: [URL], root parFile: URL) -> [String]? {
+        let folder = parFile.deletingLastPathComponent().path
+        let prefix = Array((folder.hasSuffix("/") ? folder : folder + "/").utf8)
+        var result: [String] = []
+        result.reserveCapacity(files.count)
+        for file in files {
+            let bytes = Array(file.path.utf8)
+            guard bytes.count > prefix.count, bytes.starts(with: prefix) else { return nil }
+            let relative = String(decoding: bytes.dropFirst(prefix.count), as: UTF8.self)
+            guard SetMemberPaths.shapeProblem(relative) == nil else { return nil }
+            result.append(relative)
+        }
+        return result
+    }
+
     static func shimScheme(for scheme: RecoveryFileLayout.Scheme) -> Par2ShimScheme {
         switch scheme {
         case .variable: return PAR2SHIM_SCHEME_VARIABLE
@@ -204,7 +238,10 @@ extension EmbeddedEngine: Par2Creator {
         let stem = (request.parFile.lastPathComponent as NSString).deletingPathExtension
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: folder.path)
         else { return [] }
-        let sourceNames = Set(request.files.map { $0.lastPathComponent })
+        // Only sources directly in the output folder can share an output name.
+        let sourceNames = Set(
+            request.files.filter { $0.deletingLastPathComponent().path == folder.path }
+                .map { $0.lastPathComponent })
         return Set(
             names.filter { name in
                 name.lowercased().hasSuffix(".par2") && !sourceNames.contains(name)
