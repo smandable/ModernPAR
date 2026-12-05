@@ -44,6 +44,11 @@ public enum DocStatus: Sendable, Equatable {
     case creating
     case createdSuccessfully  // (green)
     case createFailed
+    // Checksum files (SFV, MD5): verify only, nothing to repair with.
+    /// Not every listed file matched its checksum. A failure: there is no recovery data.
+    case checksumMismatch(ChecksumTally)
+    /// The file opened as a checksum file holds no usable entry (or is too large).
+    case notChecksumFile
 
     public var isGreenEndState: Bool {
         switch self {
@@ -61,7 +66,8 @@ public enum DocStatus: Sendable, Equatable {
     public var isFailureEndState: Bool {
         switch self {
         case .notValid, .internalError, .extractionFailed, .createFailed, .needMoreRecovery,
-            .needMoreFiles, .cannotRestore, .unreliableChecksums:
+            .needMoreFiles, .cannotRestore, .unreliableChecksums, .checksumMismatch,
+            .notChecksumFile:
             return true
         default:
             return false
