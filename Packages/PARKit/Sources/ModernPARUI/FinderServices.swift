@@ -83,8 +83,8 @@ public final class FinderServicesProvider: NSObject {
 /// `AppModel.makeCreateRoute(staging:)`, and later for an untouched create window that
 /// claimed a service request (`OpenFilesClaimant`). A window that already has files, has run,
 /// or authors PAR1 passes the request on to a new create window instead. Files go through
-/// `CreateModel.add` — the drop path — so a selection spanning folders or holding subfolders
-/// degrades exactly as dropping it would.
+/// `CreateModel.addInBackground` — the drop path — so a selected folder is added with its
+/// subfolders and a selection with no common folder degrades exactly as dropping it would.
 struct CreateSourcesInbox: ViewModifier {
     @Environment(AppModel.self) private var model
     @Environment(\.openWindow) private var openWindow
@@ -110,8 +110,10 @@ struct CreateSourcesInbox: ViewModifier {
         guard let routeID else { return }
         let sources = model.takeCreateSources(for: routeID)
         guard !sources.isEmpty else { return }
-        if create.kind == .par2, create.items.isEmpty, !session.isBusy, session.log.isEmpty {
-            create.add(sources)
+        if create.kind == .par2, create.items.isEmpty, !create.isCollecting, !session.isBusy,
+            session.log.isEmpty
+        {
+            Task { await create.addInBackground(sources) }
         } else {
             openWindow(value: model.makeCreateRoute(staging: sources))
         }

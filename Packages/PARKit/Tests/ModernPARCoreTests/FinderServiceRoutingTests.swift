@@ -116,8 +116,7 @@ struct FinderServiceRoutingTests {
     }
 
     /// The create service stages through `CreateModel.add`, so a selection spanning folders
-    /// or holding a subfolder degrades exactly like dropping it: same-folder files are added,
-    /// the rest skipped with the drop's note.
+    /// or holding a subfolder behaves exactly like dropping it.
     @Test func mixedCreateSelectionDegradesLikeADrop() throws {
         let root = FileManager.default.temporaryDirectory
             .appendingPathComponent("FinderServiceCreate-\(UUID().uuidString)")
@@ -135,16 +134,22 @@ struct FinderServiceRoutingTests {
         let viaDrop = CreateModel()
         viaDrop.add([a, stray, b])
 
-        #expect(viaService.items.map(\.name) == ["a.bin", "b.bin"])
+        // The three share `root`, so the set spans it with the stray's subfolder path.
+        #expect(viaService.items.map(\.name) == ["a.bin", "b.bin", "other/c.bin"])
         #expect(viaService.items == viaDrop.items)
         #expect(viaService.lastRejection == viaDrop.lastRejection)
-        #expect(viaService.lastRejection?.contains("c.bin") == true)
 
-        // A selected folder: its files directly inside are added, the subfolder skipped.
+        // A selected folder: everything inside it, subfolders included.
         let folderPick = CreateModel()
         folderPick.add(try FinderServiceRouting.createSources(from: [root]).get())
-        #expect(folderPick.items.map(\.name) == ["a.bin", "b.bin"])
-        #expect(folderPick.lastRejection?.contains("subfolders were skipped") == true)
+        #expect(folderPick.items.map(\.name) == ["a.bin", "b.bin", "other/c.bin"])
+        #expect(folderPick.lastRejection == nil)
+
+        // PAR1 keeps one folder: the subfolder is skipped with a note.
+        let par1 = CreateModel(kind: .par1)
+        par1.add(try FinderServiceRouting.createSources(from: [root]).get())
+        #expect(par1.items.map(\.name) == ["a.bin", "b.bin"])
+        #expect(par1.lastRejection?.contains("subfolders were skipped") == true)
     }
 
     // MARK: - Pasteboard values

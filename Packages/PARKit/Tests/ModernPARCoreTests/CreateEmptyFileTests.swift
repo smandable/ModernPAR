@@ -76,12 +76,13 @@ struct CreateEmptyFileTests {
         ])
         defer { try? FileManager.default.removeItem(at: dir) }
         let model = CreateModel(kind: .par2)
-        model.add([dir])  // a dropped folder, hidden files included
+        model.add([dir])  // a dropped folder: hidden files (.localized) are not added at all
 
-        #expect(model.skippedEmptyItems.count == 3)
+        #expect(model.skippedEmptyItems.count == 2)
+        #expect(!model.items.contains { $0.name == ".localized" })
         #expect(
             model.emptyFilesNote
-                == "3 empty files will be left out — empty files have no data for a PAR2 set to protect."
+                == "2 empty files will be left out — empty files have no data for a PAR2 set to protect."
         )
     }
 

@@ -1,34 +1,63 @@
 import Foundation
 import Observation
 
-/// The build-a-set window's state: the source file list (all in one folder), the create
-/// options, and the derived preview (computed block size, source/recovery block counts). Pure
-/// model — the window binds to it; the engine run goes through `OperationSession.startCreate`.
-/// (ROADMAP Phase 6)
+/// The build-a-set window's state: the source file list, the create options, and the derived
+/// preview (computed block size, source/recovery block counts). Pure model — the window binds
+/// to it; the engine run goes through `OperationSession.startCreate`. (ROADMAP Phase 6)
+///
+/// A PAR2 set may span subfolders (v1.3): every file lives under one common ROOT folder, the
+/// set records each file by its path relative to that root with `/` separators (as the PAR2
+/// spec and par2cmdline's base path do), and the recovery files are written in the root.
+/// A dropped folder is the root of what it holds, so its own files sit at the top of the set;
+/// files from several places widen the root to their deepest common folder. A PAR1 set has no
+/// paths, so a PAR1 window keeps the original one-folder rule.
+///
+/// Folder walking rules (`collect`): hidden files and folders are left out (Finder does not
+/// show them, and `.DS_Store` changes whenever Finder looks at a folder); packages and bundles
+/// are folders like any other, so their files are protected; symbolic links are never followed
+/// or stored (so a walk can neither leave the folder nor loop) and are counted in a note;
+/// folders that cannot be read are named in a note; a tree holding more files than one PAR2
+/// set can protect is refused whole rather than cut short at an arbitrary file.
 @MainActor
 @Observable
 public final class CreateModel {
     /// One source file row.
     public struct Item: Identifiable, Equatable, Sendable {
+        /// The file's path with its folders' symbolic links resolved (`realpath`), so every
+        /// item shares the root's spelling byte for byte — the engine strips the root from
+        /// each path by length.
         public let id: URL
-        public var name: String { url.lastPathComponent }
+        /// The file's path inside the set's root, `/`-separated: what the set records and the
+        /// list shows. Updated when the root changes.
+        public internal(set) var relativePath: String
+        /// The folder this file was added from (a dropped folder, or a file's own folder),
+        /// resolved. The root is the deepest folder containing every item's anchor.
+        public let anchor: String
+        public var name: String { relativePath }
         public var url: URL { id }
         /// 0 when the size could not be read.
         public var sizeBytes: UInt64
         /// The size was READ as 0. An unreadable file is not "empty": it stays in the set and
         /// the engine reports it.
         public var isEmpty: Bool
-        public init(url: URL, sizeBytes: UInt64, isEmpty: Bool = false) {
+        public init(
+            url: URL, sizeBytes: UInt64, isEmpty: Bool = false, relativePath: String? = nil,
+            anchor: String? = nil
+        ) {
             self.id = url
             self.sizeBytes = sizeBytes
             self.isEmpty = isEmpty
+            self.relativePath = relativePath ?? url.lastPathComponent
+            self.anchor = anchor ?? url.deletingLastPathComponent().path
         }
     }
 
     public private(set) var items: [Item] = []
     public var options = CreateOptions()
-    /// The most recent rejection reason for an add attempt (cleared on a successful add).
-    public private(set) var lastRejection: String?
+    /// What the most recent add attempt left out or noticed (cleared by the next add).
+    public private(set) var notes: [String] = []
+    /// The most recent add attempt's notes as one message (nil when it had none).
+    public var lastRejection: String? { notes.isEmpty ? nil : notes.joined(separator: " ") }
 
     /// Which format this window authors. PAR2 uses `options`; PAR1 uses the volume knobs
     /// below (the original's SaveOptions panel; ROADMAP Phase 8).
@@ -55,54 +84,322 @@ public final class CreateModel {
         }
     }
 
-    /// The single folder every source file must live in (nil when empty).
-    public var folder: URL? { items.first?.url.deletingLastPathComponent() }
+    /// The set's root folder: where the recovery files are written and what every recorded
+    /// path is relative to (nil when empty). For PAR1 it is the one folder holding every file.
+    public private(set) var root: URL?
 
-    /// A default output `.par2` name: the folder's name, or the first file's stem.
+    /// The root, under its older name.
+    public var folder: URL? { root }
+
+    /// A default output `.par2` name: the root folder's name, or the first file's stem.
     public var defaultParName: String {
-        guard let folder else { return "recovery" }
-        let folderName = folder.lastPathComponent
+        guard let root else { return "recovery" }
+        let folderName = root.lastPathComponent
         if !folderName.isEmpty, folderName != "/" { return folderName }
-        return (items.first?.name as NSString?)?.deletingPathExtension ?? "recovery"
+        return (items.first?.url.lastPathComponent as NSString?)?.deletingPathExtension
+            ?? "recovery"
     }
 
-    /// Adds files, enforcing "all in one folder" (the original's hard rule — the recovery set
-    /// is folder-relative). Directories are expanded one level into their regular files.
-    /// Returns the names actually added.
+    /// Adds files and folders (a drop, the Add panel, the Finder service). Folders are walked
+    /// here, on the caller's thread; a window should call `collect` off the main actor and
+    /// hand the result to `apply` instead. Returns the relative paths actually added.
     @discardableResult
     public func add(_ urls: [URL]) -> [String] {
-        lastRejection = nil
-        let expanded = urls.flatMap { expand($0) }
-        guard !expanded.isEmpty else { return [] }
-
-        // The target folder is the existing set's folder, or the first new file's folder.
-        // Resolve symlinks so e.g. /tmp and /private/tmp (or an aliased mount) compare equal.
-        let targetFolder = (folder ?? expanded.first?.deletingLastPathComponent())
-            .map { Self.canonicalFolder(of: $0) }
-        var added: [String] = []
-        for url in expanded {
-            if Self.canonicalFolder(of: url.deletingLastPathComponent()) != targetFolder {
-                lastRejection =
-                    "All files must be in one folder. “\(url.lastPathComponent)” is in a different folder and was skipped."
-                continue
-            }
-            guard !items.contains(where: { $0.url.standardizedFileURL == url.standardizedFileURL })
-            else { continue }
-            let size = CreateRequest.sourceFileSize(of: url)
-            items.append(Item(url: url, sizeBytes: size ?? 0, isEmpty: size == 0))
-            added.append(url.lastPathComponent)
-        }
-        items.sort { $0.name.localizedStandardCompare($1.name) == .orderedAscending }
-        return added
+        apply(Self.collect(urls, kind: kind))
     }
 
+    /// True while `addInBackground` is walking folders.
+    public private(set) var isCollecting = false
+    private var collectingCount = 0
+
+    /// `add` with the folder walk off the main actor, so a large tree or a slow network
+    /// volume never stalls the window. Adds land in the order they were asked for.
+    @discardableResult
+    public func addInBackground(_ urls: [URL]) async -> [String] {
+        collectingCount += 1
+        isCollecting = true
+        defer {
+            collectingCount -= 1
+            isCollecting = collectingCount > 0
+        }
+        let kind = self.kind
+        let collected = await Task.detached(priority: .userInitiated) {
+            Self.collect(urls, kind: kind)
+        }.value
+        return apply(collected)
+    }
+
+    // MARK: - Collecting (file I/O, any thread)
+
+    /// What one dropped item contributed.
+    public struct Group: Sendable {
+        /// The item as it was dropped, for notes.
+        public var source: URL
+        /// The resolved folder the item counts from: the folder itself, or a file's folder.
+        public var anchor: String
+        /// Resolved file URLs and their sizes (nil = could not be read).
+        public var files: [(url: URL, size: UInt64?)]
+        /// Notes to show whatever happens to the group.
+        public var notes: [String] = []
+        /// Set when the whole group is refused.
+        public var refusal: String?
+    }
+
+    /// The result of walking a drop, ready for `apply`.
+    public struct Collected: Sendable {
+        public var groups: [Group]
+    }
+
+    /// The deepest folder level a walk descends to.
+    public nonisolated static let maxDepth = 64
+    /// The most directory entries one walk looks at before giving up on the tree.
+    public nonisolated static let maxEntriesVisited = 250_000
+
+    /// Expands `urls` into the files they hold: a file stays itself (even a symbolic link the
+    /// user picked, as before); a folder is walked recursively for PAR2 and one level for PAR1
+    /// (`CreateModel`'s folder rules). Pure file I/O, safe off the main actor; checks for task
+    /// cancellation between folders.
+    public nonisolated static func collect(_ urls: [URL], kind: ParKind) -> Collected {
+        var groups: [Group] = []
+        for url in urls {
+            if Task.isCancelled { break }
+            var info = stat()
+            if stat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR {
+                let resolved = SetMemberPaths.realPath(url.path) ?? url.standardizedFileURL.path
+                groups.append(walk(url, resolved: resolved, kind: kind))
+            } else {
+                let file = resolvedFileURL(url)
+                groups.append(
+                    Group(
+                        source: url, anchor: file.deletingLastPathComponent().path,
+                        files: [(file, CreateRequest.sourceFileSize(of: file))]))
+            }
+        }
+        return Collected(groups: groups)
+    }
+
+    /// A picked file's path as the disk spells it: its folders' links resolved, and its own
+    /// name too unless the file IS a link (a link the user picked stays a link, as before).
+    /// Every path is used in the spelling `URL.path` returns, which decomposes accented
+    /// names: the engine records whatever bytes it is handed, and the root must be a byte-wise
+    /// prefix of every file path.
+    nonisolated static func resolvedFileURL(_ url: URL) -> URL {
+        var info = stat()
+        if lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) != S_IFLNK,
+            let real = SetMemberPaths.realPath(url.path)
+        {
+            return URL(fileURLWithPath: real)
+        }
+        let parent = url.deletingLastPathComponent()
+        let resolvedParent =
+            SetMemberPaths.realPath(parent.path) ?? parent.standardizedFileURL.path
+        return URL(fileURLWithPath: resolvedParent + "/" + url.lastPathComponent)
+    }
+
+    private nonisolated static func walk(_ source: URL, resolved: String, kind: ParKind) -> Group {
+        let shownName = CreateRequest.displayName(of: source)
+        // Anchors and file paths are compared in the spelling `URL.path` gives (it decomposes
+        // accented names), which is the spelling every path handed to the engine has.
+        var group = Group(
+            source: source, anchor: URL(fileURLWithPath: resolved, isDirectory: true).path,
+            files: [])
+        var pending: [(path: String, relative: String, depth: Int)] = [(resolved, "", 0)]
+        var visited = 0
+        var links = 0
+        var unreadable: [String] = []
+        var tooDeep = false
+        var skippedSubfolders = false
+        while let next = pending.popLast() {
+            if Task.isCancelled { break }
+            // Path-based listing keeps each name exactly as stored on disk.
+            guard let names = try? FileManager.default.contentsOfDirectory(atPath: next.path)
+            else {
+                unreadable.append(next.relative.isEmpty ? shownName : next.relative)
+                continue
+            }
+            var subfolders: [(path: String, relative: String)] = []
+            for name in names {
+                visited += 1
+                guard !name.hasPrefix(".") else { continue }
+                let path = next.path + "/" + name
+                var info = stat()
+                guard lstat(path, &info) == 0, info.st_flags & UInt32(UF_HIDDEN) == 0 else {
+                    continue
+                }
+                let relative = next.relative.isEmpty ? name : next.relative + "/" + name
+                switch info.st_mode & S_IFMT {
+                case S_IFLNK:
+                    links += 1
+                case S_IFREG:
+                    group.files.append((URL(fileURLWithPath: path), UInt64(info.st_size)))
+                case S_IFDIR:
+                    if kind == .par1 {
+                        skippedSubfolders = true
+                    } else if next.depth + 1 > maxDepth {
+                        tooDeep = true
+                    } else {
+                        subfolders.append((path, relative))
+                    }
+                default:
+                    break  // devices, sockets, pipes: nothing to protect
+                }
+            }
+            if group.files.count > CreateOptions.maxSourceBlocks || visited > maxEntriesVisited {
+                group.files = []
+                group.refusal =
+                    "“\(shownName)” holds more than \(CreateOptions.maxSourceBlocks.formatted()) files — more than one PAR2 set can protect — so nothing from it was added. Add a smaller folder."
+                return group
+            }
+            for folder in subfolders.sorted(by: { $0.relative > $1.relative }) {
+                pending.append((folder.path, folder.relative, next.depth + 1))
+            }
+        }
+        if skippedSubfolders {
+            group.notes.append(
+                "Only the files directly inside “\(shownName)” were added — a PAR1 set has no folders, so its subfolders were skipped. A PAR2 set can protect them."
+            )
+        }
+        if links > 0 {
+            group.notes.append(
+                links == 1
+                    ? "1 symbolic link in “\(shownName)” was skipped — a set protects files, not links."
+                    : "\(links) symbolic links in “\(shownName)” were skipped — a set protects files, not links."
+            )
+        }
+        if !unreadable.isEmpty {
+            let first = CreateRequest.displayName(unreadable[0])
+            group.notes.append(
+                unreadable.count == 1
+                    ? "ModernPAR could not read the folder “\(first)”, so its files were not added."
+                    : "ModernPAR could not read \(unreadable.count) folders (the first is “\(first)”), so their files were not added."
+            )
+        }
+        if tooDeep {
+            group.notes.append(
+                "Folders nested more than \(maxDepth) levels deep inside “\(shownName)” were skipped."
+            )
+        }
+        if group.files.isEmpty, unreadable.isEmpty, group.refusal == nil {
+            group.notes.append("“\(shownName)” holds no files to protect.")
+        }
+        return group
+    }
+
+    // MARK: - Applying (main actor)
+
+    /// Adds what `collect` found, enforcing the root rule: PAR2 files must share one folder
+    /// (at least two levels below `/`, on the same disk), PAR1 files must all be in ONE
+    /// folder. A group that breaks the rule is skipped whole, with a note. Returns the
+    /// relative paths added.
+    @discardableResult
+    public func apply(_ collected: Collected) -> [String] {
+        notes = []
+        var known = Set(items.map(\.url.path))
+        var addedURLs: [URL] = []
+        for group in collected.groups {
+            notes.append(contentsOf: group.notes)
+            if let refusal = group.refusal {
+                notes.append(refusal)
+                continue
+            }
+            guard !group.files.isEmpty else { continue }
+            let anchors = Set(items.map(\.anchor)).union([group.anchor])
+            if kind == .par1 {
+                guard anchors.count == 1 else {
+                    notes.append(
+                        "All files must be in one folder — a PAR1 set records no folders. “\(CreateRequest.displayName(of: group.source))” is in a different folder and was skipped."
+                    )
+                    continue
+                }
+            } else {
+                guard Self.validRoot(for: anchors) != nil else {
+                    notes.append(
+                        "All files must be inside one common folder on the same disk — the recovery files are written there. “\(CreateRequest.displayName(of: group.source))” shares no such folder with the other files and was skipped."
+                    )
+                    continue
+                }
+            }
+            for file in group.files where known.insert(file.url.path).inserted {
+                items.append(
+                    Item(
+                        url: file.url, sizeBytes: file.size ?? 0, isEmpty: file.size == 0,
+                        anchor: group.anchor))
+                addedURLs.append(file.url)
+            }
+        }
+        refreshRoot()
+        let added = Set(addedURLs.map(\.path))
+        return items.filter { added.contains($0.url.path) }.map(\.relativePath)
+    }
+
+    /// The deepest folder holding every anchor, when it is a usable root: two or more levels
+    /// below `/` and on the same volume as every anchor.
+    nonisolated static func validRoot(for anchors: Set<String>) -> String? {
+        guard let first = anchors.first else { return nil }
+        var common = components(first)
+        for anchor in anchors.dropFirst() {
+            let parts = components(anchor)
+            var count = 0
+            while count < common.count, count < parts.count,
+                Array(common[count].utf8) == Array(parts[count].utf8)
+            {
+                count += 1
+            }
+            common = Array(common.prefix(count))
+        }
+        guard common.count >= 2 else { return nil }
+        let root = "/" + common.joined(separator: "/")
+        let rootVolume = volumeID(root)
+        if let rootVolume {
+            for anchor in anchors {
+                if let volume = volumeID(anchor), !volume.isEqual(rootVolume) { return nil }
+            }
+        }
+        return root
+    }
+
+    private nonisolated static func components(_ path: String) -> [String] {
+        path.split(separator: "/").map(String.init)
+    }
+
+    private nonisolated static func volumeID(_ path: String) -> (any NSObjectProtocol)? {
+        (try? URL(fileURLWithPath: path, isDirectory: true)
+            .resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier
+    }
+
+    /// Recomputes the root from the items' anchors and every item's relative path, then sorts
+    /// the list Finder-style by path.
+    private func refreshRoot() {
+        guard !items.isEmpty,
+            let rootPath = Self.validRoot(for: Set(items.map(\.anchor))) ?? items.first?.anchor
+        else {
+            root = nil
+            return
+        }
+        root = URL(fileURLWithPath: rootPath, isDirectory: true)
+        let prefix = Array((rootPath.hasSuffix("/") ? rootPath : rootPath + "/").utf8)
+        for index in items.indices {
+            let bytes = Array(items[index].url.path.utf8)
+            items[index].relativePath =
+                bytes.starts(with: prefix)
+                ? String(decoding: bytes.dropFirst(prefix.count), as: UTF8.self)
+                : items[index].url.lastPathComponent
+        }
+        let keyed = items.map { (item: $0, key: OperationSession.SortKey($0.relativePath)) }
+        items = keyed.sorted { OperationSession.numericAwareLess($0.key, $1.key) }.map(\.item)
+    }
+
+    /// Removes the items with these ids (the list's selection), or at these file URLs.
     public func remove(_ ids: Set<URL>) {
-        items.removeAll { ids.contains($0.id) }
+        let paths = Set(ids.map { Self.resolvedFileURL($0).path }).union(ids.map(\.path))
+        items.removeAll { ids.contains($0.id) || paths.contains($0.url.path) }
+        refreshRoot()
     }
 
     public func removeAll() {
         items.removeAll()
-        lastRejection = nil
+        notes = []
+        refreshRoot()
     }
 
     // MARK: - Derived preview
@@ -129,7 +426,7 @@ public final class CreateModel {
             return par1ValidationErrors
         }
     }
-    public var canCreate: Bool { !items.isEmpty && validationErrors.isEmpty }
+    public var canCreate: Bool { !items.isEmpty && validationErrors.isEmpty && !isCollecting }
 
     /// Whether a PAR2 set will leave this staged file out because it is empty — like the par2
     /// CLI (and the original MacPAR deLuxe, which drove it): it holds no data to protect, and
@@ -153,7 +450,7 @@ public final class CreateModel {
             return nil
         case 1:
             return
-                "“\(CreateRequest.displayName(of: skipped[0].url))” is empty and will be left out — an empty file has no data for a PAR2 set to protect."
+                "“\(CreateRequest.displayName(skipped[0].relativePath))” is empty and will be left out — an empty file has no data for a PAR2 set to protect."
         default:
             return
                 "\(skipped.count) empty files will be left out — empty files have no data for a PAR2 set to protect."
@@ -198,46 +495,4 @@ public final class CreateModel {
             folderBookmark: folderBookmark,
             par1VolumeCount: kind == .par1 ? par1VolumeCount : nil)
     }
-
-    // MARK: - Helpers
-
-    /// Expands a dropped directory into the regular files DIRECTLY inside it. Nested
-    /// subdirectories are NOT recursed (the recovery set is one flat folder); when a dropped
-    /// folder contains subfolders, the user is told their contents were skipped rather than
-    /// silently dropping data they think is protected. (Phase 6 review)
-    private func expand(_ url: URL) -> [URL] {
-        let isDirectory =
-            (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
-        guard isDirectory else { return [url] }
-        guard
-            let entries = try? FileManager.default.contentsOfDirectory(
-                at: url, includingPropertiesForKeys: [.isRegularFileKey], options: [])
-        else { return [] }
-        var files: [URL] = []
-        var skippedSubfolder = false
-        for entry in entries {
-            let values = try? entry.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
-            if values?.isRegularFile == true {
-                files.append(entry)
-            } else if values?.isDirectory == true {
-                skippedSubfolder = true
-            }
-        }
-        if skippedSubfolder {
-            lastRejection =
-                "Only the files directly inside “\(url.lastPathComponent)” were added — a PAR2 set covers one flat folder, so subfolders were skipped."
-        }
-        return files
-    }
-
-    /// Symlink-resolved folder path for comparing "same folder" (POSIX realpath; Foundation's
-    /// standardizedFileURL keeps the /var alias).
-    private static func canonicalFolder(of url: URL) -> String {
-        if let resolved = realpath(url.path, nil) {
-            defer { free(resolved) }
-            return String(cString: resolved)
-        }
-        return url.standardizedFileURL.path
-    }
-
 }

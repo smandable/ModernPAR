@@ -62,7 +62,8 @@ struct CreateReviewRegressionTests {
         #expect(model.items.count == 2)
     }
 
-    // Finding (LOW): a dropped folder with subfolders must warn (not silently drop nested files).
+    // Finding (LOW): a dropped folder with subfolders must not silently drop nested files. A
+    // PAR2 set now takes them with their paths (v1.3); a PAR1 set, which has no paths, warns.
     @Test func droppedFolderWithSubfolderWarnsAboutSkippedContent() throws {
         let dir = try makeFolder()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -71,9 +72,14 @@ struct CreateReviewRegressionTests {
         try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
         try Data("deep".utf8).write(to: sub.appendingPathComponent("deep.bin"))
 
-        let model = CreateModel()
+        let model = CreateModel(kind: .par1)
         model.add([dir])
         #expect(model.items.map(\.name) == ["top.bin"], "only top-level files added")
         #expect(model.lastRejection?.contains("subfolders were skipped") == true)
+
+        let par2 = CreateModel()
+        par2.add([dir])
+        #expect(par2.items.map(\.name) == ["nested/deep.bin", "top.bin"])
+        #expect(par2.lastRejection == nil)
     }
 }

@@ -66,7 +66,7 @@ public enum SetMemberPaths {
     // MARK: - Checks
 
     /// An empty name, or a component that is empty, `.` or `..`.
-    static func shapeProblem(_ name: String) -> String? {
+    public static func shapeProblem(_ name: String) -> String? {
         let parts = name.split(separator: "/", omittingEmptySubsequences: false)
         guard !name.isEmpty, !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
         else {
@@ -128,14 +128,14 @@ public enum SetMemberPaths {
     // MARK: - Helpers
 
     /// POSIX `realpath` (Foundation keeps the `/var` alias that `realpath` resolves).
-    static func realPath(_ path: String) -> String? {
+    public static func realPath(_ path: String) -> String? {
         guard let resolved = realpath(path, nil) else { return nil }
         defer { free(resolved) }
         return String(cString: resolved)
     }
 
     /// Byte-wise: `path` is `root` itself (when allowed) or below it.
-    static func isInside(_ path: String, _ root: String, allowingRoot: Bool) -> Bool {
+    public static func isInside(_ path: String, _ root: String, allowingRoot: Bool) -> Bool {
         let pathBytes = Array(path.utf8)
         let rootBytes = Array(root.utf8)
         if pathBytes == rootBytes { return allowingRoot }
