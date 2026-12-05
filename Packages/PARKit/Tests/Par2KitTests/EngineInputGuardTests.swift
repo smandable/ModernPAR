@@ -61,4 +61,66 @@ struct EngineInputGuardTests {
         #expect(!logLines(events).contains("Repair is possible."))
         #expect(!logLines(events).contains { $0.hasPrefix("Target: ") })
     }
+
+    /// A set whose member `link/x.bin` is described ONLY in an extra file the engine reads
+    /// packets from (`evil<suffix>`), with `link` a symbolic link out of the set's folder and
+    /// x.bin missing, so a repair would write it there. Returns the set and the outside folder.
+    private func stageDescriptionOutsideTheSet(suffix: String) throws -> (
+        root: URL, par: URL, outside: URL
+    ) {
+        let root = try scratch("hidden-desc")
+        let folder = root.appendingPathComponent("set")
+        let outside = root.appendingPathComponent("outside")
+        let link = folder.appendingPathComponent("link")
+        try FileManager.default.createDirectory(at: link, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        let a = folder.appendingPathComponent("a.bin")
+        let x = link.appendingPathComponent("x.bin")
+        try random(40_000).write(to: a)
+        try random(20_000).write(to: x)
+        let par = folder.appendingPathComponent("set.par2")
+        try Par2Create.createSet(
+            parFile: par, files: [a, x], blockSize: 4096, recoveryBlockCount: 20)
+
+        var hidden: Par2Surgery.Packet?
+        var mainBody: Data?
+        try Par2Surgery.rewrite(folder: folder) { packet in
+            if packet.type == Par2Surgery.mainType { mainBody = packet.body }
+            guard packet.type == Par2Surgery.fileDescType,
+                Par2Surgery.fileDesc(packet.body).name == "link/x.bin"
+            else { return [packet] }
+            hidden = packet
+            return []
+        }
+        let setID = MD5Digest.hash(try #require(mainBody)).bytes
+        try Par2Surgery.encode([try #require(hidden)], setID: setID)
+            .write(to: folder.appendingPathComponent("evil\(suffix)"))
+        try FileManager.default.removeItem(at: link)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: outside)
+        return (root, par, outside)
+    }
+
+    @Test(arguments: [".par2.dat", ".PAR2.bin"])
+    func aDescriptionTheGuardNeverSawIsNotUsed(suffix: String) async throws {
+        let staged = try stageDescriptionOutsideTheSet(suffix: suffix)
+        defer { try? FileManager.default.removeItem(at: staged.root) }
+
+        _ = try await run(anchor: staged.par, repairs: true)
+        let written = try FileManager.default.contentsOfDirectory(atPath: staged.outside.path)
+        #expect(written.isEmpty, "the repair wrote outside the set's folder: \(written)")
+    }
+
+    @Test func extrasLeaveOutEveryFileTheEngineReadsPacketsFrom() throws {
+        let dir = try scratch("packet-extras")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let names = [
+            "set.par2", "data.bin", "x.par2.dat", "set.vol03+04.par2.1", "Y.PAR2.bak",
+            "notes.Par2.txt",
+        ]
+        for name in names { try random(100).write(to: dir.appendingPathComponent(name)) }
+        let extras = EngineRunSupport.extraFiles(near: dir.appendingPathComponent("set.par2"))
+            .map(\.lastPathComponent)
+        // ".Par2" is not the engine's spelling: it scans that file for data like any other.
+        #expect(extras == ["data.bin", "notes.Par2.txt"])
+    }
 }
