@@ -626,6 +626,11 @@ enum LibArchiveEngine {
             }
             if w == ARCHIVE_WARN { return .perFileFailures }
             bridge.addBytes(UInt64(size))
+            // The 7z reader hands over an entry's last block with ARCHIVE_WARN when the
+            // entry's CRC does not match ("7-Zip bad CRC"); the block is written first so
+            // "Keep incorrectly expanded files" keeps every byte. (zip reports a bad CRC as
+            // ARCHIVE_FAILED instead, handled above.)
+            if format == .sevenZip, r == ARCHIVE_WARN { return .perFileFailures }
         }
     }
 

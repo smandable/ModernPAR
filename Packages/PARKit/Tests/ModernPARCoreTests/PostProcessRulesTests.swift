@@ -26,11 +26,12 @@ struct PostProcessRulesTests {
 
     @Test func standardRulesAreZipThenPinnedUnrarLast() {
         let rules = PostProcessRules.standard
-        // Only the zip rule is a user rule; the built-in Unrar rule is pinned last and not
+        // The zip and 7z rules are user rules; the built-in Unrar rule is pinned last and not
         // stored (doc-01 §4.2 "always last, cannot be edited/deleted"). This reconciles the
         // Phase 5 rar-first divergence back to the original's ordering.
-        #expect(rules.rules.map(\.action) == [.builtInUnzip])
-        #expect(rules.allRules.map(\.action) == [.builtInUnzip, .builtInUnrar])
+        #expect(rules.rules.map(\.action) == [.builtInUnzip, .builtIn7z, .builtIn7z])
+        #expect(
+            rules.allRules.map(\.action) == [.builtInUnzip, .builtIn7z, .builtIn7z, .builtInUnrar])
         #expect(rules.allRules.last?.id == PostProcessRules.builtInUnrarID)
 
         // A user rule outranks the pinned Unrar rule when both match (the original's order).
