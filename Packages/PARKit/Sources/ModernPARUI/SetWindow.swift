@@ -1,3 +1,4 @@
+import AppKit
 import ModernPARCore
 import SwiftUI
 import UniformTypeIdentifiers
@@ -734,6 +735,31 @@ struct OpenFilesClaimant: View {
     }
 
     private func handleOpen(_ urls: [URL], _ actions: WindowActions) {
+        guard urls.contains(where: FinderServiceRouting.isDirectory) else {
+            openPlainly(urls, actions)
+            return
+        }
+        // Folders: scan them all first (off the main thread), so the sets of the whole action
+        // are counted, asked about once, and each opened once. (v1.3)
+        let includingSubfolders = model.settings.scanSubfoldersForSets
+        Task { @MainActor in
+            let plan = await Task.detached {
+                FolderOpenPlan.make(urls, includingSubfolders: includingSubfolders)
+            }.value
+            openPlainly(plan.plainOpens, actions)
+            guard !plan.sets.isEmpty, !plan.needsConfirmation || confirm(plan) else { return }
+            for found in plan.sets {
+                if let route = model.makeRoute(openingSet: found.anchor, inFolder: found.folder) {
+                    actions.open(value: route)
+                }
+            }
+            // A pristine window that took nothing closes, as for a Finder create.
+            if canClaim() { actions.dismiss() }
+        }
+    }
+
+    /// Opens each item as it always has: the first into this window when it is pristine.
+    private func openPlainly(_ urls: [URL], _ actions: WindowActions) {
         var remaining = urls[...]
         if canClaim(), let first = remaining.popFirst() {
             openFirst(first)
@@ -741,6 +767,17 @@ struct OpenFilesClaimant: View {
         for url in remaining {
             actions.open(value: model.makeRoute(opening: url))
         }
+    }
+
+    /// The one question for an action with many sets (or a scan that stopped early).
+    private func confirm(_ plan: FolderOpenPlan) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = plan.question.title
+        alert.informativeText = plan.question.message
+        let count = plan.sets.count
+        alert.addButton(withTitle: "Open \(count.formatted()) \(count == 1 ? "Window" : "Windows")")
+        alert.addButton(withTitle: "Don’t Open")
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     /// Finder service "Create PAR2 Set": a create window decides itself whether it can take
