@@ -592,13 +592,7 @@ public struct SetWindow: View {
     /// (both bookmarks, the folder's resolving to a folder); nil for every other route. The
     /// set's bookmark resolves inside the folder's scope, which stays open for the window.
     private func setInFolder(of route: SessionRoute) -> (folder: URL, anchor: URL)? {
-        guard route.mode == .verifyRepair, let folderBookmark = route.folderBookmark,
-            let anchorBookmark = route.anchorBookmark,
-            let folder = try? ScopedAccess.resolve(folderBookmark),
-            (try? folder.url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true,
-            let anchor = try? ScopedAccess.resolve(anchorBookmark)
-        else { return nil }
-        return (folder.url, anchor.url)
+        route.resolveSetInFolder()
     }
 
     /// The one-time powerbox grant. Re-checks first (another window may have granted the same
