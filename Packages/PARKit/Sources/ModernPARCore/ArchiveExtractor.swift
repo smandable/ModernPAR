@@ -1,8 +1,8 @@
 import Foundation
 
-/// The archive-extraction seam. Concrete extractors (`RARExtractor`, `ZipExtractor`) arrive in
-/// Phase 4 inside `ArchiveKit`, where the C++ interop is quarantined; Core/UI only ever see this
-/// protocol so they stay C++-free despite the `.Cxx` interop flag's propagation (Swift #66156).
+/// The archive-extraction seam. Concrete extractors (`RARExtractor`, `ZipExtractor`,
+/// `SevenZipExtractor`) live inside `ArchiveKit` (Phase 4 on), where the C++ interop is
+/// quarantined; Core/UI only ever see this protocol so they stay C++-free despite the `.Cxx` interop flag's propagation (Swift #66156).
 /// (ARCHITECTURE.md §2, §6)
 public protocol ArchiveExtractor: Sendable {
     func extract(
@@ -22,7 +22,8 @@ public struct ExtractOptions: Sendable {
     /// Keep files that fail their checksum instead of deleting them (doc-01 §5.4).
     public var keepBrokenFiles: Bool
     /// What happens to the archive's volumes after a SUCCESSFUL extraction. Applies to the
-    /// RAR volume set (the original's Unrar-tab semantics); zip archives are never touched.
+    /// RAR volume set (the original's Unrar-tab semantics); zip and 7z archives (7z splits
+    /// included) are never touched.
     public var segmentDisposal: SegmentDisposal
     /// How legacy (pre-RAR5) entry names that are not valid UTF-8 are decoded.
     public var filenameEncoding: FilenameEncodingPreference

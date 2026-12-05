@@ -31,13 +31,13 @@ public enum OpenSetPanel {
         panel.canChooseDirectories = true
         panel.allowsMultipleSelection = false
         panel.message =
-            "Choose a .par2 / .par file, an .sfv / .md5 checksum file, a .rar/.zip archive, or a folder containing a set."
+            "Choose a .par2 / .par file, an .sfv / .md5 checksum file, a .rar/.zip/.7z archive, or a folder containing a set."
         panel.prompt = "Open"
         return panel.runModal() == .OK ? panel.url : nil
     }
 }
 
-/// Open panel for archives (Cmd-U). Any volume of a RAR set works — extraction normalizes
+/// Open panel for archives (Cmd-U). Any volume of a RAR or split 7z set works — extraction normalizes
 /// to the first volume. (ROADMAP Phase 4–5)
 @MainActor
 public enum OpenArchivePanel {
@@ -46,7 +46,8 @@ public enum OpenArchivePanel {
         panel.canChooseFiles = true
         panel.canChooseDirectories = false
         panel.allowsMultipleSelection = false
-        panel.message = "Choose a .rar archive (any volume of a multi-part set) or a .zip file."
+        panel.message =
+            "Choose a .rar or .7z archive (any volume of a multi-part set) or a .zip file."
         panel.prompt = "Extract"
         return panel.runModal() == .OK ? panel.url : nil
     }

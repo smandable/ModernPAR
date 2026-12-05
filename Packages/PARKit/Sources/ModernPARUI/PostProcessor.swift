@@ -13,7 +13,7 @@ public enum PostProcessor {
     /// an `.opened` action, or once a `.chained` extraction ends green. (doc-01 §5.1)
     public enum Outcome {
         case none
-        /// The session chained into an extraction run (built-in Unrar/Unzip).
+        /// The session chained into an extraction run (built-in Unrar/Unzip/7-Zip).
         case chained
         /// The payload was handed to Finder or an application; nothing else will run.
         case opened
@@ -46,7 +46,7 @@ public enum PostProcessor {
         }
 
         switch match.rule.action {
-        case .builtInUnrar, .builtInUnzip:
+        case .builtInUnrar, .builtInUnzip, .builtIn7z:
             guard let extractor = model.extractor(for: match.rule.action) else {
                 session.note(
                     "Rule \(match.rule.name) matched \(filename), but its extractor is unavailable."

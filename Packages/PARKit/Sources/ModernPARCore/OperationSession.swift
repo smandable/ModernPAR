@@ -57,7 +57,7 @@ public final class OperationSession {
     public private(set) var otherSetsFound = 0
     /// Where extraction placed its output (ROADMAP Phase 4) — powers "Show in Finder".
     public private(set) var placedURL: URL?
-    /// Whether the anchor is an archive (.rar/.zip/.001/SFX) — resolved ONCE when the anchor
+    /// Whether the anchor is an archive (.rar/.zip/.7z/.001/SFX) — resolved ONCE when the anchor
     /// is set. The `.001`/`.exe` forms sniff file bytes, and the toolbar/menus read this on
     /// every render — they must never do file I/O in the view body. (Phase 8 review)
     public private(set) var anchorIsArchive = false

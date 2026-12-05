@@ -71,6 +71,19 @@
 				<string>com.rarlab.rar-archive</string>
 			</array>
 		</dict>
+		<!-- 7z: offered in Open With, never claimed as the default handler. -->
+		<dict>
+			<key>CFBundleTypeName</key>
+			<string>7z Archive</string>
+			<key>CFBundleTypeRole</key>
+			<string>Viewer</string>
+			<key>LSHandlerRank</key>
+			<string>Alternate</string>
+			<key>LSItemContentTypes</key>
+			<array>
+				<string>org.7-zip.7-zip-archive</string>
+			</array>
+		</dict>
 		<!-- Checksum files: ModernPAR checks them but is only an alternate handler, offered
 		     under Open With without taking the type over from a text editor or checksum app. -->
 		<dict>
@@ -132,6 +145,30 @@
 				<key>public.filename-extension</key>
 				<array>
 					<string>par</string>
+				</array>
+			</dict>
+		</dict>
+		<!-- Declared by macOS itself on current systems; imported so the 7z document and
+		     service types resolve wherever it is not. A system declaration wins. -->
+		<dict>
+			<key>UTTypeIdentifier</key>
+			<string>org.7-zip.7-zip-archive</string>
+			<key>UTTypeDescription</key>
+			<string>7z Archive</string>
+			<key>UTTypeConformsTo</key>
+			<array>
+				<string>public.data</string>
+				<string>public.archive</string>
+			</array>
+			<key>UTTypeTagSpecification</key>
+			<dict>
+				<key>public.filename-extension</key>
+				<array>
+					<string>7z</string>
+				</array>
+				<key>public.mime-type</key>
+				<array>
+					<string>application/x-7z-compressed</string>
 				</array>
 			</dict>
 		</dict>
@@ -198,6 +235,7 @@
 				<string>org.parchive.par</string>
 				<string>com.rarlab.rar-archive</string>
 				<string>public.zip-archive</string>
+				<string>org.7-zip.7-zip-archive</string>
 				<string>public.folder</string>
 				<string>dev.modernpar.sfv-checksum</string>
 				<string>dev.modernpar.md5-checksum</string>

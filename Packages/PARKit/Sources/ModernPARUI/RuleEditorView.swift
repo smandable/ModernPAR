@@ -145,6 +145,7 @@ struct RuleEditorView: View {
         switch action {
         case .builtInUnrar: return "Extract with built-in Unrar"
         case .builtInUnzip: return "Extract with built-in Unzip"
+        case .builtIn7z: return "Extract with built-in 7-Zip"
         case .openInFinder: return "Open in Finder"
         case .openWithApp(_, let appName): return "Open with \(appName)"
         }
@@ -159,7 +160,7 @@ private struct RuleEditSheet: View {
     let onSave: (PostProcessRule) -> Void
 
     private enum ActionKind: Hashable {
-        case unzip, unrar, finder, app
+        case unzip, sevenZip, unrar, finder, app
     }
     @State private var name: String
     @State private var pattern: String
@@ -174,6 +175,7 @@ private struct RuleEditSheet: View {
         _pattern = State(initialValue: rule?.pattern ?? "")
         switch rule?.action {
         case .builtInUnrar: _kind = State(initialValue: .unrar)
+        case .builtIn7z: _kind = State(initialValue: .sevenZip)
         case .openInFinder: _kind = State(initialValue: .finder)
         case .openWithApp(let path, let app):
             _kind = State(initialValue: .app)
@@ -197,6 +199,7 @@ private struct RuleEditSheet: View {
                 TextField("File name pattern:", text: $pattern, prompt: Text("*.rar"))
                 Picker("Action:", selection: $kind) {
                     Text("Extract with built-in Unzip").tag(ActionKind.unzip)
+                    Text("Extract with built-in 7-Zip").tag(ActionKind.sevenZip)
                     Text("Extract with built-in Unrar").tag(ActionKind.unrar)
                     Text("Open in Finder").tag(ActionKind.finder)
                     Text("Open with application").tag(ActionKind.app)
@@ -239,6 +242,7 @@ private struct RuleEditSheet: View {
         let action: PostProcessRule.Action
         switch kind {
         case .unzip: action = .builtInUnzip
+        case .sevenZip: action = .builtIn7z
         case .unrar: action = .builtInUnrar
         case .finder: action = .openInFinder
         case .app: action = .openWithApp(appPath: appPath, appName: appName)

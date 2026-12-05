@@ -25,6 +25,7 @@ struct ModernPARApp: App {
         par1Creator: Par1CreateEngine(),
         archiveExtractor: RARExtractor(),
         zipExtractor: ZipExtractor(),
+        sevenZipExtractor: SevenZipExtractor(),
         settings: Settings(threadLimit: Self.par2ThreadLimit))
 
     /// The CPU-core preference as the PAR2 engines read it: Settings writes it, every PAR2

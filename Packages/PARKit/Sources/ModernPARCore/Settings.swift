@@ -295,12 +295,18 @@ public final class Settings {
 
         autoPostProcess = Self.bool(Keys.autoPostProcess, default: true, in: defaults)
         if let data = defaults.data(forKey: Keys.rules),
-            let stored = try? JSONDecoder().decode(PostProcessRules.self, from: data)
+            var stored = try? JSONDecoder().decode(PostProcessRules.self, from: data)
         {
+            // Rules saved before v1.3 get the 7z rules once; a later deletion sticks.
+            if !defaults.bool(forKey: Keys.rules7zAdded) {
+                stored = stored.addingStandard7zRules()
+                defaults.set(try? JSONEncoder().encode(stored), forKey: Keys.rules)
+            }
             postProcessRules = stored
         } else {
             postProcessRules = .standard
         }
+        defaults.set(true, forKey: Keys.rules7zAdded)
 
         simultaneousProcessing = Self.bool(
             Keys.simultaneousProcessing, default: false, in: defaults)
@@ -342,6 +348,8 @@ public final class Settings {
         public static let filenameEncoding = "PrefFilenameEncoding"
         public static let autoPostProcess = "AutoPostProcess"
         public static let rules = "PostProcessRules"
+        /// Set once the v1.3 7z rules were added to saved rules (or the standard set was used).
+        public static let rules7zAdded = "PostProcessRules7zAdded"
         public static let simultaneousProcessing = "SimultaneousProcessing"
         public static let scanSubfoldersForSets = "ScanSubfoldersForSets"
         public static let showParOutput = "ShowParOutput"
