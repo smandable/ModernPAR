@@ -28,6 +28,7 @@
 #include "../parpar/gf16/gfmat_inv.h"
 
 #include <atomic>
+#include <set> // MODERNPAR PATCH (see VENDORED.txt): conflictingfileids
 #include <mutex>
 
 class Par2Repairer
@@ -176,6 +177,8 @@ protected:
   DiskFileMap               diskFileMap;
 
   std::map<MD5Hash,Par2RepairerSourceFile*> sourcefilemap;// Map from FileId to SourceFile
+  // MODERNPAR PATCH (see VENDORED.txt): File IDs whose description packets disagree.
+  std::set<MD5Hash> conflictingfileids;
   std::vector<Par2RepairerSourceFile*>      sourcefiles;  // The source files
   std::vector<Par2RepairerSourceFile*>      verifylist;   // Those source files that are being repaired
   std::vector<DiskFile*>                    backuplist;   // Those source files backups

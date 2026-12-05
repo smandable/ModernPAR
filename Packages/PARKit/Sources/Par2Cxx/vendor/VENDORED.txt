@@ -178,6 +178,15 @@ applied to 1.5.0 without conflicts.
    EnginePatchRegressionTests.aDescriptionNameWithLineBreaksCannotForgeEngineLines. Absolute
    paths printed by diskfile.cpp's I/O errors are NOT escaped; the app refuses to run the
    engine on a set whose folder path contains a control character instead (EngineRunSupport).
+17. src/par2repairer.{h,cpp} LoadDescriptionPacket + CreateSourceFileList — a second File
+   Description packet for a File ID that differs from the first (name, size, full or 16 KiB
+   hash) is recorded, and CreateSourceFileList then refuses the set (eLogicError, "The
+   recovery files describe N file(s) in two different ways."). Upstream silently kept the
+   first one it read, so the name the engine used depended on the order it found the files
+   in (its own directory listing for the set's volumes), which need not be the order the
+   app's parser read them in: the app's member-path checks could vet one name while the
+   engine used the other. Identical copies (every normal set repeats them) are unaffected.
+   Regression test: EnginePatchRegressionTests.aFileDescribedTwoWaysIsRefused.
 
 Success-path behavior is unchanged by all patches.
 

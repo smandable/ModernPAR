@@ -460,4 +460,32 @@ struct EnginePatchRegressionTests {
         let escaped = "is a perfect match for e%0A\(forged)%0A.bin"
         #expect(controller.lines.contains { $0.hasSuffix(escaped) })
     }
+
+    // MARK: - Two descriptions of one file
+
+    @Test func aFileDescribedTwoWaysIsRefused() throws {
+        // The index file's description of b.bin names another file; the volumes keep the real
+        // one. The engine kept whichever it read first, so the name it used depended on the
+        // order it found the files in, not on anything the app had checked.
+        let dir = try scratchDirectory("two-descriptions")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
+        let packets = try Par2Surgery.read(set.par)
+        let main = try #require(packets.first { $0.type == Par2Surgery.mainType })
+        let changed = packets.map { packet -> Par2Surgery.Packet in
+            guard packet.type == Par2Surgery.fileDescType,
+                Par2Surgery.fileDesc(packet.body).name == "b.bin"
+            else { return packet }
+            var body = Data(packet.body.prefix(56))
+            body.append(Data("c.bin".utf8))
+            return Par2Surgery.Packet(type: packet.type, body: body)
+        }
+        try Par2Surgery.encode(changed, setID: MD5Digest.hash(main.body).bytes).write(to: set.par)
+
+        let controller = Controller()
+        let result = runShim(anchor: set.par, repair: true, controller: controller)
+        #expect(result == PAR2SHIM_LOGIC_ERROR)
+        #expect(controller.lines.contains { $0.contains("in two different ways") })
+        #expect(!controller.lines.contains { $0.hasPrefix("Target: ") })
+    }
 }
