@@ -2,23 +2,27 @@ import CUnrar
 import Foundation
 import ModernPARCore
 
-/// Set by the stream's `onTermination`, polled by the shim's `should_cancel` callback on
-/// engine threads (same shape as Par2Kit's token; duplicated so the modules stay independent).
+/// Set by the stream's `onTermination` (or the session's Cancel, through the shared gate),
+/// polled by the shim's `should_cancel` callback on engine threads (same shape as Par2Kit's
+/// token; duplicated so the modules stay independent).
 final class ExtractCancelToken: @unchecked Sendable {
-    private let lock = NSLock()
-    private var cancelled = false
+    /// The run's point of no return; the session holds the same object when it passed one in
+    /// `ExtractOptions.commitGate`, so its Cancel and the extractor's commit are one decision.
+    let gate: ExtractCommitGate
 
+    init(gate: ExtractCommitGate? = nil) {
+        self.gate = gate ?? ExtractCommitGate()
+    }
+
+    /// No effect once the run committed to placing its output.
     func cancel() {
-        lock.lock()
-        cancelled = true
-        lock.unlock()
+        gate.cancel()
     }
 
-    var isCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return cancelled
-    }
+    var isCancelled: Bool { gate.isCancelled }
+
+    /// The point of no return (see `ExtractCommitGate.commit()`).
+    func commit() -> Bool { gate.commit() }
 }
 
 /// Bridges the engine's synchronous password callback (blocking an engine-queue thread, never

@@ -22,7 +22,7 @@ public final class ZipExtractor: ArchiveExtractor, Sendable {
         conflicts: any ConflictResolver
     ) -> AsyncStream<EngineEvent> {
         AsyncStream { continuation in
-            let token = ExtractCancelToken()
+            let token = ExtractCancelToken(gate: options.commitGate)
             continuation.onTermination = { _ in token.cancel() }
             Self.queue.async {
                 EngineDrainRegistry.shared.enter()
@@ -199,6 +199,7 @@ public final class ZipExtractor: ArchiveExtractor, Sendable {
                 staging: staging, destFolder: destFolder, fallbackName: archiveBase,
                 isReservedTarget: { $0.standardizedFileURL.path.lowercased() == anchorPath },
                 conflicts: ConflictBroker(resolver: conflicts, token: token),
+                commit: { token.commit() },
                 continuation: continuation)
             {
             case .placed(let url):
@@ -230,6 +231,11 @@ public final class ZipExtractor: ArchiveExtractor, Sendable {
                 return
             case .cancelledByUser:
                 continuation.yield(.logLine("Extraction cancelled at the destination conflict."))
+                bridge.withdrawUndelivered()
+                continuation.yield(.finished(.failure(.cancelled)))
+                return
+            case .cancelledBeforePlacing:
+                continuation.yield(.logLine("Extraction cancelled."))
                 bridge.withdrawUndelivered()
                 continuation.yield(.finished(.failure(.cancelled)))
                 return

@@ -39,20 +39,25 @@ public enum ExtractPlacement {
 
     enum Placement {
         case placed(URL)
+        /// Cancelled at the "already exists" prompt.
         case cancelledByUser
+        /// Cancelled before the point of no return (`commit` refused).
+        case cancelledBeforePlacing
         case nothingToPlace
         case failed(String)
     }
 
     /// Moves the staged output into the destination. `isReservedTarget` names items that must
     /// NEVER be trashed by the overwrite policy (the source archive and its sibling volumes) —
-    /// a colliding output is renamed instead.
+    /// a colliding output is renamed instead. `commit` is the run's point of no return, asked
+    /// after every prompt and before anything in `destFolder` changes: false = cancelled first.
     static func place(
         staging: URL,
         destFolder: URL,
         fallbackName: String,
         isReservedTarget: (URL) -> Bool,
         conflicts: ConflictBroker,
+        commit: () -> Bool,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) -> Placement {
         let manager = FileManager.default
@@ -86,17 +91,11 @@ public enum ExtractPlacement {
             target = safe
         }
 
+        var replacesExisting = false
         if manager.fileExists(atPath: target.path) {
             switch conflicts.resolveSync(conflictAt: target) {
             case .overwrite, .overwriteAll:  // the broker normalizes; defensive here
-                do {
-                    try trashOrRemove(target)
-                } catch {
-                    return .failed(
-                        "Could not replace \(target.lastPathComponent): \(error.localizedDescription)"
-                    )
-                }
-                continuation.yield(.logLine("Replaced existing \(target.lastPathComponent)."))
+                replacesExisting = true
             case .keepBoth:
                 target = RARVolumes.uniqueDestination(for: target)
                 continuation.yield(
@@ -104,6 +103,21 @@ public enum ExtractPlacement {
             case .ask, .cancel:
                 return .cancelledByUser
             }
+        }
+
+        // The point of no return: past every prompt, before the folder changes. A Cancel that
+        // lands first wins and nothing is placed; once committed, the move completes and the
+        // run ends as if no Cancel had been pressed.
+        guard commit() else { return .cancelledBeforePlacing }
+
+        if replacesExisting {
+            do {
+                try trashOrRemove(target)
+            } catch {
+                return .failed(
+                    "Could not replace \(target.lastPathComponent): \(error.localizedDescription)")
+            }
+            continuation.yield(.logLine("Replaced existing \(target.lastPathComponent)."))
         }
 
         do {
