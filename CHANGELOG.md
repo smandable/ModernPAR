@@ -4,6 +4,42 @@ All notable changes to ModernPAR are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+- Finder integration ([#1](https://github.com/smandable/ModernPAR/issues/1)): right-click a
+  selection in Finder and choose "Verify or Extract with ModernPAR" (PAR2/PAR1 files, RAR and
+  zip archives, folders) or "Create PAR2 Set with ModernPAR" (any files) from Services.
+  Verify/extract behaves exactly like opening the items in ModernPAR, and selecting every
+  volume of a set opens it once; create opens a build window with the files already added.
+  Turn either command on or off in System Settings ▸ Keyboard ▸ Keyboard Shortcuts… ▸
+  Services.
+- The New PAR 2 Set window can now set how many recovery files to create, as par2's `-n` does
+  ([#2](https://github.com/smandable/ModernPAR/issues/2)). Leave it on Automatic, or choose
+  any number up to the set's recovery block count. A chosen number shares the recovery data
+  out evenly between the files.
+- The New PAR 2 Set window now previews the recovery files before you create them: how many,
+  their size range and total, the blocks in each, and the size of the index file. It updates
+  as you change the settings or the file list.
+
+### Changed
+- "Move PAR files to the Trash after a successful repair or extraction" (Settings ▸ Basic,
+  off by default) now also clears a set's PAR files once a set that checked out fine has its
+  archive fully extracted from the set's window, as MacPAR deLuxe did
+  ([#3](https://github.com/smandable/ModernPAR/issues/3)). A set that only verifies clean
+  keeps its PAR files, and so does one whose archive was only partly extracted.
+- The New PAR 2 Set window shows every option and the set summary at its default size. The
+  summary stays in view below the options, and the output pane appears once a run has
+  produced output.
+
+### Fixed
+- The Help window no longer opens every time you double-click a .par2/.rar in Finder or drop
+  one on the Dock icon ([#3](https://github.com/smandable/ModernPAR/issues/3)). Launching
+  ModernPAR that way now opens the set itself, instead of only the Help window.
+- "Move PAR files to the Trash" now also takes a set's recovery volumes, not just the file
+  that was opened, and now works for PAR1 sets (.par/.pNN).
+- The volume labels in the New PAR 1 Set window no longer wrap onto three lines.
+
 ## [1.1.0] — 2026-09-15
 
 Data-safety fixes and a new column. Two of these affect files you already have: sets created
