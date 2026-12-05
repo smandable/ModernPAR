@@ -57,8 +57,9 @@ public struct SetWindow: View {
             }
             FileTable(
                 rows: session.rows, selection: $selection,
-                setFolder: session.anchorIsArchive
-                    ? nil : session.anchorURL?.deletingLastPathComponent())
+                setFolder: session.fileListKind == .archive
+                    ? nil : session.anchorURL?.deletingLastPathComponent(),
+                kind: session.fileListKind)
 
             if isOutputShown {
                 Divider()

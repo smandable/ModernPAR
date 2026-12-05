@@ -45,9 +45,12 @@ struct FolderGrantFlowTests {
         let (folder, archive) = try scratchArchive()
         defer { cleanUp(folder) }
         let session = OperationSession()
+        #expect(session.fileListKind == .recoverySet)
         session.stageArchive(archive)
         #expect(session.anchorURL == archive)
         #expect(session.anchorIsArchive)
+        // The file list speaks of extraction, not recovery, from here on.
+        #expect(session.fileListKind == .archive)
         #expect(!session.isBusy)
         #expect(!session.awaitingFolderGrant)
         #expect(session.docStatus == .waitingToStart)
