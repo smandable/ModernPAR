@@ -168,6 +168,8 @@ public final class ZipExtractor: ArchiveExtractor, Sendable {
 
         let result = extractEntries(
             of: anchor, into: staging, keepBroken: keepBroken, bridge: bridge, token: token)
+        bridge.endOpenEntries(
+            stoppedByUser: token.isCancelled || result == .cancelled || result == .passwordNeeded)
 
         // ── Terminal handling (mirrors RARExtractor) ────────────────────────────────────
         let aborted = token.isCancelled || result == .cancelled || result == .passwordNeeded
