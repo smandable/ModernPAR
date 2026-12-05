@@ -155,6 +155,28 @@ struct ChecksumSessionTests {
         #expect(session.fileListKind == .checksumList)
     }
 
+    /// A checksum file that turns unusable between opening and Verify keeps its own status:
+    /// the engine's launch failure must not overwrite it with the PAR wording.
+    @Test func aChecksumFileSpoiledBeforeVerifyStaysNotAChecksumFile() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try Data("good".utf8).write(to: folder.appendingPathComponent("good.bin"))
+        let sfv = folder.appendingPathComponent("set.sfv")
+        try Data("good.bin \(crc("good"))\n".utf8).write(to: sfv)
+        let session = await openAndCheck(sfv)
+        #expect(session.docStatus == .allFilesOK)
+
+        try Data("now just a note\n".utf8).write(to: sfv)
+        let ended = session.runEnded
+        session.requestVerify(using: ChecksumEngine(), autoRepair: false)
+        await until { session.runEnded > ended && !session.isBusy }
+        #expect(session.docStatus == .notChecksumFile)
+        #expect(session.docStatus.isFailureEndState)
+        #expect(session.lastRunEnd?.status == .notChecksumFile)
+        #expect(session.log.contains { $0.contains("set.sfv is not a checksum file") })
+        #expect(session.postProcessReady == 1, "only the first, clean check armed it")
+    }
+
     @Test func cancellingTheCheckEndsCancelled() async throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }
