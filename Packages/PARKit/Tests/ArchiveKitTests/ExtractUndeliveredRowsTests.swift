@@ -17,12 +17,16 @@ struct ExtractUndeliveredRowsTests {
         var error: EngineError?
         var placed: URL?
         var rows: [UUID: FileStatus] = [:]
+        var names: [UUID: String] = [:]
         /// Rows that read "Extracted" at some point during the run.
         var everExtracted: Set<UUID> = []
         var log: [String] = []
 
         var succeeded: Bool { error == nil }
         var nothingExtractedLines: Int { log.filter { $0 == "Nothing was extracted." }.count }
+        func status(of name: String) -> FileStatus? {
+            names.first { $0.value == name }.flatMap { rows[$0.key] }
+        }
     }
 
     private func makeFolder(staging fixtures: [String]) throws -> URL {
@@ -54,7 +58,10 @@ struct ExtractUndeliveredRowsTests {
         {
             switch event {
             case .filesDiscovered(let discovered):
-                for row in discovered { run.rows[row.id] = row.status }
+                for row in discovered {
+                    run.rows[row.id] = row.status
+                    run.names[row.id] = row.name
+                }
             case .fileStatusChanged(let id, let status):
                 if status == .ok { run.everExtracted.insert(id) }
                 run.rows[id] = status
@@ -149,6 +156,44 @@ struct ExtractUndeliveredRowsTests {
             password: "wrong-password")
         #expect(run.error == .badPassword)
         expectNothingDelivered(run)
+    }
+
+    @Test func aWrongPasswordOnAPartlyEncryptedRARLeavesNothingReadingExtracted()
+        async throws
+    {
+        // RAR 3.x: encrypted foo.txt first, unencrypted bar.txt second. UnRAR fails foo.txt
+        // and goes on to unpack bar.txt, but a wrong-password run places nothing.
+        let folder = try makeFolder(staging: ["rar/rar3-partly-encrypted.rar"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let run = try await run(
+            RARExtractor(), anchor: "rar3-partly-encrypted.rar", in: folder,
+            password: "wrong-password")
+        #expect(run.error == .badPassword)
+        #expect(run.status(of: "foo.txt") == .unrecoverableCorrupt)
+        let bar = try #require(run.names.first { $0.value == "bar.txt" }?.key)
+        #expect(run.everExtracted.contains(bar), "the unencrypted entry unpacked")
+        #expect(run.status(of: "bar.txt") == .pending)
+        expectNothingDelivered(run)
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: folder.path)
+                == ["rar3-partly-encrypted.rar"])
+    }
+
+    @Test func thePartlyEncryptedRARExtractsWithItsPassword() async throws {
+        let folder = try makeFolder(staging: ["rar/rar3-partly-encrypted.rar"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let run = try await run(
+            RARExtractor(), anchor: "rar3-partly-encrypted.rar", in: folder,
+            password: "12345678")
+        #expect(run.succeeded)
+        #expect(Set(run.names.values) == ["foo.txt", "bar.txt"])
+        #expect(run.rows.values.allSatisfy { $0 == .ok })
+        let placed = try #require(run.placed)
+        for name in ["foo", "bar"] {
+            let text = try String(
+                contentsOf: placed.appendingPathComponent("\(name).txt"), encoding: .utf8)
+            #expect(text == "data of \(name).txt\n")
+        }
     }
 
     @Test func aPartlyDamagedRARThatIsPlacedKeepsItsExtractedRows() async throws {

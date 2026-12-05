@@ -50,3 +50,16 @@ Added after the Phase 4 adversarial review (regressions for confirmed findings):
 `rar5-symlink-unix.rar` (from the rarfile corpus, same pin) regression-tests
 the warning-skip path: its `random_link` entry targets `../random123`, which
 the engine refuses as unsafe — the skip must not fail the whole extraction.
+
+## From the libarchive test corpus (BSD-2-Clause)
+
+`rar3-partly-encrypted.rar` is `test_read_format_rar_encryption_partially.rar`
+from libarchive v3.7.4 (`libarchive/test/test_read_format_rar_encryption_partially.rar.uu`,
+uudecoded; SHA-256 `144ab2270d4f28a61a857d5ae6248e90ab3be5ed46dc2fc59f9c0a98c7f49407`):
+https://github.com/libarchive/libarchive/tree/v3.7.4/libarchive/test
+
+A RAR 3.x archive with an unencrypted header and two 16-byte files:
+`foo.txt` with encrypted data first, then `bar.txt` unencrypted. With a wrong
+password UnRAR fails `foo.txt` and still unpacks `bar.txt`; the run must place
+nothing, so neither may read as extracted. It is not from the rarfile corpus,
+so it has no `.exp` file, and its password is `12345678`, not `password`.
