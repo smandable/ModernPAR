@@ -87,6 +87,7 @@ public struct SetWindow: View {
                 progress: session.progress,
                 isBusy: session.isBusy,
                 retryingPassword: session.lastError == .badPassword,
+                declinedPrompt: session.passwordPromptDeclined,
                 outcomeSequence: session.runEnded,
                 onCancel: {
                     // Cancelling a chained extraction means "keep this window" — a stale

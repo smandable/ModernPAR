@@ -434,11 +434,19 @@ public final class OperationSession {
         log.append(message)
     }
 
+    /// The last run ended because the user declined the password prompt: recorded as a
+    /// cancel (no completion notice, no failure announcement). An abandoned wrong-password
+    /// retry also leaves `.passwordNeeded` as the error but is recorded as a failure, so it
+    /// is not one.
+    public var passwordPromptDeclined: Bool {
+        !isBusy && lastError == .passwordNeeded && lastRunEnd?.wasCancelled == true
+    }
+
     /// The window could not start the retry a wrong password asked for — the destination
     /// panel or the folder grant was cancelled — so the failed extraction is the outcome after
-    /// all. Records it as a finished, non-retried run (the completion notice and the queue
-    /// settle on it) and leaves `.passwordNeeded` as the error, like a declined prompt, so
-    /// nothing reads the run as still retrying.
+    /// all: the wrong password was a real failure. Records it as a finished, non-retried,
+    /// NOT cancelled run (the completion notice and the queue settle on it) and leaves
+    /// `.passwordNeeded` as the error so nothing reads the run as still retrying.
     public func abandonPasswordRetry() {
         guard lastError == .badPassword, !isBusy else { return }
         lastError = .passwordNeeded
@@ -918,7 +926,8 @@ public final class OperationSession {
                 var wasCancelled = false
                 var willRetry = false
                 if case .failure(let error) = result {
-                    wasCancelled = error == .cancelled
+                    // Declining the password prompt is the user's own cancel, not a failure.
+                    wasCancelled = error == .cancelled || error == .passwordNeeded
                     // The window re-prompts and re-runs a wrong-password extraction.
                     willRetry = error == .badPassword && runKind == .extract
                 }

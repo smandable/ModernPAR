@@ -212,15 +212,50 @@ struct CompletionNoticesSessionTests {
         session.startExtract(
             SessionRoute(mode: .extractArchive),
             using: FakeExtractor(events: [
-                .docStatusChanged(.extracting), .finished(.failure(.passwordNeeded)),
+                .docStatusChanged(.extracting), .docStatusChanged(.extractionFailed),
+                .finished(.failure(.engine(code: 12, message: "damaged"))),
             ]),
             password: NoPassword(), conflicts: KeepBoth(), preservingHistory: true)
         await drain(session)
+        #expect(session.lastRunEnd?.wasCancelled == false)
         let failed = notices.runEnded(
             session.lastRunEnd,
             context: CompletionNoticeContext(
                 documentName: "payload.rar", revealURL: nil, unattended: false))
         #expect(failed?.title == "Extraction failed")
+    }
+
+    @Test func decliningThePasswordPromptOfAChainedExtractionPostsNothing() async {
+        let session = OperationSession()
+        var notices = CompletionNotices()
+        session.start(
+            SessionRoute(mode: .verifyRepair),
+            engine: verify(ending: .allFilesOK, result: .success(OperationSummary())))
+        await drain(session)
+        _ = notices.postProcessResolved(
+            session.lastRunEnd, chainedIntoExtraction: true, context: context)
+        // Wrong password first, then Cancel at the re-prompt.
+        session.chainIntoArchive(
+            URL(fileURLWithPath: "/tmp/payload.rar"), ruleName: "Built-in Unrar",
+            using: FakeExtractor(events: [
+                .docStatusChanged(.extracting), .finished(.failure(.badPassword)),
+            ]),
+            password: NoPassword(), conflicts: KeepBoth())
+        await drain(session)
+        #expect(notices.runEnded(session.lastRunEnd, context: context) == nil)
+        #expect(!session.passwordPromptDeclined)
+        session.startExtract(
+            SessionRoute(mode: .extractArchive),
+            using: FakeExtractor(events: [
+                .docStatusChanged(.extracting), .finished(.failure(.passwordNeeded)),
+            ]),
+            password: NoPassword(), conflicts: KeepBoth(), preservingHistory: true)
+        await drain(session)
+        #expect(session.docStatus == .extractionFailed)
+        #expect(session.lastRunEnd?.wasCancelled == true)
+        #expect(session.passwordPromptDeclined)
+        #expect(notices.runEnded(session.lastRunEnd, context: context) == nil)
+        #expect(!notices.awaitingChainedExtraction)
     }
 
     @Test func aSetOpenedIntoAWindowThatExtractedListsAsASet() async throws {
@@ -271,6 +306,9 @@ struct CompletionNoticesSessionTests {
         #expect(session.docStatus == .extractionFailed)
         #expect(session.runEnded == endedBefore + 1, "the open queue must settle")
         #expect(session.lastRunEnd?.willRetry == false)
+        // The wrong password was a real failure, unlike declining the prompt.
+        #expect(session.lastRunEnd?.wasCancelled == false)
+        #expect(!session.passwordPromptDeclined)
         let failed = notices.runEnded(session.lastRunEnd, context: context)
         #expect(failed?.title == "Extraction failed")
         #expect(!notices.awaitingChainedExtraction)
