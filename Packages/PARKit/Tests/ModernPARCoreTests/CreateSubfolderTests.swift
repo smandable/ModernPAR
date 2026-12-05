@@ -165,6 +165,19 @@ struct CreateSubfolderTests {
         #expect(model.lastRejection?.contains("more than 32,768 files") == true)
     }
 
+    @Test func aTreeOverTheEntryLimitSaysSoNotThatItHasTooManyFiles() throws {
+        // Ten files and a dozen empty folders: far under the file ceiling, over a limit of 15.
+        let root = try makeTree(
+            Dictionary(uniqueKeysWithValues: (0..<10).map { ("f\($0)", 1) }),
+            folders: (0..<12).map { "d\($0)" })
+        defer { try? FileManager.default.removeItem(at: root) }
+        let collected = CreateModel.collect([root], kind: .par2, maxEntries: 15)
+        let refusal = try #require(collected.groups.first?.refusal)
+        #expect(refusal.contains("more than 15 items"))
+        #expect(!refusal.contains("files —"))
+        #expect(collected.groups.first?.files.isEmpty == true)
+    }
+
     @Test func filesFromSiblingFoldersShareTheirParentAsRoot() throws {
         let root = try makeTree(["A/one.bin": 4, "B/two.bin": 4, "loose.bin": 4])
         defer { try? FileManager.default.removeItem(at: root) }
