@@ -45,6 +45,9 @@ public struct CompletionNotice: Equatable, Sendable {
         /// A checksum-file check found files that do not match; there is nothing to repair
         /// them with.
         case damaged
+        /// A checksum-file check could not cover every file, though none it read was
+        /// damaged or missing.
+        case checkIncomplete
         case created
         case failed
     }
@@ -215,8 +218,11 @@ public struct CompletionNotices: Sendable {
             return notice(
                 .repairNotPossible, "Repair not possible",
                 "\(name): only files without recovery data are missing.")
-        case .checksumMismatch(let tally):
+        case .checksumMismatch(let tally) where tally.hasMismatch:
             return notice(.damaged, "Files do not match", "\(name): \(tally.summary).")
+        case .checksumMismatch(let tally):
+            return notice(
+                .checkIncomplete, "Not every file was checked", "\(name): \(tally.summary).")
         case .notValid, .internalError, .unreliableChecksums, .notChecksumFile:
             return notice(.failed, "Verify failed", "\(name) could not be verified.")
         default:

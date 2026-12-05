@@ -221,8 +221,7 @@ extension DocStatus {
         case .creating: return "Creating recovery data…"
         case .createdSuccessfully: return "Recovery set created successfully."
         case .createFailed: return "Could not create the recovery set."
-        case .checksumMismatch(let tally):
-            return "Files do not match their checksums: \(tally.summary)."
+        case .checksumMismatch(let tally): return tally.statusLine
         case .notChecksumFile: return "This is not a usable checksum file."
         }
     }

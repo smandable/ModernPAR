@@ -34,6 +34,17 @@ public struct ChecksumTally: Sendable, Hashable {
             && linesNotUnderstood == 0
     }
 
+    /// Some file is damaged or missing — the files do not match the list. Without that, the
+    /// check only failed to cover every file (unreadable, not followed, lines not understood).
+    public var hasMismatch: Bool { damaged > 0 || missing > 0 }
+
+    /// The status line for this outcome: what went wrong first, then the counts.
+    public var statusLine: String {
+        hasMismatch
+            ? "Files do not match their checksums: \(summary)."
+            : "Not every file could be checked: \(summary)."
+    }
+
     /// "2 damaged, 1 missing" — only the counts that are not zero.
     public var summary: String {
         var parts: [String] = []
