@@ -269,4 +269,20 @@ struct EnginePatchRegressionTests {
         #expect(controller.lines.contains("Target: \"a.bin\" - found."))
         #expect(!controller.lines.contains { $0.hasPrefix("engine exception") })
     }
+
+    // MARK: - A set without slice checksums
+
+    @Test func intactSetWithoutSliceChecksumsVerifiesClean() throws {
+        // With no IFSC packets anywhere the engine can only compare whole-file hashes, but its
+        // whole-file branch hashed into a shadowing local and compared the outer, never
+        // computed, value: no file ever matched and an intact set read as damaged.
+        let dir = try scratchDirectory("no-ifsc")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 9_000)])
+        try Par2Surgery.rewrite(folder: dir) { $0.type == Par2Surgery.ifscType ? [] : [$0] }
+        let controller = Controller()
+        #expect(runShim(anchor: set.par, repair: false, controller: controller) == PAR2SHIM_SUCCESS)
+        #expect(controller.lines.filter { $0.contains(" is a perfect match for ") }.count == 2)
+        #expect(controller.lines.contains { $0.hasPrefix("All files are correct") })
+    }
 }

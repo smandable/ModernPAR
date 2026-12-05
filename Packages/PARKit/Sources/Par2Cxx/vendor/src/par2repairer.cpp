@@ -1535,7 +1535,8 @@ bool Par2Repairer::VerifyDataFile(DiskFile *diskfile, Par2RepairerSourceFile *so
       }
 
       // Compute the file hash
-      MD5Hash hashfull;
+      // MODERNPAR PATCH (see VENDORED.txt): into the function's hashfull. Upstream declared
+      // a new local here, so the comparison below used a hash that was never computed.
       context.Final(hashfull);
 
       // If we did not have 16k of data, then the 16k hash
