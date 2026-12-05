@@ -117,6 +117,15 @@ applied to 1.5.0 without conflicts.
    engine — EngineRunSupport.rejectionReason — so this covers direct shim callers.)
    Regression test: EnginePatchRegressionTests.mainPacketRepeatingAFileIDIsRefused.
 
+9. src/par2repairer.cpp VerifySourceFiles + VerifyExtraFiles — the "already used this file"
+   check and the claim on the file happen under one hold of dfm_lock (a per-pass set of claimed
+   names). Upstream checked diskFileMap, released the lock, opened the file and only then
+   inserted it, with assert(success) compiled out by NDEBUG; two file threads given members
+   with the same target name (or one extra path listed twice) both passed the check and
+   verified one file into two members. Now the second is reported as a duplicate, exactly as a
+   one-thread run always did. Regression test:
+   EnginePatchRegressionTests.twoMembersNamingOneFileAreReportedAsADuplicateEveryTime.
+
 Success-path behavior is unchanged by all patches.
 
 SHIM-SIDE MITIGATION (not a patch to this tree; re-check it on every bump):
