@@ -407,8 +407,12 @@ enum LibArchiveEngine {
                     return .failure(
                         .engine(code: unsupportedCode, message: sevenZipEncryptedMessage))
                 }
+                // A header packed with a method libarchive lacks fails here too: the code
+                // must say "unsupported" like the message does, never "damaged".
+                let failure = failureMessage(from: a, format: format)
                 return .failure(
-                    .engine(code: 12, message: failureMessage(from: a, format: format).text))
+                    .engine(code: failure.unsupported ? unsupportedCode : 12, message: failure.text)
+                )
             }
             guard r == ARCHIVE_OK || r == ARCHIVE_WARN, let entry else { continue }
             position += 1

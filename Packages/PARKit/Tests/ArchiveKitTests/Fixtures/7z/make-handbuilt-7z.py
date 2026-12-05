@@ -110,11 +110,12 @@ def bitvec(bits):
 
 
 def build(entries, solid=True, filt=None, aes_folders=(), aes_header=False, extra_coder=None,
-          num_files=None):
+          num_files=None, header_coder=None):
     """entries: (name, bytes) for files, (name, None) for directories.
 
     aes_folders: indexes of the folders that carry the AES coder (all folders when solid and
-    0 is listed). num_files overrides the file count written in the header (a lying header)."""
+    0 is listed). num_files overrides the file count written in the header (a lying header).
+    header_coder packs the header itself with LZMA2 plus that extra coder."""
     files = [(n, d) for n, d in entries if d]
     folders = []
     subs = []
@@ -146,8 +147,8 @@ def build(entries, solid=True, filt=None, aes_folders=(), aes_header=False, extr
         struct.pack("<I", 0x10 if d is None else 0x20) for _, d in entries)
     hdr += b"\x15" + num(len(attrs)) + attrs
     hdr += b"\x00\x00"
-    if aes_header:
-        p, r, s = folder_for(hdr, None, True)
+    if aes_header or header_coder:
+        p, r, s = folder_for(hdr, None, aes_header, header_coder)
         hdr = b"\x17" + streams_info(len(packed), [(p, r, s, crc(hdr))], None)
         packed += p
     start = struct.pack("<QQI", len(packed), len(hdr), crc(hdr))
@@ -170,6 +171,9 @@ FIXTURES = {
     "aes-partial.7z": lambda: build(ENTRIES, solid=False, aes_folders=(1,)),
     "unsupported-method.7z": lambda: build(
         [("plain.txt", b"0123456789\n" * 100)], extra_coder=RISCV),
+    # The header itself sits behind the RISC-V filter: unsupported before any entry is read.
+    "unsupported-header.7z": lambda: build(
+        [("plain.txt", b"0123456789\n" * 100)], header_coder=RISCV),
     "bad-utf16.7z": lambda: build(
         [("ok.txt", b"ok\n"), ("bad\ud800name.txt", b"bad\n"), ("after.txt", b"after\n")]),
     # The unreadable name is the second entry; a real file is called "entry 2".
