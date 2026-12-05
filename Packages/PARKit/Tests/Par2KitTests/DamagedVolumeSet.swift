@@ -1,5 +1,6 @@
 import Foundation
 import ModernPARCore
+import Testing
 
 @testable import Par2Kit
 
@@ -14,8 +15,10 @@ struct DamagedVolumeSet {
     let folder: URL
     let parFile: URL
 
-    /// An intact set with enough recovery data for every scenario below.
+    /// An intact set with enough recovery data for every scenario below. The create blocks on
+    /// the process-wide engine lock: call this off the main actor.
     static func make(recoveryBlocks: UInt32 = 400) throws -> DamagedVolumeSet {
+        #expect(!Thread.isMainThread, "a blocking create must not hold the main actor")
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("blocks-needed-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

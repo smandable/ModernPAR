@@ -218,7 +218,7 @@ struct Par2BlocksNeededTests {
 
     @MainActor
     @Test func sessionShowsCountsAfterVerifyAndClearsThemAfterRepair() async throws {
-        let set = try DamagedVolumeSet.make()
+        let set = try await Task.detached { try DamagedVolumeSet.make() }.value
         defer { set.remove() }
         try set.applyReportedDamage()
         let session = OperationSession()
