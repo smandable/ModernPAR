@@ -11,7 +11,7 @@ Built with **Swift 6 + SwiftUI** (Xcode 26, macOS 14+).
 > (pure-Swift GF(2⁸) Reed-Solomon, byte-identical to the original's Intel helper and
 > cross-verified by it), RAR/zip extraction including `.001` splits and SFX, the full six-tab
 > preference surface, the post-process rule editor, and in-app help. Every Mach-O in the bundle
-> is arm64-only (CI-gated, including the embedded Sparkle 2). 438 tests, including byte-for-byte
+> is arm64-only (CI-gated, including the embedded Sparkle 2). 611 tests, including byte-for-byte
 > oracle checks against the original tools and license-compliance gates. The signing /
 > notarization / Sparkle / DMG pipeline is live: **v1.1.0 is the latest release** — a
 > notarized, stapled DMG (Gatekeeper-accepted offline, app and DMG both stapled) with an
@@ -33,8 +33,11 @@ Built with **Swift 6 + SwiftUI** (Xcode 26, macOS 14+).
   land in the folder and verify clean in `par2cmdline`/MultiPar.
 - **Finder integration**: right-click files in Finder ▸ Services to verify, extract, or start
   a new PAR2 set.
-- Drag-and-drop, dock-open, completion notifications with "Show in Finder", and a one-time
-  per-folder access grant that the sandbox needs (remembered across launches).
+- **A file list you can work in**: sort by status, name, size or blocks needed; right-click
+  for Show in Finder, Quick Look and Copy Name; every status readable by VoiceOver.
+- **CPU-core limit** for long PAR2 repairs and creates (Settings ▸ Other).
+- Drag-and-drop, dock-open, a notification with "Show in Finder" when a run finishes, and a
+  one-time per-folder access grant that the sandbox needs (remembered across launches).
 
 See [docs/PRD.md](docs/PRD.md) for the full prioritized feature list and non-goals.
 
@@ -94,7 +97,7 @@ always runs last, after your own rules, and cannot be edited or removed. It is n
 ## Build & run
 
 ```bash
-# Unit tests (fast, headless — ~20s, 340+ tests)
+# Unit tests (headless — under a minute, 600+ tests)
 swift test --package-path Packages/PARKit
 
 # Build + run the app
