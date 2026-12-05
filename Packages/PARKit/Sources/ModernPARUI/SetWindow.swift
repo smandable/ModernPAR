@@ -30,6 +30,10 @@ public struct SetWindow: View {
     /// The other sets a folder-open found, waiting for the user's yes when there are more
     /// than `FolderSetScanner.windowsWithoutAsking` of them (v1.3).
     @State private var pendingOtherSets: PendingSets?
+    /// The folder this window opened and the set it showed inside it (`openedSetPath`), as
+    /// `<folder path>\0<set path>`, kept with the window's restored state so a restored
+    /// folder window shows the same set. Empty when the window shows anything else.
+    @SceneStorage("openedSetInFolder") private var restoredSetInFolder = ""
 
     let route: SessionRoute?
     public init(route: SessionRoute?) { self.route = route }
@@ -145,6 +149,14 @@ public struct SetWindow: View {
         }
         .task(id: route?.id) {
             autoRunFromRoute()
+        }
+        .onChange(of: session.openedSetPath) { _, path in
+            // Every open replaces it; an archive chained in later is no open, so the set stays.
+            if let path, let folder = session.openedURL {
+                restoredSetInFolder = folder.standardizedFileURL.path + "\0" + path
+            } else {
+                restoredSetInFolder = ""
+            }
         }
         .onChange(of: session.otherSetsFound) { _, _ in
             // A folder-open found more sets than the one this window took: each opens in a
@@ -526,8 +538,20 @@ public struct SetWindow: View {
             // auto-repair, and never fan out into more windows.
             if let setInFolder {
                 session.open(setInFolder.folder, anchor: setInFolder.anchor)
+            } else if (try? resolved.url.resourceValues(forKeys: [.isDirectoryKey]))?
+                .isDirectory == true
+            {
+                // The set it showed, if the window saved one for this same folder.
+                let saved = restoredSetInFolder.split(
+                    separator: "\0", maxSplits: 1, omittingEmptySubsequences: false)
+                let setPath =
+                    saved.count == 2 && String(saved[0]) == resolved.url.standardizedFileURL.path
+                    ? String(saved[1]) : nil
+                session.reopen(
+                    folder: resolved.url, setPath: setPath,
+                    includingSubfolders: model.settings.scanSubfoldersForSets)
             } else {
-                session.open(resolved.url, includingSubfolders: false)
+                session.open(resolved.url)
             }
         }
     }

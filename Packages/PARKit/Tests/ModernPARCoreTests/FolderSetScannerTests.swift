@@ -280,6 +280,59 @@ struct FolderOpenSessionTests {
         }
     }
 
+    /// root/Movies/set.par2 (+ data) and root/list.sfv at the top.
+    private func makeTreeWithTopChecksumFile() throws -> URL {
+        let root = try makeTree()
+        try FileManager.default.removeItem(at: root.appendingPathComponent("Old Set"))
+        try Data("file-a.bin 00000000\n".utf8).write(to: root.appendingPathComponent("list.sfv"))
+        return root
+    }
+
+    @Test func aRestoredFolderWindowShowsTheSetItShowedBefore() async throws {
+        let root = try makeTreeWithTopChecksumFile()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let fresh = OperationSession()
+        fresh.open(root, includingSubfolders: true, reportsOtherSets: true)
+        await waitUntilIdle(fresh)
+        #expect(fresh.anchorURL?.lastPathComponent == "set.par2")
+        #expect(fresh.openedSetPath == "Movies/set.par2")
+
+        // Restored with the setting off since: still the set it showed, not the .sfv.
+        let restored = OperationSession()
+        restored.reopen(folder: root, setPath: fresh.openedSetPath, includingSubfolders: false)
+        await waitUntilIdle(restored)
+        #expect(restored.parSet?.kind == .par2)
+        #expect(restored.anchorURL?.standardizedFileURL == fresh.anchorURL?.standardizedFileURL)
+        #expect(restored.openedSetPath == "Movies/set.par2")
+    }
+
+    @Test func aRestoredFolderWindowWithNoSavedSetTakesWhatAFreshOpenWould() async throws {
+        let root = try makeTreeWithTopChecksumFile()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let restored = OperationSession()
+        restored.reopen(folder: root, setPath: nil, includingSubfolders: true)
+        await waitUntilIdle(restored)
+        #expect(restored.anchorURL?.lastPathComponent == "set.par2")
+        #expect(restored.otherSets.isEmpty)
+    }
+
+    @Test func aPARSetTheScanReachesBeatsAChecksumFileAndSaysSo() async throws {
+        let root = try makeTreeWithTopChecksumFile()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let withSubfolders = OperationSession()
+        withSubfolders.open(root, includingSubfolders: true)
+        await waitUntilIdle(withSubfolders)
+        #expect(withSubfolders.anchorURL?.lastPathComponent == "set.par2")
+        #expect(withSubfolders.log.contains { $0.contains("“list.sfv” was not opened") })
+
+        // With subfolders off the scan reaches no set, so the checksum file opens.
+        let topOnly = OperationSession()
+        topOnly.open(root, includingSubfolders: false)
+        await waitUntilIdle(topOnly)
+        #expect(topOnly.anchorURL?.lastPathComponent == "list.sfv")
+        #expect(topOnly.openedSetPath == "list.sfv")
+    }
+
     @Test func theRouteForAFoundSetCarriesTheFolderAndTheSet() throws {
         let root = try makeTree()
         defer { try? FileManager.default.removeItem(at: root) }

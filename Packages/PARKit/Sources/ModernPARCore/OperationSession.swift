@@ -58,6 +58,10 @@ public final class OperationSession {
     /// are many. `otherSetsFound` bumps each time a new list is published.
     public private(set) var otherSets: [URL] = []
     public private(set) var otherSetsFound = 0
+    /// When a folder was opened: the path, relative to that folder, of the set or checksum file
+    /// this window took from it (`sub/set.par2`). The window keeps it with its restored state,
+    /// so a window restored at the next launch shows the same set (`reopen`). Nil otherwise.
+    public private(set) var openedSetPath: String?
     /// Where extraction placed its output (ROADMAP Phase 4) — powers "Show in Finder".
     public private(set) var placedURL: URL?
     /// Whether the anchor is an archive (.rar/.zip/.7z/.001/SFX) — resolved ONCE when the anchor
@@ -628,6 +632,7 @@ public final class OperationSession {
             self.checksumList = outcome.checksumList
             self.openedURL = url
             self.anchorURL = outcome.anchorURL
+            self.openedSetPath = outcome.setPathInFolder
             self.anchorIsArchive = false
             self.rows = Self.displaySorted(outcome.rows)
             self.rosterBytes = Self.totalBytes(of: outcome.rows)
@@ -728,6 +733,20 @@ public final class OperationSession {
         var docStatus: DocStatus = .waitingToStart
         var logLines: [String] = []
         var otherSets: [URL] = []
+        var setPathInFolder: String?
+    }
+
+    /// A window restored at launch (parse only, never a run, never more windows): reopens the
+    /// set it showed inside `folder` — `setPath` as `openedSetPath` recorded it — or, for a
+    /// window saved before that was recorded, the set a fresh open of the folder would take
+    /// first with the current setting. Precedence is the fresh open's: a PAR set wherever the
+    /// scan reaches beats a checksum file at the top. (v1.3)
+    public func reopen(folder: URL, setPath: String?, includingSubfolders: Bool) {
+        if let setPath, !setPath.isEmpty {
+            open(folder, anchor: folder.appendingPathComponent(setPath))
+        } else {
+            open(folder, includingSubfolders: includingSubfolders)
+        }
     }
 
     /// Runs off the main actor. Brackets the work in a security-scoped grant (drag-drop and
@@ -756,6 +775,13 @@ public final class OperationSession {
                 if let note = scan.limitNote { outcome.logLines.append(note) }
                 found = scan.anchors.first ?? anchorFile(for: scope.url)
                 outcome.otherSets = Array(scan.anchors.dropFirst())
+                // A PAR set protects its files; a checksum file only lists them. When the scan
+                // found a set, a checksum file at the top is not opened — say so, not silently.
+                if !scan.anchors.isEmpty, let skipped = topChecksumFile(in: scope.url) {
+                    outcome.logLines.append(
+                        "“\(skipped.lastPathComponent)” was not opened: the folder holds PAR sets, which check the same kind of files and can repair them. Open it on its own to check it."
+                    )
+                }
             } else {
                 found = anchorFile(for: scope.url)
             }
@@ -765,6 +791,9 @@ public final class OperationSession {
                 return outcome
             }
             outcome.anchorURL = anchor
+            if isFolder {
+                outcome.setPathInFolder = relativePath(of: anchor, inFolder: scope.url)
+            }
             if let format = ChecksumFormat(url: anchor) {
                 outcome.checksumFormat = format
                 do {
@@ -832,6 +861,29 @@ public final class OperationSession {
     /// A dropped/opened folder anchors on the first index-looking `.par2` inside it (then any
     /// `.par2`, then a PAR1 `.par`, then an `.sfv`, then an `.md5`); a file anchors on itself
     /// when it has a PAR or checksum-file extension.
+    /// `anchor`'s path below `folder` (standardized, byte prefix); nil when it is not below it.
+    private nonisolated static func relativePath(of anchor: URL, inFolder folder: URL) -> String? {
+        let base = folder.standardizedFileURL.path
+        let prefix = base.hasSuffix("/") ? base : base + "/"
+        let path = anchor.standardizedFileURL.path
+        guard path.hasPrefix(prefix), path.count > prefix.count else { return nil }
+        return String(path.dropFirst(prefix.count))
+    }
+
+    /// The first `.sfv` (then `.md5`) regular file directly in `folder`, by name.
+    private nonisolated static func topChecksumFile(in folder: URL) -> URL? {
+        guard
+            let entries = try? FileManager.default.contentsOfDirectory(
+                at: folder, includingPropertiesForKeys: [.isRegularFileKey],
+                options: [.skipsHiddenFiles])
+        else { return nil }
+        let files = entries.filter {
+            (try? $0.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+        }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        return files.first { $0.pathExtension.lowercased() == "sfv" }
+            ?? files.first { $0.pathExtension.lowercased() == "md5" }
+    }
+
     nonisolated static func anchorFile(for url: URL) -> URL? {
         let values = try? url.resourceValues(forKeys: [.isDirectoryKey])
         guard values?.isDirectory == true else {
@@ -933,6 +985,7 @@ public final class OperationSession {
             runKind = .verifyRepair
             parFilesSwept = false
             otherSets = []
+            openedSetPath = nil
             lastRunFolderBookmark = nil
             lastVerifyEndedGreen = false
             lastExtractionFullyDelivered = false
