@@ -64,12 +64,14 @@ public struct HelpView: View {
                 section(
                     "Extracting archives",
                     """
-                    Extract RAR and zip archives with ⌘U, by dropping them, or automatically \
-                    after a successful check (see Post-processing). Any volume of a \
-                    multi-part set works — extraction starts from the set's first volume, \
-                    including name.001 splits and self-extracting .exe archives. \
-                    Password-protected and encrypted-header archives prompt once per \
-                    archive. The Unrar preferences control where output lands, what happens \
+                    Extract RAR, zip and 7z archives with ⌘U, by dropping them, or \
+                    automatically after a successful check (see Post-processing). Any \
+                    volume of a multi-part set works — extraction starts from the set's \
+                    first volume, including name.001 and name.7z.001 splits and \
+                    self-extracting RAR .exe archives. Password-protected and \
+                    encrypted-header RAR and zip archives prompt once per archive; \
+                    encrypted 7z archives cannot be extracted (ModernPAR says so and \
+                    leaves the archive untouched). The Unrar preferences control where output lands, what happens \
                     on name conflicts, and whether the archive segments are kept after a \
                     successful extraction. With "Move PAR files to the Trash after a \
                     successful repair or extraction" on (Settings ▸ Basic), a set's PAR \
@@ -84,12 +86,14 @@ public struct HelpView: View {
                     """
                     After a set verifies or repairs successfully, the first rule (top to \
                     bottom) whose file-name pattern matches a file in the set fires — one \
-                    rule per set. Rules extract with the built-in Unrar/Unzip engines, open \
-                    the matched file, or hand it to an application of your choice. Manage \
+                    rule per set. Rules extract with the built-in Unrar, Unzip and 7-Zip \
+                    engines, open the matched file, or hand it to an application of your choice. Manage \
                     rules in Settings ▸ Post-processing; the built-in Unrar rule (shown \
                     with a lock) is part of the app — always last, never removable, and \
                     never disabled. Trigger rules manually with Operation ▸ Apply Rule \
-                    when automatic post-processing is off.
+                    when automatic post-processing is off. The standard rules extract \
+                    .zip files, .7z files and the first volume of a split 7z \
+                    (name.7z.001) before the built-in Unrar rule.
                     """)
 
                 section(
@@ -151,7 +155,7 @@ public struct HelpView: View {
                     """
                     Right-click in Finder and look under Services at the bottom of the menu \
                     (also in Finder ▸ Services). "Verify or Extract with ModernPAR" appears \
-                    for .par2 and .par files, RAR and zip archives, and folders, and does \
+                    for .par2 and .par files, RAR, zip and 7z archives, and folders, and does \
                     exactly what opening them in ModernPAR does — selecting every volume \
                     of a set opens it once. "Create PAR2 Set with ModernPAR" appears for \
                     any selection and opens a build window with those files and folders \

@@ -175,10 +175,10 @@ enum LegacyFilenameDecoder {
 
     // MARK: - Path safety
 
-    /// Same hostile-path posture as `ZipExtractor.safeRelativePath` (single policy for every
+    /// Same hostile-path posture as `LibArchiveEngine.safeRelativePath` (single policy for every
     /// caller-controlled archive path) — nil refuses traversal/absolute/empty results.
     static func sanitizedRelativePath(_ decoded: String) -> String? {
-        ZipExtractor.safeRelativePath(decoded)
+        LibArchiveEngine.safeRelativePath(decoded)
     }
 
     /// First name not yet taken: `Photos` → `Photos 2` → … (extensions preserved, matching

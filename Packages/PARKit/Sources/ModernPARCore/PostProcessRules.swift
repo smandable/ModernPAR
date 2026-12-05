@@ -10,6 +10,8 @@ public struct PostProcessRule: Sendable, Equatable, Codable, Identifiable {
     public enum Action: Sendable, Equatable, Codable {
         case builtInUnrar
         case builtInUnzip
+        /// The built-in 7z extractor (system libarchive; v1.3).
+        case builtIn7z
         /// Open the matched file as if double-clicked in Finder (`PostProcess1`).
         case openInFinder
         /// Open the matched file with a chosen application (`PostProcess2`/`3`).
@@ -54,6 +56,8 @@ public struct PostProcessRules: Sendable, Equatable, Codable {
     /// equality across launches (a random UUID would differ per process).
     public static let builtInUnrarID = UUID(uuidString: "B0117177-0000-4000-8000-0000004E5241")!
     static let standardUnzipID = UUID(uuidString: "B0117177-0000-4000-8000-0000005A4950")!
+    static let standard7zID = UUID(uuidString: "B0117177-0000-4000-8000-000000377A00")!
+    static let standard7zSplitID = UUID(uuidString: "B0117177-0000-4000-8000-000000377A01")!
 
     /// The original's non-editable "Built-in Unrar" rule, always evaluated last.
     public static let builtInUnrarRule = PostProcessRule(
@@ -62,12 +66,38 @@ public struct PostProcessRules: Sendable, Equatable, Codable {
     /// Every rule in match order: user rules first, the pinned built-in Unrar rule last.
     public var allRules: [PostProcessRule] { rules + [Self.builtInUnrarRule] }
 
-    /// The default rule set: `.zip` → built-in Unzip (system libarchive) as the only user
-    /// rule, then the pinned Unrar rule. StuffIt is dropped (dead tech, doc-01 §4.1).
-    public static let standard = PostProcessRules(rules: [
+    /// The standard 7z rules (v1.3): single `.7z` files, and the first volume of a 7-Zip
+    /// split (`name.7z.001`) — one glob cannot match both without also matching unrelated
+    /// names. The extractor finds a split's other volumes itself.
+    static let standard7zRules = [
         PostProcessRule(
-            id: standardUnzipID, name: "Built-in Unzip", pattern: "*.zip", action: .builtInUnzip)
-    ])
+            id: standard7zID, name: "Built-in 7-Zip", pattern: "*.7z", action: .builtIn7z),
+        PostProcessRule(
+            id: standard7zSplitID, name: "Built-in 7-Zip (split)", pattern: "*.7z.001",
+            action: .builtIn7z),
+    ]
+
+    /// The default rule set: `.zip` → built-in Unzip and `.7z` → built-in 7-Zip (both the
+    /// system libarchive) as the user rules, then the pinned Unrar rule. StuffIt is dropped
+    /// (dead tech, doc-01 §4.1).
+    public static let standard = PostProcessRules(
+        rules: [
+            PostProcessRule(
+                id: standardUnzipID, name: "Built-in Unzip", pattern: "*.zip",
+                action: .builtInUnzip)
+        ] + standard7zRules)
+
+    /// A rule list saved before the 7z rules existed, with them added once: after the
+    /// standard Unzip rule when it is there, otherwise just before the pinned Unrar rule.
+    /// Rules already present (by id) are not added twice.
+    public func addingStandard7zRules() -> PostProcessRules {
+        let missing = Self.standard7zRules.filter { rule in !rules.contains { $0.id == rule.id } }
+        guard !missing.isEmpty else { return self }
+        var updated = rules
+        let index = updated.firstIndex { $0.id == Self.standardUnzipID }.map { $0 + 1 }
+        updated.insert(contentsOf: missing, at: index ?? updated.endIndex)
+        return PostProcessRules(rules: updated)
+    }
 
     /// Top-to-bottom over `allRules`, first match wins, ONE rule fires per set. Within a
     /// rule, the first matching filename (roster order) is the payload — for multi-volume

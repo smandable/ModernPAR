@@ -31,6 +31,8 @@ public final class AppModel {
     public var archiveExtractor: (any ArchiveExtractor)?
     /// The zip extractor (ZipExtractor via system libarchive; ROADMAP Phase 5).
     public var zipExtractor: (any ArchiveExtractor)?
+    /// The 7z extractor (SevenZipExtractor, the same libarchive engine; v1.3).
+    public var sevenZipExtractor: (any ArchiveExtractor)?
 
     /// The extractor for a post-processing rule's action (nil for the open actions, which
     /// never chain into an engine run).
@@ -38,6 +40,7 @@ public final class AppModel {
         switch action {
         case .builtInUnrar: return archiveExtractor
         case .builtInUnzip: return zipExtractor
+        case .builtIn7z: return sevenZipExtractor
         case .openInFinder, .openWithApp: return nil
         }
     }
@@ -46,6 +49,7 @@ public final class AppModel {
     public func extractor(forArchiveAt url: URL) -> (any ArchiveExtractor)? {
         if ArchiveFileTypes.isRARArchive(url) { return archiveExtractor }
         if ArchiveFileTypes.isZipArchive(url) { return zipExtractor }
+        if ArchiveFileTypes.is7zArchive(url) { return sevenZipExtractor }
         return nil
     }
 
@@ -84,6 +88,7 @@ public final class AppModel {
         par1Creator: (any Par2Creator)? = nil,
         archiveExtractor: (any ArchiveExtractor)? = nil,
         zipExtractor: (any ArchiveExtractor)? = nil,
+        sevenZipExtractor: (any ArchiveExtractor)? = nil,
         settings: Settings = Settings(),
         recents: RecentsStore = RecentsStore()
     ) {
@@ -92,6 +97,7 @@ public final class AppModel {
         self.par1Creator = par1Creator
         self.archiveExtractor = archiveExtractor
         self.zipExtractor = zipExtractor
+        self.sevenZipExtractor = sevenZipExtractor
         self.settings = settings
         self.recents = recents
     }

@@ -25,7 +25,7 @@ public enum FinderServiceRouting {
                 return "ModernPAR received no files from the selection."
             case .nothingToVerify:
                 return
-                    "None of the selected items is a PAR set, an SFV or MD5 checksum file, a RAR or zip archive, or a folder."
+                    "None of the selected items is a PAR set, an SFV or MD5 checksum file, a RAR, zip or 7z archive, or a folder."
             case .tooManyItems(let count):
                 return
                     "ModernPAR's Finder services take at most \(maxItems.formatted()) items at a time, and \(count.formatted()) were selected. Select fewer items, or select the folder that holds them."
@@ -34,10 +34,10 @@ public enum FinderServiceRouting {
     }
 
     /// "Verify or Extract with ModernPAR": the items Finder open-with would accept — folders,
-    /// PAR2/PAR1 files, SFV/MD5 checksum files and RAR/zip archives — each going down the
+    /// PAR2/PAR1 files, SFV/MD5 checksum files and RAR/zip/7z archives — each going down the
     /// open-with path. Other
     /// files in a mixed selection are left out. Several volumes of ONE set collapse to a
-    /// single item (the index `.par2`, the `.par`, the lowest RAR volume), so selecting a
+    /// single item (the index `.par2`, the `.par`, the lowest RAR or 7z volume), so selecting a
     /// whole set opens one window rather than one per volume; the engines find the rest of
     /// the set themselves. Order follows the selection.
     public static func verifyTargets(
@@ -145,6 +145,14 @@ public enum FinderServiceRouting {
         if ArchiveFileTypes.isZipArchive(url) {
             return "zip:" + url.standardizedFileURL.path
         }
+        // name.7z.NNN volumes group as one set; a plain .7z and a sniffed bare name.001
+        // stand alone. Checked before RAR, whose .001 sniff a 7z split never passes.
+        if ArchiveFileTypes.is7zArchive(url) {
+            if ext != "7z", (stem as NSString).pathExtension.lowercased() == "7z" {
+                return "7z:\(folder)/\(stem.lowercased())"
+            }
+            return "7z-other:" + url.standardizedFileURL.path
+        }
         if ArchiveFileTypes.isRARArchive(url) {
             // name.partN.rar → name; name.rar / name.rNN → name. Numeric splits (.001) and
             // SFX .exe stay on their own: only their first piece sniffs as RAR anyway.
@@ -173,8 +181,9 @@ public enum FinderServiceRouting {
     }
 
     /// The one item of a group that goes down the open path: the PAR2 index (else the volume
-    /// with the lowest exponent), the PAR1 `.par` (else the lowest `.pNN`), or the RAR file
-    /// that sorts first (`.rar` before `.r00`, `part1` before `part10`).
+    /// with the lowest exponent), the PAR1 `.par` (else the lowest `.pNN`), the RAR file
+    /// that sorts first (`.rar` before `.r00`, `part1` before `part10`), or the lowest 7z
+    /// volume (`.001`).
     private static func representative(of group: [URL]) -> URL? {
         guard group.count > 1 else { return group.first }
         return group.min { lhs, rhs in rank(lhs) < rank(rhs) }
@@ -201,6 +210,9 @@ public enum FinderServiceRouting {
             }
         }
         if ext == "par" || ext == "rar" { return Rank(tier: 0, number: 0, name: name) }
+        if ext.count == 3, ext.allSatisfy(\.isNumber) {
+            return Rank(tier: 1, number: Int(ext) ?? .max, name: name)
+        }
         return Rank(tier: 1, number: Int(ext.dropFirst()) ?? .max, name: name)
     }
 }

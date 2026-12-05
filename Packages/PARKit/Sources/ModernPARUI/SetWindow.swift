@@ -369,7 +369,7 @@ public struct SetWindow: View {
         return route?.mode == .extractArchive
     }
 
-    /// A user-initiated open (drop, Open button, Cmd-O window): archives (.rar/.zip) go to
+    /// A user-initiated open (drop, Open button, Cmd-O window): archives (.rar/.zip/.7z) go to
     /// the extraction flow; PAR files parse, then auto-verify — the MacPAR open → verify →
     /// repair loop.
     private func openUserInitiated(_ url: URL) {

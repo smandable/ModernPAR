@@ -44,7 +44,7 @@ public enum Acknowledgements {
             name: "libarchive",
             version: "system (headers 3.7.4)",
             licenseName: "BSD-2-Clause",
-            role: "Zip extraction via the macOS system libarchive. Never used for RAR.",
+            role: "Zip and 7z extraction via the macOS system libarchive. Never used for RAR.",
             licenseResource: "libarchive"),
         Component(
             name: "Sparkle",
