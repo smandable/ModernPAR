@@ -103,10 +103,12 @@ public struct HelpView: View {
                     Par 2 creation defaults, Unrar (destination, conflicts, segments, \
                     legacy file-name encodings), Post-processing rules, and Other \
                     (one-by-one vs simultaneous processing, and CPU cores). "Limit PAR2 \
-                    processing to N of the CPU cores" keeps the Mac responsive during a \
-                    long repair or create and can help when verifying from a slow or \
-                    network disk; it takes effect from the next run. PAR1 sets always use \
-                    a single core.
+                    processing to N of the CPU cores" caps the cores a PAR2 repair or \
+                    create uses to compute recovery data, which keeps the Mac responsive \
+                    during a long run; reading and checking files runs alongside, so a run \
+                    can use a little more. A verify reads at most two files at a time, or \
+                    one at a limit of 1, which can help on a slow or network disk. A change \
+                    applies to the next run that starts. PAR1 sets always use a single core.
                     """)
 
                 section(

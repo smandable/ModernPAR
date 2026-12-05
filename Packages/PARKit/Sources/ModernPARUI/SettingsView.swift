@@ -204,7 +204,7 @@ public struct SettingsView: View {
             Spacer(minLength: 0)
         }
         Text(
-            "Off uses every core. A limit keeps the Mac responsive during a long repair or create, and can help when verifying from a slow or network disk. It applies to PAR2 verify, repair and create from the next run on."
+            "Off uses every core. The limit caps the cores a PAR2 repair or create uses to compute recovery data, which keeps the Mac responsive during a long run; reading and checking files runs alongside, so a run can use a little more. A verify reads two files at a time, or one at a limit of 1, which can help on a slow or network disk. A change applies to the next run that starts."
         )
         .font(.caption)
         .foregroundStyle(.secondary)

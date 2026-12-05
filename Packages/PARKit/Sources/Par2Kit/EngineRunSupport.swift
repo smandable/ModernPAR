@@ -111,17 +111,37 @@ enum EngineRunSupport {
         return counts
     }
 
-    /// Says in the par output that the run is held to fewer cores, so a slower run is never
-    /// a mystery. Silent when the run uses every core (the default).
+    /// Which PAR2 run a thread-limit note is for.
+    enum LimitedRun { case verify, verifyAndRepair, create }
+
+    /// Says in the par output how the core limit shapes this run, so a slower run is never a
+    /// mystery. What turbo actually limits: `nthreads` sizes the recovery-math pool of a
+    /// repair or create; every verify pass reads at most two files at a time (`filethreads`),
+    /// one at a limit of 1. So a verify-only run at 2 or more is not affected and says
+    /// nothing. Silent when the run uses every core (the default).
     static func noteThreadLimit(
-        _ threads: UInt32, continuation: AsyncStream<EngineEvent>.Continuation
+        _ threads: UInt32, run: LimitedRun, continuation: AsyncStream<EngineEvent>.Continuation
     ) {
-        guard threads > 0 else { return }
         let cores = ProcessInfo.processInfo.activeProcessorCount
-        continuation.yield(
-            .logLine(
-                "Using \(threads) of the \(cores) CPU cores (Settings ▸ Other ▸ Limit PAR2 processing)."
-            ))
+        if let note = threadLimitNote(threads, run: run, cores: cores) {
+            continuation.yield(.logLine(note))
+        }
+    }
+
+    static func threadLimitNote(_ threads: UInt32, run: LimitedRun, cores: Int) -> String? {
+        guard threads > 0 else { return nil }
+        let source = "(Settings ▸ Other ▸ Limit PAR2 processing)"
+        switch run {
+        case .verify:
+            return threads == 1 ? "Reading one file at a time \(source)." : nil
+        case .verifyAndRepair:
+            let share = "\(threads) of the \(cores) CPU cores"
+            return threads == 1
+                ? "Reading one file at a time; a repair computes on \(share) \(source)."
+                : "A repair computes on \(share) \(source)."
+        case .create:
+            return "Computing recovery data on \(threads) of the \(cores) CPU cores \(source)."
+        }
     }
 
     /// Sandbox heads-up: with only a single-file grant the engine cannot read the sibling data
