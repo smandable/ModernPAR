@@ -112,9 +112,13 @@ class MTProgressMeter
     // if enough time has passed, print the current progress, and update the time record
     if (now - lastpoint >= PRINT_INTERVAL || newfraction == 1000)
     {
-      output_lock.lock();
-      sout << message << newfraction/10 << '.' << newfraction%10 << "%\r" << std::flush;
-      output_lock.unlock();
+      {
+        // MODERNPAR PATCH (see VENDORED.txt): a scoped lock, not lock()/unlock(). The flush
+        // can throw (ModernPAR cancels a run by throwing from the output stream), and a lock
+        // left held made the other file thread block forever on its next line.
+        std::lock_guard<std::mutex> lock(output_lock);
+        sout << message << newfraction/10 << '.' << newfraction%10 << "%\r" << std::flush;
+      }
       printed.store(now.time_since_epoch().count(), std::memory_order_relaxed);
       return true;
     }

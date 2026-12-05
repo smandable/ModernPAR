@@ -100,6 +100,14 @@ applied to 1.5.0 without conflicts.
    "wrong name" — so these patches keep the C ABI safe for any caller and cover a file that
    empties after that check. Regression tests: Tests/Par2KitTests/EmptyFileCreateTests.swift.
 
+7. src/progressmeter.h (new in 1.5.0) — MTProgressMeter::PrintFraction takes output_lock with
+   a scoped lock_guard instead of bare lock()/unlock() around its flush. Par2Shim cancels a run
+   by throwing from the output stream's sync(), so upstream's form left the lock held when the
+   throw came from a scan progress line; the other file thread then blocked forever on its next
+   line, the run never returned and the engine mutex stayed held. Regression test:
+   Tests/Par2KitTests/EnginePatchRegressionTests.swift
+   (cancellingDuringAParallelScanReturnsInsteadOfDeadlocking — reverting the patch hangs it).
+
 Success-path behavior is unchanged by all patches.
 
 SHIM-SIDE MITIGATION (not a patch to this tree; re-check it on every bump):
