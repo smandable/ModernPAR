@@ -1,4 +1,6 @@
+import AppKit
 import ModernPARCore
+import QuickLook
 import SwiftUI
 
 /// The file list: status icon, name, size, blocks-needed. SwiftUI `Table` at the PAR2 32 768-row
@@ -19,9 +21,19 @@ public struct FileTable: View {
     @AppStorage("FileTableColumns")
     private var columnCustomization: TableColumnCustomization<FileEntry>
 
-    public init(rows: [FileEntry], selection: Binding<Set<UUID>>) {
+    /// The folder the set's files live in; nil when there is none to reach (no set open, or
+    /// the window lists an archive's entries), which disables Show in Finder and Quick Look.
+    let setFolder: URL?
+    /// The file Quick Look is showing, and the files it can page through.
+    @State private var previewURL: URL?
+    @State private var previewItems: [URL] = []
+    /// Keeps the set's folder readable while the Quick Look panel is up.
+    @State private var previewAccess: SetFolderAccess?
+
+    public init(rows: [FileEntry], selection: Binding<Set<UUID>>, setFolder: URL? = nil) {
         self.rows = rows
         self._selection = selection
+        self.setFolder = setFolder
     }
 
     public var body: some View {
@@ -59,6 +71,56 @@ public struct FileTable: View {
             .width(min: 90, ideal: 100)
             .customizationID("blocksNeeded")
         }
+        // Right-click acts on the clicked row, or on the whole selection when the clicked
+        // row is part of it; a double-click shows the file in Finder.
+        .contextMenu(forSelectionType: UUID.self) { ids in
+            let targets = entries(displayed, ids)
+            if !targets.isEmpty {
+                let canOpen = MemberFileActions.canOpen(targets, setFolder: setFolder)
+                Button("Show in Finder") {
+                    MemberFileActions.reveal(targets, setFolder: setFolder)
+                }
+                .disabled(!canOpen)
+                Button("Quick Look") { showQuickLook(targets) }
+                    .disabled(!canOpen)
+                Divider()
+                Button(targets.count == 1 ? "Copy Name" : "Copy Names") {
+                    MemberFileActions.copyNames(targets)
+                }
+            }
+        } primaryAction: { ids in
+            MemberFileActions.reveal(entries(displayed, ids), setFolder: setFolder)
+        }
+        // Space toggles Quick Look, as in Finder.
+        .onKeyPress(.space) {
+            guard previewURL != nil || canOpenSelection(displayed) else { return .ignored }
+            toggleQuickLook(displayed)
+            return .handled
+        }
+        .quickLookPreview($previewURL, in: previewItems)
+        .onChange(of: previewURL) { _, url in
+            if url == nil { endPreviewAccess() }
+        }
+        .onChange(of: selection) { _, _ in
+            // Like Finder: while the panel is up, it follows the selection.
+            guard previewURL != nil else { return }
+            let selected = entries(displayed, selection)
+            if MemberFileActions.canOpen(selected, setFolder: setFolder) {
+                showQuickLook(selected)
+            }
+        }
+        .onDisappear { endPreviewAccess() }
+        .focusedSceneValue(
+            \.fileRowActions,
+            FileRowActions(
+                revealSelection: canOpenSelection(displayed)
+                    ? {
+                        MemberFileActions.reveal(
+                            entries(displayed, selection), setFolder: setFolder)
+                    } : nil,
+                toggleQuickLook: previewURL != nil || canOpenSelection(displayed)
+                    ? { toggleQuickLook(displayed) } : nil)
+        )
         // Edit ▸ Copy (⌘C) on a focused table copies the selected file names — the
         // original's "Copy selected file names to clipboard" (v3.7; doc-01 §7.1).
         // In display order, so a paste matches what the list shows.
@@ -73,6 +135,66 @@ public struct FileTable: View {
             }
         }
     }
+
+    /// The rows with these ids, in display order.
+    private func entries(_ displayed: SortedRows, _ ids: Set<UUID>) -> [FileEntry] {
+        guard !ids.isEmpty else { return [] }
+        return displayed.filter { ids.contains($0.id) }
+    }
+
+    /// Runs on every redraw (it feeds the File menu), so it stops at the first openable
+    /// selected row instead of collecting the selection.
+    private func canOpenSelection(_ displayed: SortedRows) -> Bool {
+        guard setFolder != nil, !selection.isEmpty else { return false }
+        return displayed.contains {
+            !$0.status.isMissingFromDisk && selection.contains($0.id)
+        }
+    }
+
+    private func toggleQuickLook(_ displayed: SortedRows) {
+        if previewURL != nil {
+            previewURL = nil
+        } else {
+            showQuickLook(entries(displayed, selection))
+        }
+    }
+
+    /// Opens (or retargets) the Quick Look panel on the files that are there to read. With
+    /// none — all missing, or the folder grant gone — it beeps instead of showing an empty
+    /// panel.
+    private func showQuickLook(_ targets: [FileEntry]) {
+        guard let setFolder else {
+            NSSound.beep()
+            return
+        }
+        let access = SetFolderAccess(folder: setFolder)
+        let urls = MemberFileActions.urls(of: targets, in: setFolder, readable: true)
+        guard let first = urls.first else {
+            access.end()
+            NSSound.beep()
+            return
+        }
+        previewAccess?.end()
+        previewAccess = access
+        previewItems = urls
+        previewURL = first
+    }
+
+    private func endPreviewAccess() {
+        previewAccess?.end()
+        previewAccess = nil
+    }
+}
+
+/// Reaches the focused window's file list from the File menu: Show in Finder and Quick Look
+/// on the selection. A nil action means the item is unavailable right now.
+public struct FileRowActions {
+    public let revealSelection: (() -> Void)?
+    public let toggleQuickLook: (() -> Void)?
+    public init(revealSelection: (() -> Void)?, toggleQuickLook: (() -> Void)?) {
+        self.revealSelection = revealSelection
+        self.toggleQuickLook = toggleQuickLook
+    }
 }
 
 /// Reaches the focused window's file table from the Edit menu (Select All Non-OK).
@@ -85,4 +207,5 @@ public struct FileTableActions {
 
 extension FocusedValues {
     @Entry public var fileTableActions: FileTableActions?
+    @Entry public var fileRowActions: FileRowActions?
 }
