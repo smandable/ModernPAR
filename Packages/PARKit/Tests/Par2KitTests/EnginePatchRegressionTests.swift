@@ -19,9 +19,14 @@ struct EnginePatchRegressionTests {
         private var storage: [String] = []
         private var cancelled = false
         private let cancelWhen: (@Sendable (String) -> Bool)?
+        private let onLine: (@Sendable (String) -> Void)?
 
-        init(cancelWhen: (@Sendable (String) -> Bool)? = nil) {
+        init(
+            cancelWhen: (@Sendable (String) -> Bool)? = nil,
+            onLine: (@Sendable (String) -> Void)? = nil
+        ) {
             self.cancelWhen = cancelWhen
+            self.onLine = onLine
         }
 
         func append(_ line: String) {
@@ -29,6 +34,7 @@ struct EnginePatchRegressionTests {
             storage.append(line)
             if let cancelWhen, cancelWhen(line) { cancelled = true }
             lock.unlock()
+            onLine?(line)
         }
         var isCancelled: Bool {
             lock.lock()
@@ -196,12 +202,59 @@ struct EnginePatchRegressionTests {
 
     // MARK: - Two set members that name the same file
 
+    /// A FIFO standing in for a set file: the engine's open of it blocks until `release()`
+    /// opens the write end, which holds a file thread inside the window between "is this file
+    /// already used?" and claiming it. Released, every blocked reader sees an empty file.
+    final class FifoGate: @unchecked Sendable {
+        let url: URL
+        private let lock = NSLock()
+        private var finished = false
+
+        init(_ url: URL) throws {
+            self.url = url
+            guard mkfifo(url.path, 0o644) == 0 else { throw CocoaError(.fileWriteUnknown) }
+        }
+
+        /// Opens and closes the write end once if any reader is waiting; true if one was.
+        @discardableResult func release() -> Bool {
+            let fd = open(url.path, O_WRONLY | O_NONBLOCK)
+            guard fd >= 0 else { return false }
+            close(fd)
+            return true
+        }
+
+        /// Keeps releasing waiting readers from `delay` on until `finish()`. The delay only
+        /// decides how long a reader may wait; no outcome a test checks depends on it.
+        func releaseContinually(after delay: Duration) {
+            Thread.detachNewThread { [self] in
+                Thread.sleep(forTimeInterval: Double(delay.components.seconds))
+                while !isFinished {
+                    release()
+                    Thread.sleep(forTimeInterval: 0.01)
+                }
+            }
+        }
+
+        func finish() {
+            lock.lock()
+            finished = true
+            lock.unlock()
+        }
+
+        private var isFinished: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return finished
+        }
+    }
+
     @Test func twoMembersNamingOneFileAreReportedAsADuplicateEveryTime() throws {
         // Two FileDesc packets with different IDs but the same name make two set members
         // whose target is one file. The duplicate check and the claim on the file were taken
-        // under separate holds of one lock, so both file threads could pass the check and
-        // verify the same file into two members. Sequential runs always reported the second
-        // as a duplicate; parallel ones must do the same.
+        // under separate holds of one lock, around the file's open, so both file threads could
+        // pass the check and verify one file into two members. Here the shared target is a
+        // FIFO, so whichever thread opens it first waits there: the other must already see
+        // the name as taken. (Unpatched, both wait in the open and no duplicate is reported.)
         let dir = try scratchDirectory("dup-name")
         defer { try? FileManager.default.removeItem(at: dir) }
         let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
@@ -213,13 +266,37 @@ struct EnginePatchRegressionTests {
             body.replaceSubrange(56..<61, with: Data("a.bin".utf8))
             return [Par2Surgery.Packet(type: packet.type, body: body)]
         }
-        try FileManager.default.removeItem(at: set.files[1])
-        for _ in 0..<20 {
-            let controller = Controller()
-            #expect(runShim(anchor: set.par, repair: false, controller: controller) != nil)
-            let duplicates = controller.lines.filter { $0.hasSuffix("a.bin is a duplicate.") }
-            #expect(duplicates.count == 1, "\(controller.lines)")
-        }
+        for file in set.files { try FileManager.default.removeItem(at: file) }
+        let gate = try FifoGate(set.files[0])
+        defer { gate.finish() }
+        let controller = Controller(onLine: { line in
+            if line.hasSuffix("a.bin is a duplicate.") { gate.release() }
+        })
+        // Only for the unpatched engine, which never reports the duplicate.
+        gate.releaseContinually(after: .seconds(5))
+        #expect(runShim(anchor: set.par, repair: false, threads: 2, controller: controller) != nil)
+        let duplicates = controller.lines.filter { $0.hasSuffix("a.bin is a duplicate.") }
+        #expect(duplicates.count == 1, "\(controller.lines)")
+    }
+
+    @Test func anExtraFileListedTwiceIsScannedOnce() throws {
+        // The extra-file scan had the same split check and claim. Both entries name one FIFO;
+        // a thread that gets past the check waits in its open until the gate releases it, so
+        // unpatched, both entries are scanned and the file is reported twice.
+        let dir = try scratchDirectory("dup-extra")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let set = try makeSet(in: dir, files: [("a.bin", 40_000)])
+        try FileManager.default.removeItem(at: set.files[0])
+        let gate = try FifoGate(dir.appendingPathComponent("extra.bin"))
+        defer { gate.finish() }
+        gate.releaseContinually(after: .seconds(2))
+        let controller = Controller()
+        #expect(
+            runShim(
+                anchor: set.par, extraFiles: [gate.url, gate.url], repair: false, threads: 2,
+                controller: controller) != nil)
+        let reports = controller.lines.filter { $0.hasPrefix("File: \"extra.bin\"") }
+        #expect(reports.count == 1, "\(controller.lines)")
     }
 
     // MARK: - ".par2" in a folder name
