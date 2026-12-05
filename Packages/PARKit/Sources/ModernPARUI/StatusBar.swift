@@ -72,7 +72,16 @@ public struct StatusBar: View {
         .onChange(of: docStatus) { observe() }
         .onChange(of: retryingPassword) { observe() }
         .onChange(of: outcomeSequence) { observe() }
-        .onDisappear { presence.isShown = false }
+        .onDisappear {
+            presence.isShown = false
+            // A window that closes itself on its outcome (closing after automatic
+            // post-processing) goes while the run is still winding down: say it now.
+            if let text = announcer.leaving(
+                docStatus, isBusy: isBusy, retryingPassword: retryingPassword)
+            {
+                AccessibilityNotification.Announcement(text).post()
+            }
+        }
     }
 
     private func observe() {
@@ -124,6 +133,19 @@ struct OutcomeAnnouncer {
         }
         guard !isBusy, status.isRunOutcome, !retryingPassword else { return nil }
         guard wasBusy || status != lastStatus || wasRetrying || sequence != lastSequence
+        else { return nil }
+        return status.spokenLabel
+    }
+
+    /// The words to announce as the status bar goes away, or nil: an outcome that arrived
+    /// while the run was still winding down and was never announced, because the window
+    /// closed on it. Not a cancel (closing a busy window cancels it) and not a failure the
+    /// window was about to retry.
+    ///
+    /// `status`, `isBusy` and `retryingPassword` are the status bar's values as it goes: the
+    /// window may close before its change observers ever saw the last ones.
+    func leaving(_ status: DocStatus, isBusy: Bool, retryingPassword: Bool = false) -> String? {
+        guard isBusy || wasBusy, status.isRunOutcome, status != .cancelled, !retryingPassword
         else { return nil }
         return status.spokenLabel
     }
