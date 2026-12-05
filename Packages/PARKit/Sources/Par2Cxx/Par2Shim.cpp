@@ -168,6 +168,17 @@ std::string resolveBasePath(const char *base_path, const std::string &parfilenam
     return basepath;
 }
 
+/* turbo hashes up to _FILE_THREADS files at once on top of its `nthreads` compute threads.
+ * A caller that limits the run to fewer cores than that (the "Limit PAR2 processing to N
+ * CPU cores" preference) gets the file threads capped too, so a one-core run reads one file
+ * at a time. 0 = automatic: the CLI's defaults for both. */
+u32 fileThreadsFor(unsigned threads) {
+    if (threads == 0 || threads >= _FILE_THREADS) {
+        return _FILE_THREADS;
+    }
+    return static_cast<u32>(threads);
+}
+
 }  // namespace
 
 extern "C" const char *par2shim_version(void) {
@@ -214,7 +225,7 @@ extern "C" Par2ShimResult par2shim_repair(
                 memory_limit_bytes != 0 ? memory_limit_bytes : defaultMemoryLimit(),
                 basepath,
                 /* nthreads: */ threads, /* 0 = automatic, same as the CLI default */
-                /* filethreads: */ _FILE_THREADS,
+                /* filethreads: */ fileThreadsFor(threads),
                 parfilename,
                 extrafiles,
                 /* dorepair: */ dorepair != 0,
@@ -282,7 +293,7 @@ extern "C" Par2ShimResult par2shim_create(
                 memory_limit_bytes != 0 ? memory_limit_bytes : defaultMemoryLimit(),
                 basepath,
                 /* nthreads: */ threads,
-                /* filethreads: */ _FILE_THREADS,
+                /* filethreads: */ fileThreadsFor(threads),
                 parfilename,
                 extrafiles,
                 block_size,

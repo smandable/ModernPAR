@@ -17,18 +17,41 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
     /// Engine-level master switch ANDed with `route.autoRepair`. Verify-only callers (e.g.
     /// restored windows, where auto-repair must not fire without consent) use the route flag.
     private let repairsAutomatically: Bool
-    /// Engine thread count; 0 = automatic (turbo's default). Wired to the "limit CPU cores"
-    /// preference in Phase 7. Read by the create path (`EmbeddedCreate`).
-    let threadCount: UInt32
+    /// The "Limit PAR2 processing to N CPU cores" preference (0 = all cores, turbo's
+    /// default). Read when each run STARTS — verify, repair and create alike — so a change
+    /// in Settings applies to the next run without rebuilding the engine.
+    let threadLimit: EngineThreadLimit
+    /// Test seam: told the operation and the exact thread count of every shim call, just
+    /// before it is made.
+    let shimCallObserver: (@Sendable (ShimCall) -> Void)?
 
-    public init(repairsAutomatically: Bool = true, threadCount: UInt32 = 0) {
+    /// A fixed thread count (0 = all cores).
+    public convenience init(repairsAutomatically: Bool = true, threadCount: UInt32 = 0) {
+        self.init(
+            repairsAutomatically: repairsAutomatically,
+            threadLimit: EngineThreadLimit(threadCount: threadCount))
+    }
+
+    /// The thread count follows `threadLimit` (the app passes `Settings.threadLimit`).
+    public convenience init(repairsAutomatically: Bool = true, threadLimit: EngineThreadLimit) {
+        self.init(
+            repairsAutomatically: repairsAutomatically, threadLimit: threadLimit,
+            shimCallObserver: nil)
+    }
+
+    init(
+        repairsAutomatically: Bool, threadLimit: EngineThreadLimit,
+        shimCallObserver: (@Sendable (ShimCall) -> Void)?
+    ) {
         self.repairsAutomatically = repairsAutomatically
-        self.threadCount = threadCount
+        self.threadLimit = threadLimit
+        self.shimCallObserver = shimCallObserver
     }
 
     public func run(_ route: SessionRoute) -> AsyncStream<EngineEvent> {
         let repairs = repairsAutomatically && route.autoRepair
-        let threads = threadCount
+        let threads = threadLimit.threadCount
+        let observer = shimCallObserver
         return AsyncStream { continuation in
             let token = CancelToken()
             continuation.onTermination = { _ in token.cancel() }
@@ -39,7 +62,7 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
                 EngineDrainRegistry.shared.enter()
                 defer { EngineDrainRegistry.shared.leave() }
                 Self.execute(
-                    route: route, repairs: repairs, threads: threads,
+                    route: route, repairs: repairs, threads: threads, observer: observer,
                     token: token, continuation: continuation)
                 continuation.finish()
             }
@@ -52,6 +75,7 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
         route: SessionRoute,
         repairs: Bool,
         threads: UInt32,
+        observer: (@Sendable (ShimCall) -> Void)?,
         token: CancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) {
@@ -74,6 +98,7 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
             return
         }
         continuation.yield(.docStatusChanged(.checking))
+        EngineRunSupport.noteThreadLimit(threads, continuation: continuation)
         EngineRunSupport.warnIfFolderUnreadable(
             route: route, anchor: anchor, continuation: continuation)
 
@@ -82,6 +107,7 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
                 fileIDsByName: roster.fileIDsByName, blockCounts: roster.blockCounts,
                 nonRecoveryIDs: roster.nonRecoveryIDs, repairsAutomatically: repairs),
             continuation: continuation)
+        observer?(ShimCall(operation: repairs ? .repair : .verify, threads: threads))
         let result = Self.shimRepair(
             anchor: anchor, repair: repairs, threads: threads, token: token, bridge: bridge,
             targetNames: roster.targetNames)
@@ -129,6 +155,13 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
             )
         }
     }
+}
+
+/// One call into the turbo shim, as the test seam sees it.
+struct ShimCall: Sendable, Equatable {
+    enum Operation: Sendable, Equatable { case verify, repair, create }
+    let operation: Operation
+    let threads: UInt32
 }
 
 /// Set by `onTermination`, polled by the shim on engine threads.

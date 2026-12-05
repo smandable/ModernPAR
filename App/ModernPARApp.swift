@@ -19,11 +19,17 @@ struct ModernPARApp: App {
     @State private var model = AppModel(
         // One injected engine, routed by anchor form: PAR2 → embedded turbo, PAR1 → the
         // native Swift engine (Phase 8 — no Intel binary anywhere).
-        par2Engine: EngineRouter(par2: EmbeddedEngine(), par1: Par1Engine()),
-        par2Creator: EmbeddedEngine(),
+        par2Engine: EngineRouter(
+            par2: EmbeddedEngine(threadLimit: Self.par2ThreadLimit), par1: Par1Engine()),
+        par2Creator: EmbeddedEngine(threadLimit: Self.par2ThreadLimit),
         par1Creator: Par1CreateEngine(),
         archiveExtractor: RARExtractor(),
-        zipExtractor: ZipExtractor())
+        zipExtractor: ZipExtractor(),
+        settings: Settings(threadLimit: Self.par2ThreadLimit))
+
+    /// The CPU-core preference as the PAR2 engines read it: Settings writes it, every PAR2
+    /// verify, repair and create reads it when the run starts.
+    private static let par2ThreadLimit = EngineThreadLimit()
 
     /// Sparkle scaffolding — inert (controller nil, menu item disabled) until SUFeedURL +
     /// SUPublicEDKey are fully configured in Info.plist. (ROADMAP Phase 9)

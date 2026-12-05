@@ -193,14 +193,54 @@ public final class Settings {
     public var lastWindowHeight: Double {
         didSet { defaults.set(lastWindowHeight, forKey: Keys.lastWindowHeight) }
     }
-    /// "Limit CPU cores" preference → par2 `-t<n>`. `nil` means use all cores. [later] —
-    /// not surfaced in the UI yet, so not persisted.
-    public var cpuCoreLimit: Int?
+    /// "Limit PAR2 processing to N of the M CPU cores" (the original's Other-tab preference,
+    /// default = all cores) → turbo's `-t<n>` for every PAR2 verify, repair and create. Off =
+    /// all cores. The native PAR1 engines are single-threaded, so the limit does not apply to
+    /// them. Each change is published to `threadLimit`, which the engines read when a run
+    /// starts.
+    public var limitsCPUCores: Bool {
+        didSet {
+            defaults.set(limitsCPUCores, forKey: Keys.limitCPUCores)
+            publishThreadLimit()
+        }
+    }
+    /// The N in "N of the M cores", kept within 1…`machineCoreCount`. A stored value above
+    /// this Mac's core count (preferences carried over from a bigger Mac) reads as the core
+    /// count; it is not written back until the user changes it.
+    public var cpuCoreLimit: Int {
+        didSet {
+            let clamped = cpuCoreLimit.clamped(to: 1...machineCoreCount)
+            if cpuCoreLimit != clamped { cpuCoreLimit = clamped }
+            defaults.set(cpuCoreLimit, forKey: Keys.cpuCoreLimit)
+            publishThreadLimit()
+        }
+    }
+    /// The M: cores macOS makes available to the app.
+    public let machineCoreCount: Int
+    /// What the next PAR2 engine run passes to turbo: 0 = all cores.
+    public var par2ThreadCount: UInt32 {
+        limitsCPUCores ? UInt32(cpuCoreLimit.clamped(to: 1...machineCoreCount)) : 0
+    }
+    /// Shared with the PAR2 engines (they are built before the model, at launch).
+    @ObservationIgnored public let threadLimit: EngineThreadLimit
+
+    private func publishThreadLimit() {
+        threadLimit.set(threadCount: par2ThreadCount)
+    }
 
     // MARK: - Init / keys
 
-    public init(defaults: UserDefaults = .standard) {
+    /// `threadLimit` is the box the PAR2 engines read their thread count from; Settings
+    /// keeps it in step with the CPU-core preference. `machineCoreCount` is injectable for
+    /// tests.
+    public init(
+        defaults: UserDefaults = .standard,
+        threadLimit: EngineThreadLimit = EngineThreadLimit(),
+        machineCoreCount: Int = ProcessInfo.processInfo.activeProcessorCount
+    ) {
         self.defaults = defaults
+        self.threadLimit = threadLimit
+        self.machineCoreCount = max(1, machineCoreCount)
         // One-time migration: Phase 4 stored keep-broken under its own key before the
         // doc-01 §5 mapping landed.
         if defaults.object(forKey: Keys.keepBrokenFiles) == nil,
@@ -261,6 +301,11 @@ public final class Settings {
         showParOutput = Self.bool(Keys.showParOutput, default: true, in: defaults)
         lastWindowWidth = defaults.double(forKey: Keys.lastWindowWidth)
         lastWindowHeight = defaults.double(forKey: Keys.lastWindowHeight)
+        limitsCPUCores = Self.bool(Keys.limitCPUCores, default: false, in: defaults)
+        cpuCoreLimit = Self.int(
+            Keys.cpuCoreLimit, default: max(1, self.machineCoreCount / 2), in: defaults
+        ).clamped(to: 1...self.machineCoreCount)
+        publishThreadLimit()
     }
 
     /// The original MacPAR deLuxe defaults keys (doc-01 §5), plus ModernPAR's own where the
@@ -293,6 +338,8 @@ public final class Settings {
         public static let showParOutput = "ShowParOutput"
         public static let lastWindowWidth = "ParWindowWidth"
         public static let lastWindowHeight = "ParWindowHeight"
+        public static let limitCPUCores = "LimitCPUCores"
+        public static let cpuCoreLimit = "CPUCoreLimit"
     }
 
     private static func bool(_ key: String, default value: Bool, in defaults: UserDefaults)
