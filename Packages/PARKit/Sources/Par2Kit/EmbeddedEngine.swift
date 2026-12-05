@@ -50,7 +50,7 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
 
     public func run(_ route: SessionRoute) -> AsyncStream<EngineEvent> {
         let repairs = repairsAutomatically && route.autoRepair
-        let threads = threadLimit.threadCount
+        let limit = threadLimit
         let observer = shimCallObserver
         return AsyncStream { continuation in
             let token = CancelToken()
@@ -61,8 +61,10 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
                 // Quit gating: a cancelled run owns its files until it unwinds.
                 EngineDrainRegistry.shared.enter()
                 defer { EngineDrainRegistry.shared.leave() }
+                // The limit is read here, when the run starts (a run queued behind another
+                // window's follows a Settings change made while it waited).
                 Self.execute(
-                    route: route, repairs: repairs, threads: threads, observer: observer,
+                    route: route, repairs: repairs, threads: limit.threadCount, observer: observer,
                     token: token, continuation: continuation)
                 continuation.finish()
             }
@@ -98,7 +100,8 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
             return
         }
         continuation.yield(.docStatusChanged(.checking))
-        EngineRunSupport.noteThreadLimit(threads, continuation: continuation)
+        EngineRunSupport.noteThreadLimit(
+            threads, run: repairs ? .verifyAndRepair : .verify, continuation: continuation)
         EngineRunSupport.warnIfFolderUnreadable(
             route: route, anchor: anchor, continuation: continuation)
 

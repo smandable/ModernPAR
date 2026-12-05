@@ -5,8 +5,8 @@ import Testing
 @testable import Par2Kit
 
 /// The "Limit PAR2 processing to N CPU cores" preference reaches turbo for all three PAR2
-/// operations, is read when each run starts (one engine, built once, follows the setting),
-/// and a limited run still produces the right result.
+/// operations, is read when each run starts — not when it is queued — (one engine, built
+/// once, follows the setting), and a limited run still produces the right result.
 struct CPUCoreLimitTests {
 
     /// Records every shim call the engine makes.
@@ -109,10 +109,11 @@ struct CPUCoreLimitTests {
                 ShimCall(operation: .repair, threads: 3),
                 ShimCall(operation: .create, threads: 3),
             ])
-        // Each limited run says so in the par output.
-        for events in [verify, repair, create] {
-            #expect(logLines(events).contains { $0.hasPrefix("Using 3 of the ") })
-        }
+        // The par output says what the limit does to each run: nothing for a verify at 2 or
+        // more (turbo reads two files at a time regardless), the compute pool otherwise.
+        #expect(!logLines(verify).contains { $0.contains("Limit PAR2 processing") })
+        #expect(logLines(repair).contains { $0.hasPrefix("A repair computes on 3 of the ") })
+        #expect(logLines(create).contains { $0.hasPrefix("Computing recovery data on 3 of the ") })
     }
 
     @Test func aChangeAppliesToTheNextRunOfTheSameEngine() async throws {
@@ -133,8 +134,58 @@ struct CPUCoreLimitTests {
         #expect(calls.all.map(\.threads) == [0, 1, 0])
         #expect(reached(.allFilesOK, in: oneCore))
         // No limit, no note: the default run's output is unchanged.
-        #expect(!logLines(unlimited).contains { $0.hasPrefix("Using ") })
-        #expect(logLines(oneCore).contains { $0.hasPrefix("Using 1 of the ") })
+        #expect(!logLines(unlimited).contains { $0.contains("Limit PAR2 processing") })
+        #expect(logLines(oneCore).contains { $0.hasPrefix("Reading one file at a time") })
+    }
+
+    @Test func aRunQueuedBehindAnotherReadsTheLimitWhenItStarts() async throws {
+        let dir = try stageFixture()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let limit = EngineThreadLimit(threadCount: 4)
+        let calls = ShimCalls()
+        let engine = EmbeddedEngine(
+            repairsAutomatically: false, threadLimit: limit,
+            shimCallObserver: { calls.record($0) })
+
+        // Another window's run holds the engine queue while this one is requested.
+        let release = DispatchSemaphore(value: 0)
+        EngineRunSupport.serialQueue.async { release.wait() }
+        let verify = engine.run(try route(in: dir))
+        let parFile = dir.appendingPathComponent("queued.par2")
+        let create = engine.create(
+            CreateRequest(
+                parFile: parFile, files: [dir.appendingPathComponent("file-a.bin")],
+                options: CreateOptions(), folderBookmark: try? ScopedAccess.bookmark(for: dir)))
+        // Settings changes while both wait.
+        limit.set(threadCount: 1)
+        release.signal()
+        _ = await collect(verify)
+        _ = await collect(create)
+
+        #expect(
+            calls.all == [
+                ShimCall(operation: .verify, threads: 1), ShimCall(operation: .create, threads: 1),
+            ])
+    }
+
+    @Test func theParOutputNoteSaysWhatTheLimitChanges() {
+        let note = EngineRunSupport.threadLimitNote
+        // Every core: no note for any run.
+        for run in [EngineRunSupport.LimitedRun.verify, .verifyAndRepair, .create] {
+            #expect(note(0, run, 10) == nil)
+        }
+        let source = " (Settings ▸ Other ▸ Limit PAR2 processing)."
+        // A verify reads two files at a time unless the limit is 1.
+        #expect(note(1, .verify, 10) == "Reading one file at a time" + source)
+        #expect(note(2, .verify, 10) == nil)
+        #expect(note(8, .verify, 10) == nil)
+        #expect(
+            note(4, .verifyAndRepair, 10) == "A repair computes on 4 of the 10 CPU cores" + source)
+        #expect(
+            note(1, .verifyAndRepair, 10)
+                == "Reading one file at a time; a repair computes on 1 of the 10 CPU cores"
+                + source)
+        #expect(note(2, .create, 10) == "Computing recovery data on 2 of the 10 CPU cores" + source)
     }
 
     @Test func theHelperEnginePassesTheLimitAsTurboFlags() {

@@ -195,7 +195,8 @@ public final class Settings {
     }
     /// "Limit PAR2 processing to N of the M CPU cores" (the original's Other-tab preference,
     /// default = all cores) → turbo's `-t<n>` for every PAR2 verify, repair and create. Off =
-    /// all cores. The native PAR1 engines are single-threaded, so the limit does not apply to
+    /// all cores. Turbo uses it to size the recovery-math pool of a repair or create; a verify
+    /// reads at most two files at a time, and one only at a limit of 1. The native PAR1 engines are single-threaded, so the limit does not apply to
     /// them. Each change is published to `threadLimit`, which the engines read when a run
     /// starts.
     public var limitsCPUCores: Bool {

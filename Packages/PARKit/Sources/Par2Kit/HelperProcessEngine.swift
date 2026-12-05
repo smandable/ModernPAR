@@ -31,7 +31,7 @@ public final class HelperProcessEngine: PAR2Engine, Sendable {
 
     public func run(_ route: SessionRoute) -> AsyncStream<EngineEvent> {
         let repairs = repairsAutomatically && route.autoRepair
-        let threads = threadLimit.threadCount
+        let limit = threadLimit
         let helper = helperURL
         return AsyncStream { continuation in
             let box = ProcessBox()
@@ -39,8 +39,9 @@ public final class HelperProcessEngine: PAR2Engine, Sendable {
             // Straight onto the serial queue — wrapping in Task.detached + queue.sync would
             // pin a width-limited Swift Concurrency pool thread for the whole run.
             EngineRunSupport.serialQueue.async {
+                // Read when the run starts, not when it was queued.
                 Self.execute(
-                    route: route, helper: helper, repairs: repairs, threads: threads,
+                    route: route, helper: helper, repairs: repairs, threads: limit.threadCount,
                     box: box, continuation: continuation)
                 continuation.finish()
             }
@@ -88,7 +89,8 @@ public final class HelperProcessEngine: PAR2Engine, Sendable {
             return
         }
         continuation.yield(.docStatusChanged(.checking))
-        EngineRunSupport.noteThreadLimit(threads, continuation: continuation)
+        EngineRunSupport.noteThreadLimit(
+            threads, run: repairs ? .verifyAndRepair : .verify, continuation: continuation)
         EngineRunSupport.warnIfFolderUnreadable(
             route: route, anchor: anchor, continuation: continuation)
 

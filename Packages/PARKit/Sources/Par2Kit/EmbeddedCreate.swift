@@ -8,7 +8,7 @@ import Par2Cxx
 /// the same machinery as verify. (ARCHITECTURE.md §6; ROADMAP Phase 6)
 extension EmbeddedEngine: Par2Creator {
     public func create(_ request: CreateRequest) -> AsyncStream<EngineEvent> {
-        let threads = threadLimit.threadCount
+        let limit = threadLimit
         let observer = shimCallObserver
         return AsyncStream { continuation in
             let token = CancelToken()
@@ -16,8 +16,10 @@ extension EmbeddedEngine: Par2Creator {
             EngineRunSupport.serialQueue.async {
                 EngineDrainRegistry.shared.enter()
                 defer { EngineDrainRegistry.shared.leave() }
+                // Read when the run starts, not when it was queued.
                 Self.runCreate(
-                    request: request, threads: threads, observer: observer, token: token,
+                    request: request, threads: limit.threadCount, observer: observer,
+                    token: token,
                     continuation: continuation)
                 continuation.finish()
             }
@@ -104,7 +106,7 @@ extension EmbeddedEngine: Par2Creator {
         // the run had written it — that deleted the existing set.
         let preexisting = existingOutputNames(for: request)
 
-        EngineRunSupport.noteThreadLimit(threads, continuation: continuation)
+        EngineRunSupport.noteThreadLimit(threads, run: .create, continuation: continuation)
         let bridge = CreateBridge(continuation: continuation)
         observer?(ShimCall(operation: .create, threads: threads))
         let result = shimCreate(
