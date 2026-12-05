@@ -105,6 +105,20 @@ struct SevenZipExtractorTests {
         events.compactMap { if case .logLine(let line) = $0 { line } else { nil } }
     }
 
+    /// Every file row in list order with its last status (rows can share a name).
+    private func rowStatuses(_ events: [EngineEvent]) -> [(name: String, status: FileStatus)] {
+        var rows: [FileEntry] = []
+        var last: [UUID: FileStatus] = [:]
+        for event in events {
+            switch event {
+            case .filesDiscovered(let found): rows += found
+            case .fileStatusChanged(let id, let status): last[id] = status
+            default: break
+            }
+        }
+        return rows.map { ($0.name, last[$0.id] ?? $0.status) }
+    }
+
     private func contents(of folder: URL) -> Set<String> {
         let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
         return Set(names.map { $0.precomposedStringWithCanonicalMapping })
@@ -405,6 +419,20 @@ struct SevenZipExtractorTests {
             try String(contentsOf: out.appendingPathComponent("after.txt"), encoding: .utf8)
                 == "after\n")
         #expect(logs(events).contains { $0.contains("not valid Unicode") })
+    }
+
+    /// The unreadable name is entry 2 and a real file is called "entry 2": the skip must not
+    /// land on that file's row, which was delivered.
+    @Test func anUnnamedEntryNeverMarksAnotherRow() async throws {
+        let (events, folder) = try await runFixture("unnamed-collision.7z")
+        let result = try #require(summary(events), "got \(String(describing: finalResult(events)))")
+        #expect(!result.payloadFullyDelivered)
+        let out = folder.appendingPathComponent("unnamed-collision")
+        #expect(contents(of: out) == ["entry 2", "after.txt"])
+        let statuses = rowStatuses(events)
+        #expect(statuses.map(\.name) == ["entry 2", "after.txt"])
+        #expect(statuses.allSatisfy { $0.status == .ok }, "got \(statuses)")
+        #expect(!logs(events).contains { $0.contains("\"entry 2\"") })
     }
 
     // MARK: - Volume helpers
