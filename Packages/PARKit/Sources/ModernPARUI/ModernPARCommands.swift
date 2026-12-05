@@ -7,6 +7,7 @@ public struct ModernPARCommands: Commands {
     @Environment(\.openWindow) private var openWindow
     @FocusedValue(\.activeSession) private var activeSession
     @FocusedValue(\.fileTableActions) private var fileTableActions
+    @FocusedValue(\.fileRowActions) private var fileRowActions
     @FocusedValue(\.grantFolderAccessAction) private var grantFolderAccessAction
     private let model: AppModel
 
@@ -58,6 +59,21 @@ public struct ModernPARCommands: Commands {
                 grantFolderAccessAction?.grant()
             }
             .disabled(grantFolderAccessAction == nil)
+
+            Divider()
+
+            // The verify list's selection, like Finder's File menu: Show in Finder, and
+            // Quick Look on ⌘Y (Space in the list does the same).
+            Button("Show in Finder") {
+                fileRowActions?.revealSelection?()
+            }
+            .disabled(fileRowActions?.revealSelection == nil)
+
+            Button("Quick Look") {
+                fileRowActions?.toggleQuickLook?()
+            }
+            .keyboardShortcut("y")
+            .disabled(fileRowActions?.toggleQuickLook == nil)
         }
 
         CommandMenu("Operation") {

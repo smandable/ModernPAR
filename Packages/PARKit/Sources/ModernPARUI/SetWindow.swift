@@ -55,7 +55,10 @@ public struct SetWindow: View {
                 SetHeader(set: set)
                 Divider()
             }
-            FileTable(rows: session.rows, selection: $selection)
+            FileTable(
+                rows: session.rows, selection: $selection,
+                setFolder: session.anchorIsArchive
+                    ? nil : session.anchorURL?.deletingLastPathComponent())
 
             if isOutputShown {
                 Divider()
