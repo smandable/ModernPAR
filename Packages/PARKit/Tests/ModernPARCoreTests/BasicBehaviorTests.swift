@@ -4,7 +4,7 @@ import Testing
 @testable import ModernPARCore
 
 /// The Basic-tab behaviors (doc-01 §5.1): `AutoDeletePnn` moves the set's par files to the
-/// Trash after a successful restore. (ROADMAP Phase 7)
+/// Trash (ROADMAP Phase 7). When it fires is covered by `ParFileCleanupTests`.
 @MainActor
 struct BasicBehaviorTests {
 
@@ -79,69 +79,6 @@ struct BasicBehaviorTests {
         // The pars are already gone — the second sweep must not log or fail.
         session.trashParFiles()
         #expect(session.log.count == linesAfterFirst)
-    }
-
-    // MARK: - The AutoDeletePnn trigger fires only after an actual restore (Phase 7 review)
-
-    final class ScriptedEngine: PAR2Engine, @unchecked Sendable {
-        let events: [EngineEvent]
-        init(events: [EngineEvent]) { self.events = events }
-        func run(_ route: SessionRoute) -> AsyncStream<EngineEvent> {
-            AsyncStream { continuation in
-                for event in events { continuation.yield(event) }
-                continuation.finish()
-            }
-        }
-    }
-
-    private func openAndRun(_ folder: URL, endState: DocStatus) async throws -> OperationSession {
-        let session = OperationSession()
-        session.open(
-            folder.appendingPathComponent("set.par2"),
-            thenVerifyUsing: ScriptedEngine(events: [
-                .docStatusChanged(endState),
-                .finished(.success(OperationSummary())),
-            ]),
-            autoRepair: true)
-        try await waitUntilIdle(session)
-        for _ in 0..<200 where session.docStatus != endState {
-            try await Task.sleep(for: .milliseconds(25))
-        }
-        return session
-    }
-
-    @Test func plainAllOKVerifyNeverTrashesTheParFiles() async throws {
-        // The preference's own label: "after a successful RESTORE" — checking a healthy set
-        // the user means to keep must leave its pars alone. (doc-01 §5.1)
-        let folder = try stageFixtureSet()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let session = try await openAndRun(folder, endState: .allFilesOK)
-
-        session.trashParFilesAfterSuccessfulRestore()
-        #expect(
-            FileManager.default.fileExists(atPath: folder.appendingPathComponent("set.par2").path))
-        #expect(!session.log.contains { $0.contains("to the Trash") })
-    }
-
-    @Test func successfulRestoreTrashesTheParFiles() async throws {
-        let folder = try stageFixtureSet()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let session = try await openAndRun(folder, endState: .restoredSuccessfully)
-
-        session.trashParFilesAfterSuccessfulRestore()
-        #expect(
-            !FileManager.default.fileExists(atPath: folder.appendingPathComponent("set.par2").path))
-        #expect(session.log.contains { $0.contains("to the Trash") })
-    }
-
-    @Test func restoreWithRenamesAlsoTrashesTheParFiles() async throws {
-        let folder = try stageFixtureSet()
-        defer { try? FileManager.default.removeItem(at: folder) }
-        let session = try await openAndRun(folder, endState: .restoredWithRenames)
-
-        session.trashParFilesAfterSuccessfulRestore()
-        #expect(
-            !FileManager.default.fileExists(atPath: folder.appendingPathComponent("set.par2").path))
     }
 
     @Test func failureEndStatesAreExactlyTheNotifiableOnes() {

@@ -86,6 +86,12 @@ public struct SetWindow: View {
             // Read the persisted pane preference ONCE per window — toggling it in another
             // window must not collapse this one's pane mid-use.
             if showOutput == nil { showOutput = model.settings.showParOutput }
+            // AutoDeletePnn runs inside the session at the end of a run (after a restore, or
+            // after an extraction from this set's window), so it follows the live setting.
+            session.trashesParFilesWhenDone = model.settings.autoDeleteParFiles
+        }
+        .onChange(of: model.settings.autoDeleteParFiles) { _, enabled in
+            session.trashesParFilesWhenDone = enabled
         }
         .onGeometryChange(for: CGSize.self, of: \.size) { size in
             // New windows open at the last-used size (the system restores the frames of
@@ -155,15 +161,10 @@ public struct SetWindow: View {
             startExtraction(retryAfterFailure: true)
         }
         .onChange(of: session.postProcessReady) { _, generation in
-            // A verify/repair just ended green. AutoDeletePnn first (the pars are no longer
-            // needed), then chain into the first matching rule — the hands-off MacPAR/
-            // SABnzbd pipeline. (ROADMAP Phase 5; Phase 7 prefs)
+            // A verify/repair just ended green: chain into the first matching rule — the
+            // hands-off MacPAR/SABnzbd pipeline. AutoDeletePnn has already run inside the
+            // session if this was a restore. (ROADMAP Phase 5; Phase 7 prefs)
             guard generation > 0 else { return }
-            if model.settings.autoDeleteParFiles {
-                // Only after an actual RESTORE — a plain all-OK verify of a set the user
-                // means to keep must not sweep its pars. (doc-01 §5.1; Phase 7 review)
-                session.trashParFilesAfterSuccessfulRestore()
-            }
             guard model.settings.autoPostProcess else { return }
             let outcome = PostProcessor.apply(session: session, model: model, manual: false)
             if model.settings.autoCloseAfterPostProcess {

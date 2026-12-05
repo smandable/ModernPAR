@@ -42,7 +42,9 @@ public final class Settings {
     public var autoRepair: Bool {
         didSet { defaults.set(autoRepair, forKey: Keys.autoRepair) }
     }
-    /// Move the set's par files to the Trash after a successful restore (`AutoDeletePnn`).
+    /// Move the set's par files to the Trash after a successful restore, or after an
+    /// extraction from the set's window succeeds (`AutoDeletePnn`; GitHub issue #3). Same
+    /// defaults key as before — the meaning widened, the stored choice carries over.
     public var autoDeleteParFiles: Bool {
         didSet { defaults.set(autoDeleteParFiles, forKey: Keys.autoDeletePnn) }
     }
