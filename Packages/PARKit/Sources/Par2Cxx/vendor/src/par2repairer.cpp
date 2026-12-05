@@ -1434,6 +1434,11 @@ bool Par2Repairer::VerifyDataFile(DiskFile *diskfile, Par2RepairerSourceFile *so
   MD5Hash hashfull;    // The MD5 Hash of the whole file
   MD5Hash hash16k;     // The MD5 Hash of the files 16k of the file
 
+  // MODERNPAR PATCH (see VENDORED.txt): a non-recovery target is only ever checked as a whole
+  // file, against its own description: another member's description must not claim it.
+  Par2RepairerSourceFile *const scannedtarget = sourcefile;
+  const bool nonrecoverytarget = scannedtarget != 0 && !scannedtarget->BlocksAllocated();
+
   // Are there any files that can be verified at the block level
   if (blockverifiable)
   {
@@ -1554,6 +1559,13 @@ bool Par2Repairer::VerifyDataFile(DiskFile *diskfile, Par2RepairerSourceFile *so
     while (sf != unverifiablesourcefiles.end())
     {
       sourcefile = *sf;
+
+      // MODERNPAR PATCH (see above): a non-recovery target matches only its own description.
+      if (nonrecoverytarget && sourcefile != scannedtarget)
+      {
+        ++sf;
+        continue;
+      }
 
       // Does the file match
       if (sourcefile->GetCompleteFile() == 0 &&
@@ -1880,7 +1892,13 @@ bool Par2Repairer::ScanDataFile(DiskFile                *diskfile,    // [in]
   {
     // If this still might be a perfect match, check the
     // hashes, file size, and number of blocks to confirm.
+    // MODERNPAR PATCH (see VENDORED.txt): a NON-recovery target (no blocks allocated) whose
+    // data is another member's is a partial match, never a full one. A full match made that
+    // member adopt the non-recovery file as its complete copy, and the repair then renamed the
+    // non-recovery file onto the member's name. Its blocks still count (they were set during
+    // the scan), so a repair copies them instead.
     if (matchtype            != eFullMatch ||
+        (originalsourcefile != 0 && originalsourcefile != sourcefile && !originalsourcefile->BlocksAllocated()) ||
         count                != sourcefile->GetVerificationPacket()->BlockCount() ||
         diskfile->FileSize() != sourcefile->GetDescriptionPacket()->FileSize() ||
         hashfull             != sourcefile->GetDescriptionPacket()->HashFull() ||

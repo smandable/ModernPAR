@@ -303,4 +303,55 @@ struct EnginePatchRegressionTests {
             controller.lines.contains("No details available for non-recoverable file number 1"))
         #expect(!controller.lines.contains { $0.contains("for recoverable file number") })
     }
+
+    // MARK: - Non-recovery members whose data matches a recoverable one
+
+    /// Adds `content` to the set in `dir` as a NON-recovery member called `name`: its FileDesc
+    /// and IFSC packets come from a one-file set made beside it, its ID goes in the Main
+    /// packet's non-recovery list, and the file itself is written into `dir`.
+    private func addNonRecoveryMember(_ name: String, content: Data, to dir: URL) throws {
+        let side = try scratchDirectory("other-member")
+        defer { try? FileManager.default.removeItem(at: side) }
+        let file = side.appendingPathComponent(name)
+        try content.write(to: file)
+        let sidePar = side.appendingPathComponent("side.par2")
+        try Par2Create.createSet(
+            parFile: sidePar, files: [file], blockSize: 4096, recoveryBlockCount: 1)
+        let sidePackets = try Par2Surgery.read(sidePar)
+        let desc = try #require(sidePackets.first { $0.type == Par2Surgery.fileDescType })
+        let ifsc = try #require(sidePackets.first { $0.type == Par2Surgery.ifscType })
+        let id = Par2Surgery.fileDesc(desc.body).id
+        try Par2Surgery.rewrite(folder: dir) { packet in
+            guard packet.type == Par2Surgery.mainType else { return [packet] }
+            let parts = Par2Surgery.mainParts(packet.body)
+            let main = Par2Surgery.Packet(
+                type: packet.type,
+                body: Par2Surgery.mainBody(
+                    sliceSize: parts.sliceSize, recoverable: parts.recoverable,
+                    other: parts.other + [id]))
+            return [main, desc, ifsc]
+        }
+        try content.write(to: dir.appendingPathComponent(name))
+    }
+
+    @Test func repairNeverMovesANonRecoveryFileOntoARecoverableName() throws {
+        // n.bin is a non-recovery member holding exactly a.bin's data, and a.bin is missing.
+        // The scan of n.bin full-matched a.bin, gave a.bin n.bin's file as its complete copy,
+        // and the repair then RENAMED n.bin to a.bin: the non-recovery file vanished. Its
+        // blocks now count as a partial match, so the repair copies them and n.bin stays.
+        let dir = try scratchDirectory("other-full-match")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
+        let original = try Data(contentsOf: set.files[0])
+        try addNonRecoveryMember("n.bin", content: original, to: dir)
+        try FileManager.default.removeItem(at: set.files[0])
+        let other = dir.appendingPathComponent("n.bin")
+
+        let controller = Controller()
+        let result = runShim(anchor: set.par, repair: true, controller: controller)
+        #expect(result == PAR2SHIM_SUCCESS)
+        #expect(try Data(contentsOf: set.files[0]) == original)
+        #expect(try Data(contentsOf: other) == original, "the non-recovery file was moved")
+        #expect(!controller.lines.contains { $0.contains("is a match for \"a.bin\"") })
+    }
 }
