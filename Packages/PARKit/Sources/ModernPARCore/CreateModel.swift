@@ -113,7 +113,10 @@ public final class CreateModel {
     private var collectingCount = 0
 
     /// `add` with the folder walk off the main actor, so a large tree or a slow network
-    /// volume never stalls the window. Adds land in the order they were asked for.
+    /// volume never stalls the window. Walks run side by side, but adds land in the order they
+    /// were asked for: each waits for the one before it to be applied, so which of two
+    /// conflicting drops wins (two folders for a PAR1 set, say) never depends on which walk
+    /// happened to finish first.
     @discardableResult
     public func addInBackground(_ urls: [URL]) async -> [String] {
         collectingCount += 1
@@ -123,11 +126,21 @@ public final class CreateModel {
             isCollecting = collectingCount > 0
         }
         let kind = self.kind
-        let collected = await Task.detached(priority: .userInitiated) {
+        let walking = Task.detached(priority: .userInitiated) {
             Self.collect(urls, kind: kind)
-        }.value
-        return apply(collected)
+        }
+        let previous = lastAdd
+        let applying = Task { @MainActor [weak self] () -> [String] in
+            await previous?.value
+            let collected = await walking.value
+            return self?.apply(collected) ?? []
+        }
+        lastAdd = Task { _ = await applying.value }
+        return await applying.value
     }
+
+    /// The most recent `addInBackground`'s apply, which the next one waits for.
+    @ObservationIgnored private var lastAdd: Task<Void, Never>?
 
     // MARK: - Collecting (file I/O, any thread)
 
