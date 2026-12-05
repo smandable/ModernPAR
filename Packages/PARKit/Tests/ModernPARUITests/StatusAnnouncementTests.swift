@@ -71,6 +71,30 @@ struct StatusAnnouncementTests {
         #expect(announcer.observe(.extractionFailed, isBusy: false) == nil)
     }
 
+    @Test func aDeclinedPasswordPromptIsNotAnnounced() {
+        // Cancel at the password prompt: the user's own cancel, though the status reads
+        // "Extraction failed" — in a chained retry, and as the window closes.
+        var announcer = OutcomeAnnouncer()
+        _ = announcer.observe(.waitingToStart, isBusy: false, sequence: 1)
+        _ = announcer.observe(.extracting, isBusy: true, sequence: 1)
+        #expect(
+            announcer.observe(.extractionFailed, isBusy: false, retryingPassword: true, sequence: 2)
+                == nil)
+        _ = announcer.observe(.extracting, isBusy: true, sequence: 2)
+        #expect(
+            announcer.observe(.extractionFailed, isBusy: false, declinedPrompt: true, sequence: 3)
+                == nil)
+        #expect(
+            announcer.observe(.extractionFailed, isBusy: false, declinedPrompt: true, sequence: 3)
+                == nil)
+        var closing = OutcomeAnnouncer()
+        _ = closing.observe(.extracting, isBusy: true)
+        #expect(closing.leaving(.extractionFailed, isBusy: false, declinedPrompt: true) == nil)
+        // The next run's outcome is announced as usual.
+        _ = announcer.observe(.extracting, isBusy: true, sequence: 3)
+        #expect(announcer.observe(.extractedSuccessfully, isBusy: false, sequence: 4) != nil)
+    }
+
     @Test func aRepeatedFolderGrantOutcomeIsAnnouncedAgain() {
         // A second decline (or a chosen folder that does not cover the set) ends where the
         // first did, never busy; the pipeline-end counter still moves.

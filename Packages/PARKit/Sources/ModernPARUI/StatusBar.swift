@@ -12,6 +12,9 @@ public struct StatusBar: View {
     /// The run just failed on a wrong password and the window is about to ask again: the
     /// failure is not announced, the new prompt speaks for itself.
     let retryingPassword: Bool
+    /// The run ended because the user declined the password prompt: their own cancel, not
+    /// a failure, so it is not announced.
+    let declinedPrompt: Bool
     /// Changes whenever the window's pipeline ends (the session's `runEnded`) — including a
     /// declined folder grant, which can end where the last one did without a busy run.
     let outcomeSequence: Int
@@ -24,6 +27,7 @@ public struct StatusBar: View {
         progress: Double,
         isBusy: Bool,
         retryingPassword: Bool = false,
+        declinedPrompt: Bool = false,
         outcomeSequence: Int = 0,
         onCancel: @escaping () -> Void
     ) {
@@ -31,6 +35,7 @@ public struct StatusBar: View {
         self.progress = progress
         self.isBusy = isBusy
         self.retryingPassword = retryingPassword
+        self.declinedPrompt = declinedPrompt
         self.outcomeSequence = outcomeSequence
         self.onCancel = onCancel
     }
@@ -77,7 +82,8 @@ public struct StatusBar: View {
             // A window that closes itself on its outcome (closing after automatic
             // post-processing) goes while the run is still winding down: say it now.
             if let text = announcer.leaving(
-                docStatus, isBusy: isBusy, retryingPassword: retryingPassword)
+                docStatus, isBusy: isBusy, retryingPassword: retryingPassword,
+                declinedPrompt: declinedPrompt)
             {
                 AccessibilityNotification.Announcement(text).post()
             }
@@ -88,7 +94,7 @@ public struct StatusBar: View {
         guard
             let text = announcer.observe(
                 docStatus, isBusy: isBusy, retryingPassword: retryingPassword,
-                sequence: outcomeSequence)
+                declinedPrompt: declinedPrompt, sequence: outcomeSequence)
         else { return }
         // Posted a turn later, and only if the window is still open: closing a busy window
         // cancels its run, and that cancel is not news.
@@ -121,9 +127,11 @@ struct OutcomeAnnouncer {
     /// The words to announce for this state, or nil. A wrong-password failure is held back
     /// while the window re-prompts; if the retry is abandoned instead, it is announced then.
     /// `sequence` is the pipeline-end counter: a new end is announced even when it lands on
-    /// the status already shown (a second declined folder grant).
+    /// the status already shown (a second declined folder grant). A declined password prompt
+    /// is the user's own cancel and is never announced.
     mutating func observe(
-        _ status: DocStatus, isBusy: Bool, retryingPassword: Bool = false, sequence: Int = 0
+        _ status: DocStatus, isBusy: Bool, retryingPassword: Bool = false,
+        declinedPrompt: Bool = false, sequence: Int = 0
     ) -> String? {
         defer {
             wasBusy = isBusy
@@ -131,7 +139,7 @@ struct OutcomeAnnouncer {
             wasRetrying = retryingPassword
             lastSequence = sequence
         }
-        guard !isBusy, status.isRunOutcome, !retryingPassword else { return nil }
+        guard !isBusy, status.isRunOutcome, !retryingPassword, !declinedPrompt else { return nil }
         guard wasBusy || status != lastStatus || wasRetrying || sequence != lastSequence
         else { return nil }
         return status.spokenLabel
@@ -139,13 +147,17 @@ struct OutcomeAnnouncer {
 
     /// The words to announce as the status bar goes away, or nil: an outcome that arrived
     /// while the run was still winding down and was never announced, because the window
-    /// closed on it. Not a cancel (closing a busy window cancels it) and not a failure the
-    /// window was about to retry.
+    /// closed on it. Not a cancel (closing a busy window cancels it, and a declined password
+    /// prompt is the user's own) and not a failure the window was about to retry.
     ///
-    /// `status`, `isBusy` and `retryingPassword` are the status bar's values as it goes: the
-    /// window may close before its change observers ever saw the last ones.
-    func leaving(_ status: DocStatus, isBusy: Bool, retryingPassword: Bool = false) -> String? {
-        guard isBusy || wasBusy, status.isRunOutcome, status != .cancelled, !retryingPassword
+    /// The arguments are the status bar's values as it goes: the window may close before its
+    /// change observers ever saw the last ones.
+    func leaving(
+        _ status: DocStatus, isBusy: Bool, retryingPassword: Bool = false,
+        declinedPrompt: Bool = false
+    ) -> String? {
+        guard isBusy || wasBusy, status.isRunOutcome, status != .cancelled, !retryingPassword,
+            !declinedPrompt
         else { return nil }
         return status.spokenLabel
     }
