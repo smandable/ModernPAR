@@ -285,4 +285,22 @@ struct EnginePatchRegressionTests {
         #expect(controller.lines.filter { $0.contains(" is a perfect match for ") }.count == 2)
         #expect(controller.lines.contains { $0.hasPrefix("All files are correct") })
     }
+
+    // MARK: - A non-recovery member with no description
+
+    @Test func undescribedNonRecoveryMemberDoesNotFailTheVerify() throws {
+        // The loop that reports members without a description never advanced its file
+        // number, so every one was reported as recoverable file 1 and failed the verify,
+        // even when it was a non-recovery member that the set does not protect.
+        let dir = try scratchDirectory("undescribed-other")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 9_000)])
+        let unknownID = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
+        try rewriteMain(in: dir) { recoverable, other in (recoverable, other + [unknownID]) }
+        let controller = Controller()
+        #expect(runShim(anchor: set.par, repair: false, controller: controller) == PAR2SHIM_SUCCESS)
+        #expect(
+            controller.lines.contains("No details available for non-recoverable file number 1"))
+        #expect(!controller.lines.contains { $0.contains("for recoverable file number") })
+    }
 }
