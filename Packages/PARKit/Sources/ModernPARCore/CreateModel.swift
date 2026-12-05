@@ -159,14 +159,16 @@ public final class CreateModel {
     /// user picked, as before); a folder is walked recursively for PAR2 and one level for PAR1
     /// (`CreateModel`'s folder rules). Pure file I/O, safe off the main actor; checks for task
     /// cancellation between folders.
-    public nonisolated static func collect(_ urls: [URL], kind: ParKind) -> Collected {
+    public nonisolated static func collect(
+        _ urls: [URL], kind: ParKind, maxEntries: Int = maxEntriesVisited
+    ) -> Collected {
         var groups: [Group] = []
         for url in urls {
             if Task.isCancelled { break }
             var info = stat()
             if stat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR {
                 let resolved = SetMemberPaths.realPath(url.path) ?? url.standardizedFileURL.path
-                groups.append(walk(url, resolved: resolved, kind: kind))
+                groups.append(walk(url, resolved: resolved, kind: kind, maxEntries: maxEntries))
             } else {
                 let file = resolvedFileURL(url)
                 groups.append(
@@ -196,7 +198,9 @@ public final class CreateModel {
         return URL(fileURLWithPath: resolvedParent + "/" + url.lastPathComponent)
     }
 
-    private nonisolated static func walk(_ source: URL, resolved: String, kind: ParKind) -> Group {
+    private nonisolated static func walk(
+        _ source: URL, resolved: String, kind: ParKind, maxEntries: Int
+    ) -> Group {
         let shownName = CreateRequest.displayName(of: source)
         // Anchors and file paths are compared in the spelling `URL.path` gives (it decomposes
         // accented names), which is the spelling every path handed to the engine has.
@@ -244,10 +248,17 @@ public final class CreateModel {
                     break  // devices, sockets, pipes: nothing to protect
                 }
             }
-            if group.files.count > CreateOptions.maxSourceBlocks || visited > maxEntriesVisited {
+            if group.files.count > CreateOptions.maxSourceBlocks {
                 group.files = []
                 group.refusal =
                     "“\(shownName)” holds more than \(CreateOptions.maxSourceBlocks.formatted()) files — more than one PAR2 set can protect — so nothing from it was added. Add a smaller folder."
+                return group
+            }
+            if visited > maxEntries {
+                // Fewer files than the ceiling so far, but too many items to look through.
+                group.files = []
+                group.refusal =
+                    "“\(shownName)” holds more than \(maxEntries.formatted()) items, more than ModernPAR looks through for one set, so nothing from it was added. Add a smaller folder."
                 return group
             }
             for folder in subfolders.sorted(by: { $0.relative > $1.relative }) {
