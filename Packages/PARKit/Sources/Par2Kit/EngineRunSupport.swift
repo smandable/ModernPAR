@@ -179,6 +179,10 @@ enum EngineRunSupport {
     /// Identity, not spelling, is the test: on a case-SENSITIVE volume those are two different
     /// files and the second one is a real extra file worth scanning. Volumes that do not report
     /// a file identifier simply keep the old behavior.
+    ///
+    /// Names containing control characters are left out too. The engine prints an extra file's
+    /// name verbatim in its `File: "…"` lines, and the output is split into lines on CR and LF,
+    /// so such a name could forge whole engine lines (a found file, a block count, a verdict).
     static func extraFiles(near anchor: URL, targetNames: [String] = []) -> [URL] {
         let keys: Set<URLResourceKey> = [
             .isRegularFileKey, .fileSizeKey, .fileResourceIdentifierKey,
@@ -199,6 +203,11 @@ enum EngineRunSupport {
             if let id = values.fileResourceIdentifier,
                 targetIDs.contains(where: { $0.isEqual(id) })
             {
+                return false
+            }
+            if url.lastPathComponent.unicodeScalars.contains(where: {
+                $0.value < 0x20 || $0.value == 0x7F
+            }) {
                 return false
             }
             let ext = url.pathExtension.lowercased()
