@@ -178,8 +178,36 @@ public struct SettingsView: View {
             )
             .font(.caption)
             .foregroundStyle(.secondary)
+            cpuCoreLimitRow(settings: settings)
         }
         .formStyle(.grouped)
+    }
+
+    /// The original's "Limit CPU cores used for par2 … of the %d CPU cores" (doc-01 §5.6):
+    /// off = every core. PAR2 only — the native PAR1 engines run on one core anyway.
+    @ViewBuilder
+    private func cpuCoreLimitRow(settings: Bindable<ModernPARCore.Settings>) -> some View {
+        let cores = model.settings.machineCoreCount
+        HStack(spacing: 6) {
+            Toggle("Limit PAR2 processing to", isOn: settings.limitsCPUCores)
+                .toggleStyle(.checkbox)
+            Text("\(model.settings.cpuCoreLimit)")
+                .monospacedDigit()
+                .foregroundStyle(model.settings.limitsCPUCores ? .primary : .secondary)
+                .accessibilityHidden(true)
+            Stepper("CPU cores for PAR2 processing", value: settings.cpuCoreLimit, in: 1...cores)
+                .labelsHidden()
+                .disabled(!model.settings.limitsCPUCores)
+                .accessibilityValue("\(model.settings.cpuCoreLimit) of \(cores)")
+            Text("of the \(cores) CPU cores")
+                .foregroundStyle(model.settings.limitsCPUCores ? .primary : .secondary)
+            Spacer(minLength: 0)
+        }
+        Text(
+            "Off uses every core. A limit keeps the Mac responsive during a long repair or create, and can help when verifying from a slow or network disk. It applies to PAR2 verify, repair and create from the next run on."
+        )
+        .font(.caption)
+        .foregroundStyle(.secondary)
     }
 
     private func validationText(_ message: String) -> some View {

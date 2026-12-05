@@ -69,7 +69,8 @@ typedef int (*Par2ShimShouldCancel)(void *context);
 
 /* Verify (dorepair = 0) or repair (dorepair = 1) the set anchored at `par2_path`.
  * `base_path` may be NULL (defaults to the .par2 file's directory, canonicalized —
- * the same default the par2 CLI applies). `threads` 0 = automatic.
+ * the same default the par2 CLI applies). `threads` 0 = automatic; a limit below turbo's
+ * default file-thread count (2) caps the file threads to the same number.
  * `memory_limit_bytes` 0 = automatic (half of physical RAM — the CLI's default; passing a
  * literal 0 through to the engine would mean a zero-byte working buffer and pathological
  * one-slice-at-a-time processing).

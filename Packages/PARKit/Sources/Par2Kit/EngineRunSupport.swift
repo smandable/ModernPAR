@@ -111,6 +111,19 @@ enum EngineRunSupport {
         return counts
     }
 
+    /// Says in the par output that the run is held to fewer cores, so a slower run is never
+    /// a mystery. Silent when the run uses every core (the default).
+    static func noteThreadLimit(
+        _ threads: UInt32, continuation: AsyncStream<EngineEvent>.Continuation
+    ) {
+        guard threads > 0 else { return }
+        let cores = ProcessInfo.processInfo.activeProcessorCount
+        continuation.yield(
+            .logLine(
+                "Using \(threads) of the \(cores) CPU cores (Settings ▸ Other ▸ Limit PAR2 processing)."
+            ))
+    }
+
     /// Sandbox heads-up: with only a single-file grant the engine cannot read the sibling data
     /// files and would report everything missing. (Folder powerbox flow lives in the UI layer.)
     static func warnIfFolderUnreadable(

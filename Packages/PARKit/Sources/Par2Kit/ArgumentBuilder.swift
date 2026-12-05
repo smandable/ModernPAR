@@ -17,7 +17,9 @@ public enum ArgumentBuilder {
 
     /// Arguments for a verify (`repair == false`) or repair (`repair == true`) run.
     /// `extraFiles` are the folder's data files, scanned for misnamed/renamed data —
-    /// the `par2 r set.par2 *` pattern. `threads` 0 = automatic (`-t` omitted).
+    /// the `par2 r set.par2 *` pattern. `threads` 0 = automatic (`-t` omitted); a limit
+    /// below turbo's default of 2 file threads caps those too (`-T`), as the embedded shim
+    /// does, so a one-core run reads one file at a time.
     public static func verifyRepair(
         par2Path: String,
         repair: Bool,
@@ -26,6 +28,7 @@ public enum ArgumentBuilder {
     ) -> [String] {
         var arguments = [repair ? "r" : "v"]
         if threads > 0 { arguments.append("-t\(threads)") }
+        if threads > 0, threads < 2 { arguments.append("-T\(threads)") }
         // "--" terminates option parsing so a par2 file or data file whose name starts
         // with "-" cannot be misread as a flag.
         arguments.append("--")

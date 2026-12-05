@@ -12,17 +12,26 @@ import ModernPARCore
 public final class HelperProcessEngine: PAR2Engine, Sendable {
     private let helperURL: URL
     private let repairsAutomatically: Bool
-    private let threadCount: UInt32
+    /// Read when each run starts, like `EmbeddedEngine` (0 = all cores; `-t` omitted).
+    private let threadLimit: EngineThreadLimit
 
-    public init(helperURL: URL, repairsAutomatically: Bool = true, threadCount: UInt32 = 0) {
+    public convenience init(
+        helperURL: URL, repairsAutomatically: Bool = true, threadCount: UInt32 = 0
+    ) {
+        self.init(
+            helperURL: helperURL, repairsAutomatically: repairsAutomatically,
+            threadLimit: EngineThreadLimit(threadCount: threadCount))
+    }
+
+    public init(helperURL: URL, repairsAutomatically: Bool = true, threadLimit: EngineThreadLimit) {
         self.helperURL = helperURL
         self.repairsAutomatically = repairsAutomatically
-        self.threadCount = threadCount
+        self.threadLimit = threadLimit
     }
 
     public func run(_ route: SessionRoute) -> AsyncStream<EngineEvent> {
         let repairs = repairsAutomatically && route.autoRepair
-        let threads = threadCount
+        let threads = threadLimit.threadCount
         let helper = helperURL
         return AsyncStream { continuation in
             let box = ProcessBox()
@@ -79,6 +88,7 @@ public final class HelperProcessEngine: PAR2Engine, Sendable {
             return
         }
         continuation.yield(.docStatusChanged(.checking))
+        EngineRunSupport.noteThreadLimit(threads, continuation: continuation)
         EngineRunSupport.warnIfFolderUnreadable(
             route: route, anchor: anchor, continuation: continuation)
 
