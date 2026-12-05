@@ -180,9 +180,13 @@ extension ParSet {
         id: MD5Digest, for d: Par2FileDescription, status: FileStatus
     ) -> FileEntry {
         let onDisk = Par2LocalName.translate(d.asciiName)
+        // Byte equality, not String ==: Swift compares canonically, so an NFD ASCII-field
+        // name equals its NFC Unicode name — the same file on APFS, but possibly another on a
+        // normalization-sensitive volume (NFS, SMB). Keep the exact bytes the engine opens.
+        let sameBytes = onDisk.utf8.elementsEqual(d.preferredName.utf8)
         return FileEntry(
             id: id.uuid, name: d.preferredName, sizeBytes: d.length, status: status,
-            diskName: onDisk == d.preferredName ? nil : onDisk)
+            diskName: sameBytes ? nil : onDisk)
     }
 
     /// Bridge the detailed parse result into the UI-facing document model. File IDs become the
