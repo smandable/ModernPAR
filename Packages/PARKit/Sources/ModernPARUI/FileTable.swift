@@ -30,14 +30,22 @@ public struct FileTable: View {
     /// Keeps the set's folder readable while the Quick Look panel is up.
     @State private var previewAccess: SetFolderAccess?
 
-    public init(rows: [FileEntry], selection: Binding<Set<UUID>>, setFolder: URL? = nil) {
+    /// What the list holds — a set's files or an archive's entries — which decides the
+    /// status words and the Status column's grouping.
+    let kind: FileListKind
+
+    public init(
+        rows: [FileEntry], selection: Binding<Set<UUID>>, setFolder: URL? = nil,
+        kind: FileListKind = .recoverySet
+    ) {
         self.rows = rows
         self._selection = selection
         self.setFolder = setFolder
+        self.kind = kind
     }
 
     public var body: some View {
-        let displayed = sorter.arrange(rows, by: sortOrder.first)
+        let displayed = sorter.arrange(rows, by: sortOrder.first.map { $0.with(kind: kind) })
         Table(
             displayed, selection: $selection, sortOrder: $sortOrder,
             columnCustomization: $columnCustomization
@@ -46,21 +54,21 @@ public struct FileTable: View {
             // VoiceOver reads the header as "Status".
             TableColumn(
                 Text("Status").foregroundStyle(.clear),
-                sortUsing: FileEntryComparator(.status)
+                sortUsing: FileEntryComparator(.status, kind: kind)
             ) { row in
-                StatusIconImage(icon: row.status.icon, text: row.status.statusText)
+                StatusIconImage(icon: row.status.icon, text: row.status.statusText(in: kind))
             }
             // Wide enough for the header's sort indicator next to the icon.
             .width(40)
             .customizationID("status")
             .disabledCustomizationBehavior(.visibility)
 
-            TableColumn("Name", sortUsing: FileEntryComparator(.name)) { row in
+            TableColumn("Name", sortUsing: FileEntryComparator(.name, kind: kind)) { row in
                 Text(row.name)
             }
             .customizationID("name")
 
-            TableColumn("Size", sortUsing: FileEntryComparator(.size)) { row in
+            TableColumn("Size", sortUsing: FileEntryComparator(.size, kind: kind)) { row in
                 Text(row.sizeBytes.formatted(.byteCount(style: .file)))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -68,7 +76,8 @@ public struct FileTable: View {
             .width(min: 80, ideal: 90)
             .customizationID("size")
 
-            TableColumn("Blocks needed", sortUsing: FileEntryComparator(.blocksNeeded)) { row in
+            TableColumn("Blocks needed", sortUsing: FileEntryComparator(.blocksNeeded, kind: kind))
+            { row in
                 Text(row.blocksNeeded == 0 ? "—" : row.blocksNeeded.formatted())
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -79,7 +88,12 @@ public struct FileTable: View {
             .width(min: 90, ideal: 100)
             .customizationID("blocksNeeded")
         }
-        .accessibilityLabel("Files in the set")
+        .accessibilityLabel(kind.listLabel)
+        // Keep the clicked header's indicator when the window turns from a set into an
+        // archive listing (a chained extraction): the columns' comparators carry the kind.
+        .onChange(of: kind) { _, kind in
+            sortOrder = sortOrder.map { $0.with(kind: kind) }
+        }
         // Right-click acts on the clicked row, or on the whole selection when the clicked
         // row is part of it; a double-click shows the file in Finder.
         .contextMenu(forSelectionType: UUID.self) { ids in
@@ -217,4 +231,12 @@ public struct FileTableActions {
 extension FocusedValues {
     @Entry public var fileTableActions: FileTableActions?
     @Entry public var fileRowActions: FileRowActions?
+}
+
+extension FileEntryComparator {
+    fileprivate func with(kind: FileListKind) -> FileEntryComparator {
+        var copy = self
+        copy.kind = kind
+        return copy
+    }
 }

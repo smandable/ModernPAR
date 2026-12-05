@@ -91,6 +91,13 @@ public final class OperationSession {
     private enum RunKind { case verifyRepair, extract, create }
     private var runKind: RunKind = .verifyRepair
 
+    /// What the file list holds: an archive's entries once the window opened or chained into
+    /// an archive (the extractors list entries with their own status meanings), otherwise the
+    /// recovery set's files.
+    public var fileListKind: FileListKind {
+        anchorIsArchive || runKind == .extract ? .archive : .recoverySet
+    }
+
     /// Fast id → index map kept in sync with `rows` so batch application stays O(events), not O(n²).
     private var indexByID: [UUID: Int] = [:]
 

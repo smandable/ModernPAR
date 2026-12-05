@@ -20,14 +20,20 @@ public enum FileListColumn: String, Sendable, Hashable, CaseIterable {
 public struct FileEntryComparator: SortComparator, Hashable, Sendable {
     public var column: FileListColumn
     public var order: SortOrder
+    /// What the list holds; it decides the Status column's grouping.
+    public var kind: FileListKind
 
-    public init(_ column: FileListColumn, order: SortOrder = .forward) {
+    public init(
+        _ column: FileListColumn, order: SortOrder = .forward,
+        kind: FileListKind = .recoverySet
+    ) {
         self.column = column
         self.order = order
+        self.kind = kind
     }
 
     public func compare(_ lhs: FileEntry, _ rhs: FileEntry) -> ComparisonResult {
-        let forward = Self.forwardCompare(lhs, rhs, by: column)
+        let forward = Self.forwardCompare(lhs, rhs, by: column, kind: kind)
         guard order == .reverse else { return forward }
         switch forward {
         case .orderedAscending: return .orderedDescending
@@ -37,10 +43,10 @@ public struct FileEntryComparator: SortComparator, Hashable, Sendable {
     }
 
     private static func forwardCompare(
-        _ lhs: FileEntry, _ rhs: FileEntry, by column: FileListColumn
+        _ lhs: FileEntry, _ rhs: FileEntry, by column: FileListColumn, kind: FileListKind
     ) -> ComparisonResult {
-        let a = FileListSort.primaryKey(of: lhs, for: column)
-        let b = FileListSort.primaryKey(of: rhs, for: column)
+        let a = FileListSort.primaryKey(of: lhs, for: column, kind: kind)
+        let b = FileListSort.primaryKey(of: rhs, for: column, kind: kind)
         if a != b { return a < b ? .orderedAscending : .orderedDescending }
         if FileListSort.nameLess(lhs.name, rhs.name) { return .orderedAscending }
         if FileListSort.nameLess(rhs.name, lhs.name) { return .orderedDescending }
@@ -69,6 +75,23 @@ public enum FileListSort {
         }
     }
 
+    /// Status groups for a list of `kind`. An archive listing puts entries that failed to
+    /// extract first, then skipped ones, then extracted ones, then those not reached yet.
+    public static func statusRank(_ status: FileStatus, in kind: FileListKind) -> Int {
+        guard kind == .archive else { return statusRank(status) }
+        switch status {
+        case .unrecoverableMissing, .unrecoverableCorrupt:
+            return 0
+        case .notInSet, .recoverableMissing, .recoverableCorrupt, .possibleError, .recovered,
+            .renamed:
+            return 1
+        case .ok:
+            return 2
+        case .pending, .checking:
+            return 3
+        }
+    }
+
     /// Finder-style name order: case-insensitive, digit runs compared by value
     /// (`movie.r2` before `movie.r10`). The same comparison that orders the list before any
     /// header is clicked.
@@ -77,9 +100,11 @@ public enum FileListSort {
     }
 
     /// The forward primary key: smaller sorts first. Name has none — rows arrive in name order.
-    static func primaryKey(of entry: FileEntry, for column: FileListColumn) -> UInt64 {
+    static func primaryKey(
+        of entry: FileEntry, for column: FileListColumn, kind: FileListKind = .recoverySet
+    ) -> UInt64 {
         switch column {
-        case .status: return UInt64(statusRank(entry.status))
+        case .status: return UInt64(statusRank(entry.status, in: kind))
         case .name: return 0
         case .size: return entry.sizeBytes
         case .blocksNeeded:
@@ -104,7 +129,10 @@ public enum FileListSort {
             indices = Array(rows.indices)
         } else {
             var keyed = rows.indices.map {
-                (key: primaryKey(of: rows[$0], for: comparator.column), index: $0)
+                (
+                    key: primaryKey(of: rows[$0], for: comparator.column, kind: comparator.kind),
+                    index: $0
+                )
             }
             keyed.sort { $0.key != $1.key ? $0.key < $1.key : $0.index < $1.index }
             indices = keyed.map(\.index)
@@ -136,22 +164,27 @@ public final class FileListSorter {
             cached = nil
             return SortedRows(base: rows, order: nil)
         }
-        if comparator == self.comparator, !needsResort(rows, column: comparator.column) {
+        if comparator == self.comparator, !needsResort(rows, comparator: comparator) {
             return SortedRows(base: rows, order: cached)
         }
         self.comparator = comparator
         ids = rows.map(\.id)
-        keys = rows.map { FileListSort.primaryKey(of: $0, for: comparator.column) }
+        keys = rows.map {
+            FileListSort.primaryKey(of: $0, for: comparator.column, kind: comparator.kind)
+        }
         cached = FileListSort.permutation(of: rows, by: comparator)
         sortCount += 1
         return SortedRows(base: rows, order: cached)
     }
 
-    private func needsResort(_ rows: [FileEntry], column: FileListColumn) -> Bool {
+    private func needsResort(_ rows: [FileEntry], comparator: FileEntryComparator) -> Bool {
         guard rows.count == ids.count else { return true }
+        let column = comparator.column
         for i in rows.indices {
             if rows[i].id != ids[i] { return true }
-            if column != .name, FileListSort.primaryKey(of: rows[i], for: column) != keys[i] {
+            if column != .name,
+                FileListSort.primaryKey(of: rows[i], for: column, kind: comparator.kind) != keys[i]
+            {
                 return true
             }
         }

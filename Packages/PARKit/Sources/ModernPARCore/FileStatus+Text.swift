@@ -22,6 +22,42 @@ extension FileStatus {
     }
 }
 
+/// What a window's file list holds: a recovery set's files, or an archive's entries during
+/// (and after) an extraction. The extractors reuse the file statuses with their own meanings —
+/// `.notInSet` is a skipped entry, `.unrecoverableCorrupt` a failed one (damage or a wrong
+/// password), `.checking` the entry being extracted — so the words differ.
+public enum FileListKind: Sendable, Hashable {
+    case recoverySet
+    case archive
+}
+
+extension FileStatus {
+    /// The status in words for a list of `kind`.
+    public func statusText(in kind: FileListKind) -> String {
+        guard kind == .archive else { return statusText }
+        switch self {
+        case .pending: return "Not extracted yet"
+        case .checking: return "Extracting"
+        case .ok: return "Extracted"
+        case .notInSet: return "Skipped"
+        case .unrecoverableCorrupt, .unrecoverableMissing: return "Could not be extracted"
+        // Never set by an extractor.
+        case .recoverableMissing, .recoverableCorrupt, .recovered, .renamed, .possibleError:
+            return statusText
+        }
+    }
+}
+
+extension FileListKind {
+    /// How VoiceOver names the list.
+    public var listLabel: String {
+        switch self {
+        case .recoverySet: return "Files in the set"
+        case .archive: return "Files in the archive"
+        }
+    }
+}
+
 extension StatusIcon {
     /// The icon's meaning in words, for places that show only the icon category.
     public var statusText: String {

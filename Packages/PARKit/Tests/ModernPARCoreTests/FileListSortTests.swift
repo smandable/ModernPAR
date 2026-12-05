@@ -24,7 +24,7 @@ struct FileListSortTests {
     }
 
     @Test func statusGroupsPutProblemsFirst() {
-        let rank = FileListSort.statusRank
+        let rank: (FileStatus) -> Int = { FileListSort.statusRank($0) }
         // Damaged or missing for good first …
         #expect(rank(.unrecoverableMissing) == rank(.unrecoverableCorrupt))
         // … then everything that needs or got attention, as one group …
@@ -41,6 +41,22 @@ struct FileListSortTests {
         #expect(rank(.pending) < rank(.notInSet))
         // Every state has a group.
         #expect(Set(Self.allStatuses.map(rank)) == [0, 1, 2, 3, 4])
+    }
+
+    @Test func archiveListingsPutFailedThenSkippedEntriesFirst() {
+        // The extractors' statuses: failed, skipped, extracted, being extracted, not reached.
+        let rows = published([
+            FileEntry(name: "waiting.mkv", status: .pending),
+            FileEntry(name: "extracted.nfo", status: .ok),
+            FileEntry(name: "skipped-link", status: .notInSet),
+            FileEntry(name: "failed.mkv", status: .unrecoverableCorrupt),
+            FileEntry(name: "busy.srt", status: .checking),
+        ])
+        #expect(
+            names(rows, FileEntryComparator(.status, kind: .archive))
+                == ["failed.mkv", "skipped-link", "extracted.nfo", "busy.srt", "waiting.mkv"])
+        // A recovery set keeps files outside the set last.
+        #expect(names(rows, FileEntryComparator(.status)).last == "skipped-link")
     }
 
     @Test func statusSortGroupsBySeverityAndBreaksTiesByName() {
@@ -127,15 +143,19 @@ struct FileListSortTests {
                 blocksNeeded: Int.random(in: 0..<3, using: &generator))
         }
         let rows = published(raw)
-        for column in FileListColumn.allCases {
-            for order in [SortOrder.forward, .reverse] {
-                let comparator = FileEntryComparator(column, order: order)
-                let fast = FileListSort.permutation(of: rows, by: comparator)!.map { rows[$0] }
-                let slow = rows.sorted(using: comparator)
-                // Equal names can tie completely; compare the sort keys, not the row ids.
-                #expect(
-                    zip(fast, slow).allSatisfy { comparator.compare($0, $1) == .orderedSame },
-                    "\(column) \(order)")
+        for kind in [FileListKind.recoverySet, .archive] {
+            for column in FileListColumn.allCases {
+                for order in [SortOrder.forward, .reverse] {
+                    let comparator = FileEntryComparator(column, order: order, kind: kind)
+                    let fast = FileListSort.permutation(of: rows, by: comparator)!.map {
+                        rows[$0]
+                    }
+                    let slow = rows.sorted(using: comparator)
+                    // Equal names can tie completely; compare the sort keys, not the row ids.
+                    #expect(
+                        zip(fast, slow).allSatisfy { comparator.compare($0, $1) == .orderedSame },
+                        "\(kind) \(column) \(order)")
+                }
             }
         }
     }

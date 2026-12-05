@@ -39,4 +39,26 @@ struct FileStatusTextTests {
         #expect(FileEntry.blocksNeededText(1) == "1 block needed")
         #expect(FileEntry.blocksNeededText(12) == "12 blocks needed")
     }
+
+    @Test func archiveListingsUseExtractionWords() {
+        // The extractors reuse statuses: skipped is .notInSet, failed (damage or a wrong
+        // password) is .unrecoverableCorrupt, the entry being extracted is .checking.
+        let words: [(FileStatus, String)] = [
+            (.pending, "Not extracted yet"), (.checking, "Extracting"), (.ok, "Extracted"),
+            (.notInSet, "Skipped"), (.unrecoverableCorrupt, "Could not be extracted"),
+        ]
+        for (status, text) in words {
+            #expect(status.statusText(in: .archive) == text, "\(status)")
+        }
+        for (status, _) in words {
+            #expect(!status.statusText(in: .archive).contains("recover"), "\(status)")
+            #expect(!status.statusText(in: .archive).contains("checksum"), "\(status)")
+        }
+        // A set's list keeps the recovery wording.
+        for status in Self.allStatuses {
+            #expect(status.statusText(in: .recoverySet) == status.statusText, "\(status)")
+        }
+        #expect(FileListKind.recoverySet.listLabel == "Files in the set")
+        #expect(FileListKind.archive.listLabel == "Files in the archive")
+    }
 }
