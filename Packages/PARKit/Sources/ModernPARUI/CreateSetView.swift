@@ -40,11 +40,21 @@ struct CreateSetView: View {
 
     var body: some View {
         @Bindable var create = create
+        // At the default window size (700×480) there is room for every option and the
+        // summary only if nothing else is greedy: the options get their height first (the
+        // file list keeps a small minimum and takes whatever is left), the summary sits below
+        // the options outside their scroll view so it is always in view, and the output pane
+        // stays out of the way until a run has written something to it.
         VStack(spacing: 0) {
             fileList
+                .frame(minHeight: 84, idealHeight: 160)
             Divider()
             optionsForm
-            if showOutput {
+                .frame(minHeight: min(120, optionsHeight), idealHeight: optionsHeight)
+                .frame(maxHeight: optionsHeight)
+                .layoutPriority(1)
+            summary
+            if showOutput && !session.log.isEmpty {
                 Divider()
                 ParOutputPane(lines: session.log)
             }
@@ -148,7 +158,6 @@ struct CreateSetView: View {
                         "Add or drop the files to protect. They must all be in one folder."))
             }
         }
-        .frame(minHeight: 160)
     }
 
     // MARK: - Options
@@ -168,53 +177,111 @@ struct CreateSetView: View {
                     par2Options(create: $create)
                 }
             }
-
-            if !create.items.isEmpty {
-                Section {
-                    LabeledContent(
-                        "Set",
-                        value:
-                            "\(create.includedItemCount) file(s), \(create.totalBytes.formatted(.byteCount(style: .file)))"
-                    )
-                    if isPar1 {
-                        LabeledContent(
-                            "Parity",
-                            value:
-                                "\(create.par1VolumeCount) volume(s), each \(((create.items.map(\.sizeBytes).max() ?? 0)).formatted(.byteCount(style: .file)))"
-                        )
-                    } else {
-                        LabeledContent(
-                            "Blocks",
-                            value:
-                                "\(create.sourceBlockCount) source + \(create.recoveryBlockCount) recovery · \(create.effectiveBlockSize.formatted(.byteCount(style: .file))) block"
-                        )
-                        if let preview = create.recoveryPreview {
-                            LabeledContent("Recovery files") {
-                                VStack(alignment: .trailing, spacing: 2) {
-                                    Text(preview.summary)
-                                    if !preview.detail.isEmpty {
-                                        Text(preview.detail).font(.callout)
-                                    }
-                                }
-                                .multilineTextAlignment(.trailing)
-                                .monospacedDigit()
-                            }
-                        }
-                    }
-                    if let note = create.emptyFilesNote {
-                        Text(note).font(.callout).foregroundStyle(.secondary)
-                    }
-                }
-            }
-
-            if let rejection = create.lastRejection {
-                Text(rejection).font(.callout).foregroundStyle(.orange)
-            }
-            ForEach(create.validationErrors, id: \.self) { error in
-                Text(error).font(.callout).foregroundStyle(.red)
-            }
         }
         .formStyle(.grouped)
+    }
+
+    /// The height the options need without scrolling: one grouped-form row per control, plus
+    /// the section's insets. A little generous, so the form never scrolls when it has room;
+    /// any slack goes to the file list once the window is taller than this.
+    private var optionsHeight: CGFloat {
+        let rowHeight: CGFloat = 38
+        let insets: CGFloat = 34
+        var rows: CGFloat = 1  // output name
+        if isPar1 {
+            rows += 2  // Pnn mode + its number
+        } else {
+            rows += 4  // redundancy, block size, file sizes, number of files
+            if create.options.recoveryFileCount != nil { rows += 0.4 }  // the sizes subtitle
+        }
+        return rows * rowHeight + insets
+    }
+
+    // MARK: - Summary
+
+    /// What the set will be — the file count, blocks and, for PAR2, the recovery files — and
+    /// anything wrong with it. Lives outside the options' scroll view so it stays in view.
+    @ViewBuilder
+    private var summary: some View {
+        let messages =
+            (create.emptyFilesNote.map { [($0, Color.secondary)] } ?? [])
+            + (create.lastRejection.map { [($0, Color.orange)] } ?? [])
+            + create.validationErrors.map { ($0, Color.red) }
+        if !create.items.isEmpty || !messages.isEmpty {
+            VStack(alignment: .leading, spacing: 6) {
+                if !create.items.isEmpty {
+                    Group {
+                        Grid(
+                            alignment: .leadingFirstTextBaseline, horizontalSpacing: 12,
+                            verticalSpacing: 4
+                        ) {
+                            ForEach(summaryRows, id: \.label) { row in
+                                GridRow {
+                                    Text(row.label).foregroundStyle(.secondary)
+                                        .gridColumnAlignment(.trailing)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(row.value)
+                                        if let detail = row.detail {
+                                            Text(detail).font(.callout).foregroundStyle(.secondary)
+                                        }
+                                    }
+                                    .monospacedDigit()
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                }
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                    }
+                    .background(.quinary, in: RoundedRectangle(cornerRadius: 8))
+                }
+                ForEach(messages, id: \.0) { message, color in
+                    Text(message).font(.callout).foregroundStyle(color)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            // The grouped form above caps its sections at this width; match it.
+            .frame(maxWidth: 704, alignment: .leading)
+            .frame(maxWidth: .infinity)
+            .padding(.horizontal, 20)
+            .padding(.bottom, 12)
+            .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    private struct SummaryRow {
+        let label: String
+        let value: String
+        var detail: String?
+    }
+
+    private var summaryRows: [SummaryRow] {
+        let bytes = { (value: UInt64) in value.formatted(.byteCount(style: .file)) }
+        let set = "\(create.includedItemCount) file(s), \(bytes(create.totalBytes))"
+        if isPar1 {
+            return [
+                SummaryRow(label: "Set", value: set),
+                SummaryRow(
+                    label: "Parity",
+                    value:
+                        "\(create.par1VolumeCount) volume(s), each \(bytes(create.items.map(\.sizeBytes).max() ?? 0))"
+                ),
+            ]
+        }
+        var rows = [
+            SummaryRow(
+                label: "Set",
+                value:
+                    "\(set) · \(create.sourceBlockCount) source + \(create.recoveryBlockCount) recovery blocks of \(bytes(create.effectiveBlockSize))"
+            )
+        ]
+        if let preview = create.recoveryPreview {
+            rows.append(
+                SummaryRow(
+                    label: "Recovery files", value: preview.summary,
+                    detail: preview.detail.isEmpty ? nil : preview.detail))
+        }
+        return rows
     }
 
     @ViewBuilder
@@ -227,54 +294,63 @@ struct CreateSetView: View {
         }
         .disabled(session.isBusy)
 
-        Picker("Block size", selection: blockSizeMode) {
-            Text("Automatic").tag(BlockSizeMode.automatic)
-            Text("Manual (KB)").tag(BlockSizeMode.manual)
-        }
-        .disabled(session.isBusy)
-        if case .manual = blockSizeMode.wrappedValue {
-            TextField("KB", value: manualKilobytes, format: .number)
-                .frame(maxWidth: 120)
-                .disabled(session.isBusy)
+        // Each choice keeps its value field in its own row, so a manual block size or a
+        // chosen file count doesn't add rows: every option fits the default window.
+        LabeledContent("Block size") {
+            HStack(spacing: 6) {
+                Picker("Block size", selection: blockSizeMode) {
+                    Text("Automatic").tag(BlockSizeMode.automatic)
+                    Text("Manual (KB)").tag(BlockSizeMode.manual)
+                }
+                .labelsHidden()
+                .fixedSize()
+                if case .manual = blockSizeMode.wrappedValue {
+                    TextField("KB", value: manualKilobytes, format: .number)
+                        .labelsHidden()
+                        .multilineTextAlignment(.trailing)
+                        .frame(width: 80)
+                }
+            }
+            .disabled(session.isBusy)
         }
 
         // par2 refuses -n with -l: a chosen number of files always shares the blocks out
-        // evenly. The size picker then shows "Uniform size" and is locked; the user's own
-        // choice is kept and comes back with "Automatic".
-        Picker("Recovery file sizes", selection: fileScheme) {
+        // evenly. The size picker then shows "Uniform size", locked, and says why; the user's
+        // own choice is kept and comes back with "Automatic".
+        Picker(selection: fileScheme) {
             Text("Limit to largest data file").tag(CreateOptions.FileScheme.limitToLargest)
             Text("Uniform size").tag(CreateOptions.FileScheme.uniform)
+        } label: {
+            Text("Recovery file sizes")
+            if self.create.options.recoveryFileCount != nil {
+                Text("Always uniform when you choose the number of files")
+            }
         }
         .disabled(session.isBusy || self.create.options.recoveryFileCount != nil)
 
-        Picker("Number of recovery files", selection: fileCountMode) {
-            Text("Automatic").tag(FileCountMode.automatic)
-            Text("Choose a number").tag(FileCountMode.chosen)
-        }
-        .disabled(session.isBusy)
-        if self.create.options.recoveryFileCount != nil {
-            LabeledContent("How many") {
-                HStack(spacing: 6) {
-                    TextField("Files", value: chosenFileCount, format: .number)
+        LabeledContent("Number of recovery files") {
+            HStack(spacing: 6) {
+                Picker("Number of recovery files", selection: fileCountMode) {
+                    Text("Automatic").tag(FileCountMode.automatic)
+                    Text("Choose a number").tag(FileCountMode.chosen)
+                }
+                .labelsHidden()
+                .fixedSize()
+                if self.create.options.recoveryFileCount != nil {
+                    TextField("Recovery files", value: chosenFileCount, format: .number)
                         .labelsHidden()
                         .multilineTextAlignment(.trailing)
-                        .frame(width: 70)
+                        .frame(width: 60)
                     Stepper(
-                        "Files", value: chosenFileCount,
+                        "Recovery files", value: chosenFileCount,
                         in: CreateOptions
                             .minimumRecoveryFileCount...self.create
                             .maximumRecoveryFileCount
                     )
                     .labelsHidden()
                 }
-                .disabled(session.isBusy)
             }
-            Text(
-                self.create.options.fileScheme == .limitToLargest
-                    ? "The recovery data is shared out evenly between the files you choose, so “Limit to largest data file” is off until you go back to Automatic."
-                    : "The recovery data is shared out evenly between the files you choose."
-            )
-            .font(.callout).foregroundStyle(.secondary)
+            .disabled(session.isBusy)
         }
     }
 
@@ -288,14 +364,26 @@ struct CreateSetView: View {
             Text("Fixed number").tag(ModernPARCore.Settings.Par1VolumeMode.fixed)
         }
         .disabled(session.isBusy)
+        // The label sits in the row, not squeezed into the field's 120 points (where it
+        // wrapped onto three lines and was cut off).
         if self.create.par1VolumeMode == .byFileCount {
-            TextField("Files per Pnn volume", value: create.par1FilesPerVolume, format: .number)
-                .frame(maxWidth: 120)
+            LabeledContent("Files per Pnn volume") {
+                TextField(
+                    "Files per Pnn volume", value: create.par1FilesPerVolume, format: .number
+                )
+                .labelsHidden()
+                .multilineTextAlignment(.trailing)
+                .frame(width: 80)
                 .disabled(session.isBusy)
+            }
         } else {
-            TextField("Pnn volumes", value: create.par1FixedVolumeCount, format: .number)
-                .frame(maxWidth: 120)
-                .disabled(session.isBusy)
+            LabeledContent("Pnn volumes") {
+                TextField("Pnn volumes", value: create.par1FixedVolumeCount, format: .number)
+                    .labelsHidden()
+                    .multilineTextAlignment(.trailing)
+                    .frame(width: 80)
+                    .disabled(session.isBusy)
+            }
         }
     }
 
