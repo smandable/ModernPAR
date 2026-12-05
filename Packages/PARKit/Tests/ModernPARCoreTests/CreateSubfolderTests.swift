@@ -248,6 +248,27 @@ struct CreateSubfolderTests {
         #expect(model.rootChecks == 3)
     }
 
+    @Test func backgroundAddsLandInTheOrderAsked() async throws {
+        // A PAR1 window takes files from one folder: whichever add lands first wins. The first
+        // add is a big folder (a slow walk), the second a single file elsewhere (a fast one).
+        let big = try makeTree(
+            Dictionary(uniqueKeysWithValues: (0..<2_000).map { ("f\($0)", 1) }))
+        defer { try? FileManager.default.removeItem(at: big) }
+        let small = try makeTree(["only.bin": 1])
+        defer { try? FileManager.default.removeItem(at: small) }
+        let model = CreateModel(kind: .par1)
+        let first = Task { await model.addInBackground([big]) }
+        let second = Task {
+            await model.addInBackground([small.appendingPathComponent("only.bin")])
+        }
+        let firstAdded = await first.value
+        let secondAdded = await second.value
+        #expect(firstAdded.count == 2_000)
+        #expect(secondAdded.isEmpty)
+        #expect(model.lastRejection?.contains("“only.bin” is in a different folder") == true)
+        #expect(!model.isCollecting)
+    }
+
     @Test func backgroundAddMatchesTheDirectOne() async throws {
         let root = try makeTree(["x/1.bin": 4, "2.bin": 4])
         defer { try? FileManager.default.removeItem(at: root) }
