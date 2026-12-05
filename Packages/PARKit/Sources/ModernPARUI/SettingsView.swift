@@ -178,6 +178,14 @@ public struct SettingsView: View {
             )
             .font(.caption)
             .foregroundStyle(.secondary)
+            Toggle(
+                "When opening a folder, also open the sets in its subfolders",
+                isOn: settings.scanSubfoldersForSets)
+            Text(
+                "Opening a folder opens every PAR set in it, each in its own window. ModernPAR asks first when there are more than \(FolderSetScanner.windowsWithoutAsking)."
+            )
+            .font(.caption)
+            .foregroundStyle(.secondary)
             cpuCoreLimitRow(settings: settings)
         }
         .formStyle(.grouped)

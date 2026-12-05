@@ -180,6 +180,11 @@ public final class Settings {
     public var simultaneousProcessing: Bool {
         didSet { defaults.set(simultaneousProcessing, forKey: Keys.simultaneousProcessing) }
     }
+    /// Opening a folder opens every PAR set in it; when on (the default), sets in its
+    /// subfolders too (`FolderSetScanner`).
+    public var scanSubfoldersForSets: Bool {
+        didSet { defaults.set(scanSubfoldersForSets, forKey: Keys.scanSubfoldersForSets) }
+    }
     /// Whether new windows show the par output pane (owner preference: visible by default;
     /// the toolbar toggle persists the last choice).
     public var showParOutput: Bool {
@@ -299,6 +304,8 @@ public final class Settings {
 
         simultaneousProcessing = Self.bool(
             Keys.simultaneousProcessing, default: false, in: defaults)
+        scanSubfoldersForSets = Self.bool(
+            Keys.scanSubfoldersForSets, default: true, in: defaults)
         showParOutput = Self.bool(Keys.showParOutput, default: true, in: defaults)
         lastWindowWidth = defaults.double(forKey: Keys.lastWindowWidth)
         lastWindowHeight = defaults.double(forKey: Keys.lastWindowHeight)
@@ -336,6 +343,7 @@ public final class Settings {
         public static let autoPostProcess = "AutoPostProcess"
         public static let rules = "PostProcessRules"
         public static let simultaneousProcessing = "SimultaneousProcessing"
+        public static let scanSubfoldersForSets = "ScanSubfoldersForSets"
         public static let showParOutput = "ShowParOutput"
         public static let lastWindowWidth = "ParWindowWidth"
         public static let lastWindowHeight = "ParWindowHeight"

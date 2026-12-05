@@ -115,6 +115,24 @@ public final class AppModel {
         return route
     }
 
+    /// Builds the route for one of the sets a folder-open found (v1.3): the folder's grant plus
+    /// the set's own file, so the window verifies that set with the folder's access wherever in
+    /// the tree it lives — one grant covers every set found. The set's bookmark is minted inside
+    /// the folder's scope (outside it a file in a subfolder may not be reachable). Nil when the
+    /// folder can no longer be reached.
+    public func makeRoute(openingSet anchor: URL, inFolder folder: URL) -> SessionRoute? {
+        guard let folderBookmark = try? ScopedAccess.bookmark(for: folder),
+            let scope = try? ScopedAccess.resolve(folderBookmark)
+        else { return nil }
+        defer { if scope.didStart { scope.url.stopAccessingSecurityScopedResource() } }
+        guard let anchorBookmark = try? ScopedAccess.bookmark(for: anchor) else { return nil }
+        var route = SessionRoute(mode: .verifyRepair, autoRepair: settings.autoRepair)
+        route.folderBookmark = folderBookmark
+        route.anchorBookmark = anchorBookmark
+        freshRouteIDs.insert(route.id)
+        return route
+    }
+
     /// Builds an extraction route for a RAR archive (Cmd-U, Finder open, drop).
     public func makeRoute(extracting url: URL) -> SessionRoute {
         var route = SessionRoute(mode: .extractArchive)

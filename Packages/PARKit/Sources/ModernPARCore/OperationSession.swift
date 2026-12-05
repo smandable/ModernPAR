@@ -42,6 +42,12 @@ public final class OperationSession {
     /// Verify can hand the engine a route with fresh security-scoped bookmarks.
     public private(set) var openedURL: URL?
     public private(set) var anchorURL: URL?
+    /// The other PAR sets a folder-open found besides the one this window took (v1.3), one
+    /// file per set, nearest first. Published only when the open asked for them
+    /// (`reportsOtherSets`); the window opens each in its own window, asking first when there
+    /// are many. `otherSetsFound` bumps each time a new list is published.
+    public private(set) var otherSets: [URL] = []
+    public private(set) var otherSetsFound = 0
     /// Where extraction placed its output (ROADMAP Phase 4) — powers "Show in Finder".
     public private(set) var placedURL: URL?
     /// Whether the anchor is an archive (.rar/.zip/.001/SFX) — resolved ONCE when the anchor
@@ -579,22 +585,32 @@ public final class OperationSession {
 
     // MARK: - Opening a set (native parse, then optional auto-verify)
 
-    /// Opens a `.par2` / `.par` / `.pNN` file — or a folder containing one — and populates the
+    /// Opens a `.par2` / `.par` / `.pNN` file — or a folder holding sets — and populates the
     /// file table and header from the native read-only parser. When `thenVerifyUsing` is given
     /// (fresh user-initiated opens), a verify chains automatically after a successful parse —
     /// the MacPAR open → verify → repair loop. Restored windows pass nil: they must never
     /// auto-fire a destructive repair without consent. (ROADMAP Phase 3)
+    ///
+    /// A folder (v1.3): `anchor`, when given, is the set to open inside it — a window opened
+    /// for one of a folder's sets keeps the folder as what it opened, so the folder's grant
+    /// covers the set wherever in the tree it lives. Without one, the folder is scanned
+    /// (`FolderSetScanner`, into subfolders when `includingSubfolders`), the nearest set opens
+    /// here, and with `reportsOtherSets` the rest are published in `otherSets`.
     public func open(
         _ url: URL,
+        anchor: URL? = nil,
         thenVerifyUsing engine: (any PAR2Engine)? = nil,
-        autoRepair: Bool = true
+        autoRepair: Bool = true,
+        includingSubfolders: Bool = true,
+        reportsOtherSets: Bool = false
     ) {
         stopRun()
         reset()
         setBusy(true)
         docStatus = .checking
         task = Task { [weak self] in
-            let outcome = await Self.parse(url: url)
+            let outcome = await Self.parse(
+                url: url, anchor: anchor, includingSubfolders: includingSubfolders)
             guard let self, !Task.isCancelled else { return }
             self.parSet = outcome.parSet
             self.openedURL = url
@@ -609,6 +625,17 @@ public final class OperationSession {
             self.log.append(contentsOf: outcome.logLines)
             self.docStatus = outcome.docStatus
             self.setBusy(false)
+            if reportsOtherSets, !outcome.otherSets.isEmpty {
+                let count = outcome.otherSets.count
+                let others =
+                    count == 1
+                    ? "the other one opens in its own window"
+                    : "the other \(count) open in their own windows"
+                self.log.append(
+                    "“\(url.lastPathComponent)” holds \(count + 1) PAR sets; \(others).")
+                self.otherSets = outcome.otherSets
+                self.otherSetsFound += 1
+            }
             // Both kinds auto-verify now — PAR1 runs through the native engine (Phase 8).
             // A set with the empty-file checksum defect is the one exception: it opens
             // read-only, because its verdict would be wrong and auto-repair would act on it.
@@ -680,17 +707,39 @@ public final class OperationSession {
         var rows: [FileEntry] = []
         var docStatus: DocStatus = .waitingToStart
         var logLines: [String] = []
+        var otherSets: [URL] = []
     }
 
     /// Runs off the main actor. Brackets the work in a security-scoped grant (drag-drop and
     /// dock-open URLs are not auto-scoped — ARCHITECTURE.md §5.2), then dispatches on file type.
-    private nonisolated static func parse(url: URL) async -> ParseOutcome {
+    private nonisolated static func parse(
+        url: URL, anchor explicitAnchor: URL?, includingSubfolders: Bool
+    ) async -> ParseOutcome {
         let scope = beginScopedAccess(url)
         defer { scope.end() }
 
         var outcome = ParseOutcome()
         do {
-            guard let anchor = anchorFile(for: scope.url) else {
+            let found: URL?
+            let isFolder =
+                (try? scope.url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            if let explicitAnchor {
+                // Only a set inside the opened folder: a route is persisted data.
+                let folder = scope.url.standardizedFileURL.path
+                let path = explicitAnchor.standardizedFileURL.path
+                found =
+                    path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
+                    ? explicitAnchor : nil
+            } else if isFolder {
+                let scan = FolderSetScanner.scan(
+                    scope.url, includingSubfolders: includingSubfolders)
+                if let note = scan.limitNote { outcome.logLines.append(note) }
+                found = scan.anchors.first ?? anchorFile(for: scope.url)
+                outcome.otherSets = Array(scan.anchors.dropFirst())
+            } else {
+                found = anchorFile(for: scope.url)
+            }
+            guard let anchor = found else {
                 outcome.docStatus = .notValid
                 outcome.logLines = ["No PAR file found at \(scope.url.lastPathComponent)."]
                 return outcome
@@ -830,6 +879,7 @@ public final class OperationSession {
             // file list reading as an archive (`fileListKind`) before any run starts.
             runKind = .verifyRepair
             parFilesSwept = false
+            otherSets = []
             lastRunFolderBookmark = nil
             lastVerifyEndedGreen = false
             lastExtractionFullyDelivered = false
