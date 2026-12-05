@@ -210,48 +210,13 @@ enum EngineRunSupport {
         return map
     }
 
-    /// Mirrors `DescriptionPacket::TranslateFilenameFromPar2ToLocal` for macOS at nlNormal:
-    /// '\' → '/', bytes < 32 → "%XX" (uppercase hex), then the engine's two path guards — a
-    /// LEADING '/' becomes "%2F" and every "../" becomes "%2E%2E/" (descriptionpacket.cpp, the
-    /// non-_WIN32 tail). Without the guards the roster key for such a file never matches the
-    /// name the engine prints, so its row gets no status and no blocks-needed count, and a
-    /// repair that restores it reports nothing repaired.
+    /// The name the engine prints and opens for a Description-packet name: the par2→local
+    /// translation in `Par2LocalName` (shared with the file list, which must find the same
+    /// file). Without its path guards the roster key for such a file never matches the name the
+    /// engine prints, so its row gets no status and no blocks-needed count, and a repair that
+    /// restores it reports nothing repaired.
     static func engineDisplayName(for asciiName: String) -> String {
-        let hexDigits = Array("0123456789ABCDEF".utf8)
-        var bytes: [UInt8] = []
-        bytes.reserveCapacity(asciiName.utf8.count)
-        for byte in asciiName.utf8 {
-            if byte < 32 {
-                bytes.append(UInt8(ascii: "%"))
-                bytes.append(hexDigits[Int(byte >> 4)])
-                bytes.append(hexDigits[Int(byte & 0x0F)])
-            } else if byte == UInt8(ascii: "\\") {
-                bytes.append(UInt8(ascii: "/"))
-            } else {
-                bytes.append(byte)
-            }
-        }
-        if bytes.first == UInt8(ascii: "/") {
-            bytes.replaceSubrange(0..<1, with: Array("%2F".utf8))
-        }
-        // The engine rewrites the ".." of every "../", left to right, leaving the slash.
-        let dot = UInt8(ascii: ".")
-        let slash = UInt8(ascii: "/")
-        var guarded: [UInt8] = []
-        guarded.reserveCapacity(bytes.count)
-        var index = 0
-        while index < bytes.count {
-            if bytes[index] == dot, index + 2 < bytes.count, bytes[index + 1] == dot,
-                bytes[index + 2] == slash
-            {
-                guarded.append(contentsOf: Array("%2E%2E".utf8))
-                index += 2
-            } else {
-                guarded.append(bytes[index])
-                index += 1
-            }
-        }
-        return String(decoding: guarded, as: UTF8.self)
+        Par2LocalName.translate(asciiName)
     }
 
     /// Maps the engine result (libpar2 `Result` — identical numeric values for the shim enum

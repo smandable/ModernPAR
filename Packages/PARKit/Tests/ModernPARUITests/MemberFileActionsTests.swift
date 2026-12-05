@@ -1,0 +1,77 @@
+import Foundation
+import Testing
+
+@testable import ModernPARCore
+@testable import ModernPARUI
+
+/// Which files the verify list's Show in Finder and Quick Look hand over (v1.2): the file the
+/// engine verified, inside the set folder, never a missing row.
+@MainActor
+struct MemberFileActionsTests {
+    private func makeFolder(_ files: [String]) throws -> URL {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent(
+                "MemberFileActionsTests-\(UUID().uuidString)", isDirectory: true)
+        for file in files {
+            let url = folder.appendingPathComponent(file)
+            try FileManager.default.createDirectory(
+                at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data("x".utf8).write(to: url)
+        }
+        return folder
+    }
+
+    private func row(ascii: String, unicode: String? = nil, status: FileStatus = .ok) -> FileEntry {
+        let id = MD5Digest.hash(Data(ascii.utf8))
+        let d = Par2FileDescription(
+            fileID: id, fileMD5: id, md5of16k: id, length: 1, asciiName: ascii,
+            unicodeName: unicode, fileIDVerified: true)
+        return ParSet.row(id: id, for: d, status: status)
+    }
+
+    private func names(_ urls: [URL], in folder: URL) -> [String] {
+        let base = folder.standardizedFileURL.path + "/"
+        return urls.map { String($0.standardizedFileURL.path.dropFirst(base.count)) }
+    }
+
+    @Test func aUnicodeAliasOpensTheVerifiedFileNotTheAlias() throws {
+        let folder = try makeFolder(["real.bin", "alias.bin"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let found = MemberFileActions.urls(
+            of: [row(ascii: "real.bin", unicode: "alias.bin")], in: folder, readable: true)
+        #expect(names(found, in: folder) == ["real.bin"])
+    }
+
+    @Test func translatedNamesOpenAtTheTranslatedPath() throws {
+        let folder = try makeFolder(["sub/file.bin", "ctl%01x.bin", "%2Fetc/passwd"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rows = [
+            row(ascii: "sub\\file.bin"), row(ascii: "ctl\u{01}x.bin"), row(ascii: "/etc/passwd"),
+        ]
+        let found = MemberFileActions.urls(of: rows, in: folder, readable: false)
+        #expect(names(found, in: folder) == ["sub/file.bin", "ctl%01x.bin", "%2Fetc/passwd"])
+    }
+
+    @Test func missingRowsAndAbsentFilesAreLeftOut() throws {
+        let folder = try makeFolder(["here.bin"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let rows = [
+            row(ascii: "here.bin"), row(ascii: "gone.bin"),
+            row(ascii: "here.bin", status: .recoverableMissing),
+        ]
+        #expect(
+            names(MemberFileActions.urls(of: rows, in: folder, readable: false), in: folder) == [
+                "here.bin"
+            ])
+        #expect(MemberFileActions.canOpen(rows, setFolder: folder))
+        #expect(!MemberFileActions.canOpen(rows, setFolder: nil))
+    }
+
+    @Test func par1AndArchiveRowsUseTheirOwnName() throws {
+        let folder = try makeFolder(["plain.bin"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let found = MemberFileActions.urls(
+            of: [FileEntry(name: "plain.bin", status: .ok)], in: folder, readable: true)
+        #expect(names(found, in: folder) == ["plain.bin"])
+    }
+}

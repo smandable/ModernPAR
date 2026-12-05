@@ -41,7 +41,7 @@ enum MemberFileActions {
         let fileManager = FileManager.default
         return entries.lazy
             .filter { !$0.status.isMissingFromDisk }
-            .compactMap { SetMemberLocation.url(ofMember: $0.name, inSetFolder: folder) }
+            .compactMap { SetMemberLocation.url(ofMember: $0.nameOnDisk, inSetFolder: folder) }
             .filter {
                 readable
                     ? fileManager.isReadableFile(atPath: $0.path)

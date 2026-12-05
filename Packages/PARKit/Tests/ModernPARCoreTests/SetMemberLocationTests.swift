@@ -33,4 +33,54 @@ struct SetMemberLocationTests {
         for status in missing { #expect(status.isMissingFromDisk, "\(status)") }
         for status in present { #expect(!status.isMissingFromDisk, "\(status)") }
     }
+
+    // MARK: - The file the engine verified
+
+    private func description(ascii: String, unicode: String? = nil) -> Par2FileDescription {
+        let id = MD5Digest.hash(Data(ascii.utf8))
+        return Par2FileDescription(
+            fileID: id, fileMD5: id, md5of16k: id, length: 10, asciiName: ascii,
+            unicodeName: unicode, fileIDVerified: true)
+    }
+
+    private func row(ascii: String, unicode: String? = nil) -> FileEntry {
+        let d = description(ascii: ascii, unicode: unicode)
+        return ParSet.row(id: d.fileID, for: d, status: .ok)
+    }
+
+    @Test func aUnicodeAliasIsShownButTheVerifiedFileIsFound() {
+        // A crafted set can give a file a Unicode name that is another file in the folder; the
+        // engine verifies the ASCII-field name, so that is the file to show.
+        let entry = row(ascii: "real.bin", unicode: "alias.bin")
+        #expect(entry.name == "alias.bin")
+        #expect(entry.nameOnDisk == "real.bin")
+    }
+
+    @Test func namesTheEngineTranslatesAreFoundAtTheTranslatedPath() {
+        #expect(row(ascii: "sub\\file.bin").nameOnDisk == "sub/file.bin")
+        #expect(row(ascii: "ctl\u{01}x.bin").nameOnDisk == "ctl%01x.bin")
+        #expect(row(ascii: "/etc/passwd").nameOnDisk == "%2Fetc/passwd")
+        #expect(row(ascii: "../escape.bin").nameOnDisk == "%2E%2E/escape.bin")
+        // The translated names stay inside the set folder.
+        for ascii in ["/etc/passwd", "../escape.bin", "a\\..\\..\\b"] {
+            let url = SetMemberLocation.url(
+                ofMember: row(ascii: ascii).nameOnDisk, inSetFolder: folder)
+            #expect(url?.path.hasPrefix(folder.path + "/") == true, "\(ascii)")
+        }
+    }
+
+    @Test func plainNamesNeedNoSeparateDiskName() {
+        let entry = row(ascii: "movie.part1.rar")
+        #expect(entry.diskName == nil)
+        #expect(entry.nameOnDisk == "movie.part1.rar")
+        // A Unicode name that matches the ASCII field also needs none.
+        #expect(row(ascii: "naïve.bin", unicode: "naïve.bin").diskName == nil)
+    }
+
+    @Test func translationMatchesTheEnginesRules() {
+        #expect(Par2LocalName.translate("plain.bin") == "plain.bin")
+        #expect(Par2LocalName.translate("/../x.bin") == "%2F%2E%2E/x.bin")
+        #expect(Par2LocalName.translate("../../x") == "%2E%2E/%2E%2E/x")
+        #expect(Par2LocalName.translate("..bin") == "..bin")
+    }
 }
