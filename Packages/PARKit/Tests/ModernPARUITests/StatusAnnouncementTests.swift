@@ -92,6 +92,35 @@ struct StatusAnnouncementTests {
         #expect(announcer.observe(.allFilesOK, isBusy: false, sequence: 5) == nil)
     }
 
+    @Test func aWindowClosingOnItsOutcomeStillAnnouncesIt() {
+        // Closing after automatic post-processing: the window goes as soon as the status
+        // turns green, while the run is still winding down.
+        var closing = OutcomeAnnouncer()
+        _ = closing.observe(.waitingToStart, isBusy: false)
+        _ = closing.observe(.extracting, isBusy: true)
+        #expect(closing.observe(.extractedSuccessfully, isBusy: true) == nil)
+        #expect(
+            closing.leaving(.extractedSuccessfully, isBusy: true)?.hasPrefix("Succeeded.") == true)
+        // The window can go before the status bar ever observed the green status.
+        var unseen = OutcomeAnnouncer()
+        _ = unseen.observe(.extracting, isBusy: true)
+        #expect(unseen.leaving(.extractedSuccessfully, isBusy: true) != nil)
+
+        // Already announced, or nothing to announce: silent.
+        var settled = OutcomeAnnouncer()
+        _ = settled.observe(.checking, isBusy: true)
+        _ = settled.observe(.allFilesOK, isBusy: false)
+        #expect(settled.leaving(.allFilesOK, isBusy: false) == nil)
+        var midRun = OutcomeAnnouncer()
+        _ = midRun.observe(.checking, isBusy: true)
+        #expect(midRun.leaving(.checking, isBusy: true) == nil)
+        var cancelling = OutcomeAnnouncer()
+        _ = cancelling.observe(.cancelled, isBusy: true)
+        #expect(cancelling.leaving(.cancelled, isBusy: false) == nil)
+        #expect(
+            midRun.leaving(.extractionFailed, isBusy: false, retryingPassword: true) == nil)
+    }
+
     @Test func passingStatesAreNotOutcomes() {
         let passing: [DocStatus] = [
             .waitingToStart, .newParFileNeeded, .checking, .repairing, .extracting, .creating,
