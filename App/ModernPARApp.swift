@@ -34,8 +34,20 @@ struct ModernPARApp: App {
             // Finder open-with / dock-drop routing lives inside SetWindow (OpenFilesClaimant):
             // a pristine window claims the first opened URL itself, so launching the app by
             // double-clicking a .par2 doesn't leave an extra empty window behind.
+            //
+            // SwiftUI picks the scene for an open event. Set windows accept every event, so an
+            // open with a window already up reuses it instead of making a new one, and a cold
+            // launch makes exactly one set window. SwiftUI then gives the FIRST URL to this
+            // window's onOpenURL and passes only the rest to the app delegate's
+            // application(_:open:) — both feed the same broker. (GitHub issue #3)
             SetWindow(route: route)
                 .environment(model)
+                .handlesExternalEvents(preferring: ["*"], allowing: ["*"])
+                .onOpenURL { url in
+                    // The registered modernpar:// scheme carries no document to open.
+                    guard url.isFileURL else { return }
+                    OpenFilesBroker.deliver([url])
+                }
         } defaultValue: {
             // The original's "Default document type when program starts" (`DefaultPar`).
             SessionRoute(mode: model.settings.defaultMode)
@@ -44,7 +56,6 @@ struct ModernPARApp: App {
             width: model.settings.lastWindowWidth > 0 ? model.settings.lastWindowWidth : 700,
             height: model.settings.lastWindowHeight > 0 ? model.settings.lastWindowHeight : 480
         )
-        .handlesExternalEvents(matching: ["modernpar"])
         .commands {
             ModernPARCommands(model: model)
             UpdaterCommands(support: updaterSupport)
@@ -55,14 +66,21 @@ struct ModernPARApp: App {
                 .environment(model)
         }
 
+        // Both utility windows match NO external events. A scene without the modifier is
+        // eligible for any of them, and while the set windows only matched "modernpar",
+        // SwiftUI handed every Finder open / dock drop to Help: it popped up on each
+        // double-click, and on a cold launch it was the ONLY window, so the opened set sat
+        // buffered with no window to claim it. (GitHub issue #3)
         Window("ModernPAR Help", id: "modernpar-help") {
             HelpView()
         }
         .windowResizability(.contentSize)
+        .handlesExternalEvents(matching: [])
 
         Window("Acknowledgements", id: "modernpar-acknowledgements") {
             AcknowledgementsView()
         }
         .windowResizability(.contentSize)
+        .handlesExternalEvents(matching: [])
     }
 }
