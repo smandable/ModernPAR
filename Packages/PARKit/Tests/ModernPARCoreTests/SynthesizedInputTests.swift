@@ -430,4 +430,12 @@ struct Par1SynthesizedTests {
         let parsed = try Par1Parser.parse(archive)
         #expect(parsed.files[0].name == "escape.dat")
     }
+
+    @Test(arguments: ["..", ".", "", "a/..", "x/.", "/"])
+    func aPar1NameThatIsNotAFileNameIsRefused(name: String) {
+        let archive = Par1Builder.archive(files: [
+            .init(name: name, size: 10, md5: MD5Digest.hash(Data([9])).bytes, status: 1)
+        ])
+        #expect(throws: (any Error).self) { try Par1Parser.parse(archive) }
+    }
 }

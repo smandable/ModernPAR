@@ -37,11 +37,13 @@ public enum PostProcessor {
         // The matched name comes from the parsed PAR2 roster (untrusted). Refuse anything but
         // a single safe path component so a hostile set cannot point the action at a sibling
         // or parent folder (an out-of-folder powerbox prompt, or worse). (Phase 5 review)
-        guard let filename = PostProcessRules.payloadName(for: match.file) else {
+        guard let filename = PostProcessRules.payloadName(for: match.file),
+            let payload = SetMemberLocation.url(
+                ofMember: filename, inSetFolder: anchor.deletingLastPathComponent())
+        else {
             session.note("Refusing post-process target \"\(match.file.nameOnDisk)\" (unsafe name).")
             return .none
         }
-        let payload = anchor.deletingLastPathComponent().appendingPathComponent(filename)
 
         switch match.rule.action {
         case .builtInUnrar, .builtInUnzip:

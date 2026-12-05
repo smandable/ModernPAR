@@ -112,6 +112,11 @@ public enum Par1Parser {
             // Spec says the name carries no path; never trust that on disk-bound input. Strip any
             // path components here so Phase 2 verify can't be steered outside the set folder.
             let name = decoded.split(separator: "/").last.map(String.init) ?? decoded
+            // What survives must still be a file name: an empty name, `.`, `..` or `/` would make
+            // the set's own folder (or its parent) a member, which a repair moves aside.
+            guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else {
+                throw ParseError.malformedFileList
+            }
             files.append(
                 Par1FileEntry(
                     statusFlags: status,

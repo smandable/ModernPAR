@@ -81,26 +81,34 @@ public struct PostProcessRules: Sendable, Equatable, Codable {
         return nil
     }
 
-    /// `firstMatch(in:)` over a set's rows: patterns match the name the list shows, and the
+    /// `firstMatch(in:)` over a set's rows: patterns match the FILE NAME the list shows (the
+    /// last component of a member in a subfolder, so `*.rar` finds `CD1/movie.rar`), and the
     /// matched row comes back so the caller can hand over the file on disk (`nameOnDisk`) —
     /// the one the engine verified, which a crafted Unicode name can differ from.
     public func firstMatch(inRows rows: [FileEntry]) -> (rule: PostProcessRule, file: FileEntry)? {
         for rule in allRules {
-            if let file = rows.first(where: { rule.matches($0.name) }) {
+            if let file = rows.first(where: {
+                rule.matches(String($0.name.split(separator: "/").last ?? ""))
+            }) {
                 return (rule, file)
             }
         }
         return nil
     }
 
-    /// The name of the file a post-process action may be handed for `file`: its on-disk name,
-    /// when that is a single, non-hidden path component in the set's folder. The roster is
-    /// untrusted, so anything else is refused (nil) — a hostile set must not point an action
-    /// at a sibling or parent folder.
+    /// The path (inside the set's folder) of the file a post-process action may be handed for
+    /// `file`: its on-disk name, which may lead into subfolders of the set's folder. The roster
+    /// is untrusted, so anything but plain, non-hidden components is refused (nil) — no empty,
+    /// `.` or `..` component, and none of the engine's own escape markers (`%2E%2E` for a `..`
+    /// it defused, a leading `%2F` for an absolute path): a hostile set must not point an
+    /// action at a sibling or parent folder. The caller still resolves the path with
+    /// `SetMemberLocation`, which refuses a symbolic link out of the folder.
     public static func payloadName(for file: FileEntry) -> String? {
         let name = file.nameOnDisk
-        guard !name.isEmpty, name == (name as NSString).lastPathComponent,
-            !name.hasPrefix("."), !name.contains("/")
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+        guard !name.isEmpty, !parts.isEmpty,
+            !parts.contains(where: { $0.isEmpty || $0.hasPrefix(".") || $0 == "%2E%2E" }),
+            !name.hasPrefix("%2F")
         else { return nil }
         return name
     }
