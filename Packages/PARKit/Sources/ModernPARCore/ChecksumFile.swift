@@ -72,7 +72,9 @@ public struct ChecksumList: Sendable, Hashable {
     public var format: ChecksumFormat
     public var entries: [ChecksumEntry]
     /// Lines that were neither blank, a comment, nor a valid entry (including over-long
-    /// ones), and the first of them.
+    /// ones), and the first of them. Comments are lines whose first non-blank character is
+    /// `;` (SFV) or `#` / `;` (MD5); blank lines hold only spaces and tabs. A check of a list
+    /// with skipped lines is never all correct (`ChecksumTally.linesNotUnderstood`).
     public var skippedLines = 0
     public var firstSkippedLine: Int?
     /// Lines repeating an earlier entry's name and checksum, left out of the list.
@@ -101,7 +103,7 @@ public struct ChecksumList: Sendable, Hashable {
         }
         if skippedLines > 0, let first = firstSkippedLine {
             lines.append(
-                "Skipped \(Self.lines(skippedLines)) that are not checksum entries (first: line \(first))."
+                "\(Self.lines(skippedLines)) \(skippedLines == 1 ? "is" : "are") not a checksum entry, a comment or blank (first: line \(first)); the check cannot be all correct while \(skippedLines == 1 ? "it is" : "they are") there."
             )
         }
         if duplicateLines > 0 {

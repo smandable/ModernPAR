@@ -77,9 +77,13 @@ public struct SetHeader: View {
 public struct ChecksumHeader: View {
     let format: ChecksumFormat
     let rows: [FileEntry]
-    public init(format: ChecksumFormat, rows: [FileEntry]) {
+    /// Lines of the checksum file that are not entries, comments or blank: shown here, so the
+    /// reason a check cannot end all correct is on screen without the output pane.
+    let linesNotUnderstood: Int
+    public init(format: ChecksumFormat, rows: [FileEntry], linesNotUnderstood: Int = 0) {
         self.format = format
         self.rows = rows
+        self.linesNotUnderstood = linesNotUnderstood
     }
 
     public var body: some View {
@@ -89,6 +93,13 @@ public struct ChecksumHeader: View {
             if totalBytes > 0 {
                 let total = totalBytes.formatted(.byteCount(style: .file))
                 fact(total, systemImage: "externaldrive", spoken: "\(total) in total")
+            }
+            if linesNotUnderstood > 0 {
+                fact(
+                    linesNotUnderstood == 1
+                        ? "1 line not understood"
+                        : "\(linesNotUnderstood.formatted()) lines not understood",
+                    systemImage: "exclamationmark.triangle")
             }
             fact("Verify only, no recovery data", systemImage: "checkmark.shield")
             Spacer()

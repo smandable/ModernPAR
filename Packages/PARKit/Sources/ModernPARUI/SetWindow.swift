@@ -60,7 +60,9 @@ public struct SetWindow: View {
                 SetHeader(set: set)
                 Divider()
             } else if let format = session.checksumFormat, session.fileListKind == .checksumList {
-                ChecksumHeader(format: format, rows: session.rows)
+                ChecksumHeader(
+                    format: format, rows: session.rows,
+                    linesNotUnderstood: session.checksumList?.skippedLines ?? 0)
                 Divider()
             }
             FileTable(

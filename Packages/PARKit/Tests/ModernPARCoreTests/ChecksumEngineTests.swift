@@ -137,6 +137,55 @@ struct ChecksumEngineTests {
         #expect(run.progress.count < 2_000)
     }
 
+    /// A line the parser could not read may name a file that was never checked, so it can
+    /// never end green (and so never fire post-processing). Comments and blank lines can.
+    @Test func linesNotUnderstoodKeepTheResultFromGreen() throws {
+        let scratch = try Scratch()
+        defer { scratch.cleanUp() }
+        let part1 = Data("part one".utf8)
+        try scratch.write("movie.part1.rar", part1)
+        let crc = Self.crc(part1)
+        let longName = String(repeating: "x", count: ChecksumFileParser.maxLineBytes)
+        let shapes = [
+            "movie.part2.rar 1A2B3C4",  // seven digits
+            "movie.part2.rar 1A2B3C4D5",  // nine digits
+            "movie.part2.rar 0x1A2B3C4D",
+            "movie.part2.rar 1A2B3C4Dzz",
+            "movie.part2.rar \(String(repeating: "ab", count: 20))",  // SHA-1
+            "\(longName) 1A2B3C4D",
+        ]
+        for shape in shapes {
+            let text = "; comment\n\nmovie.part1.rar \(crc)\n\(shape)\n   \n"
+            let run = try check(text, format: .sfv, in: scratch)
+            #expect(run.statuses == ["movie.part1.rar": .ok])
+            #expect(
+                run.docStatus == .checksumMismatch(ChecksumTally(linesNotUnderstood: 1)),
+                "\(shape.prefix(40))")
+            #expect(run.log.contains { $0.contains("1 line of the checksum file") })
+        }
+        // A NUL in the checksum field, and an md5 escape coreutils does not write.
+        var withNUL = Data("movie.part1.rar \(crc)\nmovie.part2.rar 1A2B".utf8)
+        withNUL.append(0)
+        withNUL.append(Data("3C4D\n".utf8))
+        let list = try ChecksumFileParser.parse(withNUL, format: .sfv)
+        var run = Run()
+        ChecksumEngine.check(
+            list, inFolder: scratch.folder, token: ChecksumCancelToken(), chunkSize: 1 << 20
+        ) { run.events.append($0) }
+        #expect(run.docStatus == .checksumMismatch(ChecksumTally(linesNotUnderstood: 1)))
+        let md5 = try check(
+            "\(Self.md5(part1))  movie.part1.rar\n\\\(Self.md5(part1))  a\\tb.rar\n# comment\n",
+            format: .md5, in: scratch)
+        #expect(md5.docStatus == .checksumMismatch(ChecksumTally(linesNotUnderstood: 1)))
+        // Comments and blank lines alone leave it green.
+        let clean = try check(
+            "; c\n  ; indented\n\n\t\nmovie.part1.rar \(crc)\n", format: .sfv, in: scratch)
+        #expect(clean.docStatus == .allFilesOK)
+        let cleanMD5 = try check(
+            "# c\n; c\n\n\(Self.md5(part1))  movie.part1.rar\n", format: .md5, in: scratch)
+        #expect(cleanMD5.docStatus == .allFilesOK)
+    }
+
     @Test func damagedMD5IsReported() throws {
         let scratch = try Scratch()
         defer { scratch.cleanUp() }
