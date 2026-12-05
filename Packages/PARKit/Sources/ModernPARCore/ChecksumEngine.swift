@@ -14,15 +14,25 @@ public struct ChecksumTally: Sendable, Hashable {
     public var unreadable = 0
     /// Listed under a name that leads outside the checksum file's folder, so never read.
     public var notChecked = 0
+    /// Lines of the checksum file that are neither an entry, a comment nor blank. Any one of
+    /// them may name a file that was never checked, so the result cannot be all correct.
+    public var linesNotUnderstood = 0
 
-    public init(damaged: Int = 0, missing: Int = 0, unreadable: Int = 0, notChecked: Int = 0) {
+    public init(
+        damaged: Int = 0, missing: Int = 0, unreadable: Int = 0, notChecked: Int = 0,
+        linesNotUnderstood: Int = 0
+    ) {
         self.damaged = damaged
         self.missing = missing
         self.unreadable = unreadable
         self.notChecked = notChecked
+        self.linesNotUnderstood = linesNotUnderstood
     }
 
-    public var isClean: Bool { damaged == 0 && missing == 0 && unreadable == 0 && notChecked == 0 }
+    public var isClean: Bool {
+        damaged == 0 && missing == 0 && unreadable == 0 && notChecked == 0
+            && linesNotUnderstood == 0
+    }
 
     /// "2 damaged, 1 missing" — only the counts that are not zero.
     public var summary: String {
@@ -31,6 +41,12 @@ public struct ChecksumTally: Sendable, Hashable {
         if missing > 0 { parts.append("\(missing.formatted()) missing") }
         if unreadable > 0 { parts.append("\(unreadable.formatted()) unreadable") }
         if notChecked > 0 { parts.append("\(notChecked.formatted()) not checked") }
+        if linesNotUnderstood > 0 {
+            parts.append(
+                linesNotUnderstood == 1
+                    ? "1 line not understood"
+                    : "\(linesNotUnderstood.formatted()) lines not understood")
+        }
         return parts.joined(separator: ", ")
     }
 }
@@ -173,7 +189,7 @@ public final class ChecksumEngine: PAR2Engine, Sendable {
         // ── Hash ────────────────────────────────────────────────────────────────────────
         var buffer = [UInt8](repeating: 0, count: chunkSize)
         var digests: [String: ChecksumFileIO.Digest] = [:]
-        var tally = ChecksumTally()
+        var tally = ChecksumTally(linesNotUnderstood: list.skippedLines)
         var problemLines = 0
         func problem(_ line: String) {
             problemLines += 1
@@ -247,6 +263,13 @@ public final class ChecksumEngine: PAR2Engine, Sendable {
             emit(
                 .logLine(
                     "… and \((problemLines - maxProblemLines).formatted()) more files with problems."
+                ))
+        }
+        if list.skippedLines > 0, let first = list.firstSkippedLine {
+            let lines = list.skippedLines == 1 ? "1 line" : "\(list.skippedLines.formatted()) lines"
+            emit(
+                .logLine(
+                    "\(lines) of the checksum file \(list.skippedLines == 1 ? "is" : "are") not a checksum entry, a comment or blank (first: line \(first)), so a listed file may not have been checked."
                 ))
         }
         emit(.overallProgress(fraction: 1))
