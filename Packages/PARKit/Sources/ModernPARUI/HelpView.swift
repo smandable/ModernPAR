@@ -24,6 +24,13 @@ public struct HelpView: View {
                     ".1" suffix. PAR2 sets repair through the embedded par2cmdline-turbo \
                     engine; PAR1 sets (.par/.pNN) repair through ModernPAR's own native \
                     engine — no Rosetta involved.
+
+                    Open a folder the same way and every PAR set in it opens, each in its \
+                    own window — and the sets in its subfolders too, unless "When opening a \
+                    folder, also open the sets in its subfolders" is off (Settings ▸ \
+                    Other). ModernPAR asks before opening more than 10 windows. Hidden \
+                    folders, packages and symbolic links are not looked into, and one \
+                    folder grant covers every set inside it.
                     """)
 
                 section(

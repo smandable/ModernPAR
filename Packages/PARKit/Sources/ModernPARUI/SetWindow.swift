@@ -27,6 +27,9 @@ public struct SetWindow: View {
     @State private var selection: Set<UUID> = []
     /// The "verify/repair finished" notification, one per pipeline.
     @State private var completionNotifier = CompletionNotifier()
+    /// The other sets a folder-open found, waiting for the user's yes when there are more
+    /// than `FolderSetScanner.windowsWithoutAsking` of them (v1.3).
+    @State private var pendingOtherSets: PendingSets?
 
     let route: SessionRoute?
     public init(route: SessionRoute?) { self.route = route }
@@ -136,6 +139,30 @@ public struct SetWindow: View {
         }
         .task(id: route?.id) {
             autoRunFromRoute()
+        }
+        .onChange(of: session.otherSetsFound) { _, _ in
+            // A folder-open found more sets than the one this window took: each opens in a
+            // window of its own, queued behind this one. Many windows need a yes first.
+            guard let folder = session.openedURL, !session.otherSets.isEmpty else { return }
+            let found = PendingSets(folder: folder, anchors: session.otherSets)
+            if found.anchors.count + 1 > FolderSetScanner.windowsWithoutAsking {
+                pendingOtherSets = found
+            } else {
+                openOtherSets(found)
+            }
+        }
+        .alert(
+            "Open \((pendingOtherSets?.anchors.count ?? 0) + 1) PAR Sets?",
+            isPresented: Binding(
+                get: { pendingOtherSets != nil }, set: { if !$0 { pendingOtherSets = nil } }),
+            presenting: pendingOtherSets
+        ) { found in
+            Button("Open \(found.anchors.count) More Windows") { openOtherSets(found) }
+            Button("Don’t Open", role: .cancel) {}
+        } message: { found in
+            Text(
+                "“\(found.folder.lastPathComponent)” holds \(found.anchors.count + 1) PAR sets. This window shows the first; each of the others would open in its own window."
+            )
         }
         .onChange(of: session.awaitingFolderGrant) { _, awaiting in
             guard awaiting else { return }
@@ -368,7 +395,21 @@ public struct SetWindow: View {
                 password: run.password, conflicts: run.conflicts)
         } else {
             session.open(
-                url, thenVerifyUsing: model.par2Engine, autoRepair: model.settings.autoRepair)
+                url, thenVerifyUsing: model.par2Engine, autoRepair: model.settings.autoRepair,
+                includingSubfolders: model.settings.scanSubfoldersForSets,
+                reportsOtherSets: true)
+        }
+    }
+
+    /// Opens a window for each of the other sets a folder-open found. Each route carries the
+    /// folder's grant and its own set, so one grant covers every set in the tree; the windows
+    /// take the one-by-one queue behind this one like any multi-open. (v1.3)
+    private func openOtherSets(_ found: PendingSets) {
+        pendingOtherSets = nil
+        for anchor in found.anchors {
+            if let route = model.makeRoute(openingSet: anchor, inFolder: found.folder) {
+                openWindow(value: route)
+            }
         }
     }
 
@@ -400,7 +441,12 @@ public struct SetWindow: View {
         guard let route, session.parSet == nil, session.anchorURL == nil, !session.isBusy
         else { return }
         guard let bookmark = route.anchorBookmark ?? route.folderBookmark else { return }
-        guard let resolved = try? ScopedAccess.resolve(bookmark) else {
+        // One of the sets a folder-open found: the folder is what the window opens (its grant
+        // covers the set), and the set's own file says which one. Resolved first, so the
+        // set's bookmark resolves inside the folder's scope. (v1.3)
+        let setInFolder = setInFolder(of: route)
+        let fromFolder = setInFolder.map { (url: $0.anchor, isStale: false, didStart: false) }
+        guard let resolved = fromFolder ?? (try? ScopedAccess.resolve(bookmark)) else {
             if route.anchorBookmark != nil || route.folderBookmark != nil {
                 session.reportOpenFailure(
                     "The set this window was showing can no longer be found (moved or deleted)."
@@ -416,6 +462,26 @@ public struct SetWindow: View {
             let url = resolved.url
             let mode = route.mode
             let autoRepair = route.autoRepair
+            if let setInFolder {
+                if model.settings.simultaneousProcessing {
+                    session.open(
+                        setInFolder.folder, anchor: setInFolder.anchor,
+                        thenVerifyUsing: model.par2Engine, autoRepair: autoRepair)
+                } else {
+                    queueTicket = model.openQueue.enqueue { ticket in
+                        queueTicket = ticket
+                        guard session.parSet == nil, session.anchorURL == nil, !session.isBusy
+                        else {
+                            releaseQueueTicket()
+                            return
+                        }
+                        session.open(
+                            setInFolder.folder, anchor: setInFolder.anchor,
+                            thenVerifyUsing: model.par2Engine, autoRepair: autoRepair)
+                    }
+                }
+                return
+            }
             if model.settings.simultaneousProcessing {
                 startFreshRun(url, mode: mode, autoRepair: autoRepair)
             } else {
@@ -444,8 +510,13 @@ public struct SetWindow: View {
             }
         } else {
             // The resolved grant stays active for the window's lifetime; the session
-            // re-bookmarks for its own engine runs.
-            session.open(resolved.url)  // restored window: parse only, never auto-repair
+            // re-bookmarks for its own engine runs. Restored windows parse only, never
+            // auto-repair, and never fan out into more windows.
+            if let setInFolder {
+                session.open(setInFolder.folder, anchor: setInFolder.anchor)
+            } else {
+                session.open(resolved.url, includingSubfolders: false)
+            }
         }
     }
 
@@ -473,8 +544,24 @@ public struct SetWindow: View {
                 using: extractor, options: run.options,
                 password: run.password, conflicts: run.conflicts)
         } else {
-            session.open(url, thenVerifyUsing: model.par2Engine, autoRepair: autoRepair)
+            session.open(
+                url, thenVerifyUsing: model.par2Engine, autoRepair: autoRepair,
+                includingSubfolders: model.settings.scanSubfoldersForSets,
+                reportsOtherSets: true)
         }
+    }
+
+    /// The folder and the set inside it when the route is one a folder-open fanned out
+    /// (both bookmarks, the folder's resolving to a folder); nil for every other route. The
+    /// set's bookmark resolves inside the folder's scope, which stays open for the window.
+    private func setInFolder(of route: SessionRoute) -> (folder: URL, anchor: URL)? {
+        guard route.mode == .verifyRepair, let folderBookmark = route.folderBookmark,
+            let anchorBookmark = route.anchorBookmark,
+            let folder = try? ScopedAccess.resolve(folderBookmark),
+            (try? folder.url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true,
+            let anchor = try? ScopedAccess.resolve(anchorBookmark)
+        else { return nil }
+        return (folder.url, anchor.url)
     }
 
     /// The one-time powerbox grant. Re-checks first (another window may have granted the same
@@ -710,4 +797,10 @@ public struct GrantFolderAccessAction {
 
 extension FocusedValues {
     @Entry public var grantFolderAccessAction: GrantFolderAccessAction?
+}
+
+/// The other sets a folder-open found, held while the window asks before opening them.
+private struct PendingSets: Equatable {
+    let folder: URL
+    let anchors: [URL]
 }

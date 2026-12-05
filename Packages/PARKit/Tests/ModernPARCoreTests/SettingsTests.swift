@@ -48,6 +48,7 @@ final class SettingsTests {
         #expect(settings.autoPostProcess)
         #expect(settings.postProcessRules == .standard)
         #expect(!settings.simultaneousProcessing)
+        #expect(settings.scanSubfoldersForSets)
         #expect(settings.showParOutput)
     }
 
@@ -73,6 +74,7 @@ final class SettingsTests {
         first.filenameEncodingIANAName = "windows-1251"
         first.autoPostProcess = false
         first.simultaneousProcessing = true
+        first.scanSubfoldersForSets = false
         first.showParOutput = false
 
         let second = Settings(defaults: defaults)
@@ -96,6 +98,7 @@ final class SettingsTests {
         #expect(second.filenameEncodingPreference == .fixed(ianaName: "windows-1251"))
         #expect(!second.autoPostProcess)
         #expect(second.simultaneousProcessing)
+        #expect(!second.scanSubfoldersForSets)
         #expect(!second.showParOutput)
     }
 

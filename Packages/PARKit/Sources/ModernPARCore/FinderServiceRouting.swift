@@ -63,6 +63,27 @@ public enum FinderServiceRouting {
         return .success(unique(urls))
     }
 
+    /// The PAR sets among `files` (all in one folder, as `FolderSetScanner` lists them): one
+    /// representative per set, chosen exactly as `verifyTargets` chooses for a selection — the
+    /// index `.par2`, else its lowest volume; the `.par`, else the lowest `.pNN`. PAR2 sets
+    /// come before PAR1 sets (a folder-open always preferred PAR2), each kind in name order.
+    /// Archives and other files are not sets and are left out.
+    public static func parSetRepresentatives(_ files: [URL]) -> [URL] {
+        var groups: [String: [URL]] = [:]
+        for url in files {
+            guard let key = groupKey(for: url, isDirectory: { _ in false }),
+                key.hasPrefix("par2:") || key.hasPrefix("par1:")
+            else { continue }
+            groups[key, default: []].append(url)
+        }
+        return groups.sorted { lhs, rhs in
+            let lhsPar2 = lhs.key.hasPrefix("par2:")
+            let rhsPar2 = rhs.key.hasPrefix("par2:")
+            if lhsPar2 != rhsPar2 { return lhsPar2 }
+            return lhs.key.localizedStandardCompare(rhs.key) == .orderedAscending
+        }.compactMap { representative(of: $0.value) }
+    }
+
     /// The selection's file URLs, from the URLs read off a services pasteboard (Finder writes
     /// one `public.file-url` item per selected item) with the legacy `NSFilenamesPboardType`
     /// path list as a fallback when no URL could be read. File-reference URLs
