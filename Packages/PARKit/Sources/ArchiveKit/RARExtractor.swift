@@ -208,6 +208,9 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
             })
         let result = extractArchive(
             at: firstVolume, into: staging, keepBroken: keepBroken, bridge: bridge)
+        bridge.endOpenEntries(
+            stoppedByUser: token.isCancelled || result == UNRARSHIM_CANCELLED
+                || result == UNRARSHIM_MISSING_PASSWORD)
 
         // ── Terminal handling ───────────────────────────────────────────────────────────
         let aborted =

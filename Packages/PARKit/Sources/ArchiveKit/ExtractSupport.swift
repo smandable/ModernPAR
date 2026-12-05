@@ -222,6 +222,8 @@ final class ExtractBridge: @unchecked Sendable {
     private var allFailuresWereLegacyEncrypted = true
     private var missingVolumeName: String?
     private var visitedVolumePaths: [String] = []
+    /// Rows shown as extracting whose entry has not ended yet (started, not done or skipped).
+    private var openRows: Set<UUID> = []
 
     let broker: PasswordBroker
     let token: ExtractCancelToken
@@ -263,8 +265,24 @@ final class ExtractBridge: @unchecked Sendable {
 
     func fileStart(_ name: String, index: Int? = nil) {
         if let row = row(index: index, name: name) {
+            lock.lock()
+            openRows.insert(row.id)
+            lock.unlock()
             continuation.yield(.fileStatusChanged(id: row.id, status: .checking))
         }
+    }
+
+    /// Ends every row still shown as extracting once the extract pass has returned: an entry
+    /// the engine started but never finished (a wrong password, a fatal error, a cancel).
+    /// `stoppedByUser` (a cancel, or a declined password prompt) leaves them "not extracted
+    /// yet"; anything else is a failure, so they read "could not be extracted".
+    func endOpenEntries(stoppedByUser: Bool) {
+        lock.lock()
+        let rows = openRows
+        openRows.removeAll()
+        lock.unlock()
+        let status: FileStatus = stoppedByUser ? .pending : .unrecoverableCorrupt
+        for id in rows { continuation.yield(.fileStatusChanged(id: id, status: status)) }
     }
 
     /// Raw diagnostic line into the par-output pane (engine error details).
@@ -280,6 +298,9 @@ final class ExtractBridge: @unchecked Sendable {
         skippedCount += 1
         lock.unlock()
         if let id = idsByName[name] {
+            lock.lock()
+            openRows.remove(id)
+            lock.unlock()
             continuation.yield(.fileStatusChanged(id: id, status: .notInSet))
         }
         continuation.yield(.logLine("Skipped \"\(name)\" (\(reason))."))
@@ -300,8 +321,10 @@ final class ExtractBridge: @unchecked Sendable {
             failedCount += 1
             if !legacyEncrypted { allFailuresWereLegacyEncrypted = false }
         }
+        let row = row(index: index, name: name)
+        if let row { openRows.remove(row.id) }
         lock.unlock()
-        guard let row = row(index: index, name: name) else { return }
+        guard let row else { return }
         if code == 0 {
             continuation.yield(.fileStatusChanged(id: row.id, status: .ok))
         } else if code == Int32(UNRARSHIM_UNKNOWN_ERROR.rawValue) {
