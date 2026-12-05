@@ -85,6 +85,15 @@ public enum FinderServiceRouting {
         }.compactMap { representative(of: $0.value) }
     }
 
+    /// Which PAR set `url` belongs to (its folder and set name), so a selected volume and a
+    /// set found by scanning its folder count as one; nil for anything that is not a PAR file.
+    public static func parSetKey(for url: URL) -> String? {
+        guard let key = groupKey(for: url, isDirectory: { _ in false }),
+            key.hasPrefix("par2:") || key.hasPrefix("par1:")
+        else { return nil }
+        return key
+    }
+
     /// The selection's file URLs, from the URLs read off a services pasteboard (Finder writes
     /// one `public.file-url` item per selected item) with the legacy `NSFilenamesPboardType`
     /// path list as a fallback when no URL could be read. File-reference URLs
