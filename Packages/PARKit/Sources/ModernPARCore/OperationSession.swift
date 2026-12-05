@@ -1003,9 +1003,12 @@ public final class OperationSession {
                         docStatus = .internalError
                         log.append("Operation failed: not implemented yet.")
                     case .launchFailed(let reason):
-                        // The create engine already published .createFailed as the authoritative
-                        // terminal status; don't override it with the parse-failure status.
-                        if docStatus != .createFailed { docStatus = .notValid }
+                        // The create engine already published .createFailed, and the checksum
+                        // engine .notChecksumFile, as the authoritative terminal status; don't
+                        // override either with the PAR parse-failure status.
+                        if docStatus != .createFailed, docStatus != .notChecksumFile {
+                            docStatus = .notValid
+                        }
                         log.append("Could not start the operation: \(reason)")
                     case .engine(let code, let message):
                         if docStatus == .checking || docStatus == .repairing {
