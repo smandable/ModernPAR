@@ -56,7 +56,7 @@ typedef enum {
     PAR2SHIM_SCHEME_UNIFORM = 3    /* all recovery files the same size */
 } Par2ShimScheme;
 
-/* "par2cmdline-turbo 1.4.0" — proves Swift is linked against the vendored engine. */
+/* "par2cmdline-turbo 1.5.0" — proves Swift is linked against the vendored engine. */
 const char *par2shim_version(void);
 
 /* Sink for the engine's stdout/stderr text, line-buffered by the shim (both newline- and

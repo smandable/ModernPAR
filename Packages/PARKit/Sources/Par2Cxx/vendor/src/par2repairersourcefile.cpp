@@ -39,7 +39,6 @@ Par2RepairerSourceFile::Par2RepairerSourceFile(DescriptionPacket *_descriptionpa
 
   blockcount = 0;
   firstblocknumber = 0;
-  blocksallocated = false;  // MODERNPAR PATCH: set true only when SetBlocks() runs.
 
 //  verificationhashtable = 0;
 
@@ -124,7 +123,6 @@ void Par2RepairerSourceFile::SetBlocks(u32 _blocknumber,
   blockcount = _blockcount;
   sourceblocks = _sourceblocks;
   targetblocks = _targetblocks;
-  blocksallocated = true;  // MODERNPAR PATCH: iterators are now valid to dereference.
 
   if (blockcount > 0)
   {
@@ -144,16 +142,27 @@ void Par2RepairerSourceFile::SetBlocks(u32 _blocknumber,
 }
 
 // Determine the block count from the file size and block size.
-void Par2RepairerSourceFile::SetBlockCount(u64 blocksize)
+bool Par2RepairerSourceFile::SetBlockCount(u64 blocksize)
 {
   if (descriptionpacket)
   {
-    blockcount = (u32)((descriptionpacket->FileSize() + blocksize-1) / blocksize);
+    u64 filesize = descriptionpacket->FileSize();
+    u64 count = filesize / blocksize + (filesize % blocksize != 0);
+
+    if (count > (u64)~(u32)0)
+    {
+      blockcount = 0;
+      return false;
+    }
+
+    blockcount = (u32)count;
   }
   else
   {
     blockcount = 0;
   }
+
+  return true;
 }
 
 void Par2RepairerSourceFile::SetDiskFileSize()

@@ -1,5 +1,5 @@
 /* Hand-written autotools config.h for arm64-apple-darwin (macOS 14+), replacing the
- * ./configure step for the vendored par2cmdline-turbo v1.4.0 build inside SwiftPM.
+ * ./configure step for the vendored par2cmdline-turbo v1.5.0 build inside SwiftPM.
  * Values mirror what configure produces on this platform (see config.h.in upstream).
  * Committed and pinned per ROADMAP Phase 2 / ARCHITECTURE.md §1.1. */
 
@@ -33,16 +33,17 @@
 #define HAVE__BOOL 1
 #define STDC_HEADERS 1
 
-#define PACKAGE "par2cmdline"
-#define PACKAGE_BUGREPORT "ike.devolder@gmail.com"
-#define PACKAGE_NAME "par2cmdline"
-#define PACKAGE_STRING "par2cmdline 1.1.1"
-#define PACKAGE_TARNAME "par2cmdline"
+#define PACKAGE "par2cmdline-turbo"
+#define PACKAGE_BUGREPORT ""
+#define PACKAGE_NAME "par2cmdline-turbo"
+#define PACKAGE_STRING "par2cmdline-turbo 1.5.0"
+#define PACKAGE_TARNAME "par2cmdline-turbo"
 #define PACKAGE_URL ""
-#define PACKAGE_VERSION "1.1.1"
-#define VERSION "1.1.1"
-#define X_PACKAGE "par2cmdline-turbo"
-#define X_VERSION "1.4.0"
+#define PACKAGE_VERSION "1.5.0"
+#define VERSION "1.5.0"
+/* The par2cmdline release turbo 1.5.0 is based on (configure.ac BASE_PACKAGE/BASE_VERSION). */
+#define BASE_PACKAGE "par2cmdline"
+#define BASE_VERSION "1.3.0"
 
 /* arm64-apple-darwin is little-endian; off_t is 64-bit natively. */
 /* WORDS_BIGENDIAN intentionally undefined */
