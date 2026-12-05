@@ -19,8 +19,13 @@ struct PostProcessPipelineTests {
         .appendingPathComponent("Fixtures/zip")
 
     /// Builds a working folder holding the payload archive + a freshly created PAR2 set
-    /// over it (Par2Create — the same engine-level create the spike pinned).
-    private func makeSet(payloadFixture: URL) throws -> (folder: URL, parFile: URL) {
+    /// over it (Par2Create — the same engine-level create the spike pinned). The create blocks
+    /// on the process-wide engine lock, so it must never run on the main actor these tests
+    /// share with every other @MainActor suite.
+    private nonisolated static func makeSet(payloadFixture: URL) throws -> (
+        folder: URL, parFile: URL
+    ) {
+        #expect(!Thread.isMainThread, "a blocking create must not hold the main actor")
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("pipeline-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -52,7 +57,9 @@ struct PostProcessPipelineTests {
     private func runPipeline(
         payloadFixture: URL, extractor: any ArchiveExtractor
     ) async throws -> (session: OperationSession, folder: URL) {
-        let (folder, parFile) = try makeSet(payloadFixture: payloadFixture)
+        let (folder, parFile) = try await Task.detached {
+            try Self.makeSet(payloadFixture: payloadFixture)
+        }.value
         let session = OperationSession()
 
         // Open → verify (the MacPAR loop) with the real embedded turbo engine.
