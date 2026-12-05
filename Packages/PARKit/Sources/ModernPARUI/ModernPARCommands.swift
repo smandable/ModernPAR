@@ -103,7 +103,10 @@ public struct ModernPARCommands: Commands {
             .keyboardShortcut("r")
             // Repairing a set whose checksums are shifted overwrites intact files with
             // shifted copies, so the command is unavailable for one. (`Par2EmptyFileDefect`)
-            .disabled(par2CommandsUnavailable || activeSession?.emptyFileDefect != nil)
+            // A checksum file (SFV, MD5) has nothing to repair with.
+            .disabled(
+                par2CommandsUnavailable || activeSession?.emptyFileDefect != nil
+                    || activeSession?.checksumFormat != nil)
 
             Button("Cancel Operation") {
                 activeSession?.cancel()

@@ -14,7 +14,7 @@ public enum FinderServiceRouting {
     public enum Rejection: Error, Equatable, Sendable {
         /// The pasteboard carried no file URLs.
         case noFiles
-        /// None of the selected items is a PAR set, an archive or a folder.
+        /// None of the selected items is a PAR set, a checksum file, an archive or a folder.
         case nothingToVerify
         /// More than `maxItems` items were selected.
         case tooManyItems(Int)
@@ -25,7 +25,7 @@ public enum FinderServiceRouting {
                 return "ModernPAR received no files from the selection."
             case .nothingToVerify:
                 return
-                    "None of the selected items is a PAR set, a RAR or zip archive, or a folder."
+                    "None of the selected items is a PAR set, an SFV or MD5 checksum file, a RAR or zip archive, or a folder."
             case .tooManyItems(let count):
                 return
                     "ModernPAR's Finder services take at most \(maxItems.formatted()) items at a time, and \(count.formatted()) were selected. Select fewer items, or select the folder that holds them."
@@ -34,7 +34,8 @@ public enum FinderServiceRouting {
     }
 
     /// "Verify or Extract with ModernPAR": the items Finder open-with would accept — folders,
-    /// PAR2/PAR1 files and RAR/zip archives — each going down the open-with path. Other
+    /// PAR2/PAR1 files, SFV/MD5 checksum files and RAR/zip archives — each going down the
+    /// open-with path. Other
     /// files in a mixed selection are left out. Several volumes of ONE set collapse to a
     /// single item (the index `.par2`, the `.par`, the lowest RAR volume), so selecting a
     /// whole set opens one window rather than one per volume; the engines find the rest of
@@ -137,6 +138,9 @@ public enum FinderServiceRouting {
         let stem = (name as NSString).deletingPathExtension
         if ext == "par" || isPar1VolumeExtension(ext) {
             return "par1:\(folder)/\(stem)"
+        }
+        if ChecksumFormat(fileExtension: ext) != nil {
+            return "sum:" + url.standardizedFileURL.path
         }
         if ArchiveFileTypes.isZipArchive(url) {
             return "zip:" + url.standardizedFileURL.path

@@ -22,19 +22,30 @@ extension FileStatus {
     }
 }
 
-/// What a window's file list holds: a recovery set's files, or an archive's entries during
-/// (and after) an extraction. The extractors reuse the file statuses with their own meanings —
-/// `.notInSet` is a skipped entry, `.unrecoverableCorrupt` a failed one (damage or a wrong
-/// password), `.checking` the entry being extracted — so the words differ.
+/// What a window's file list holds: a recovery set's files, an archive's entries during
+/// (and after) an extraction, or the files a checksum file (SFV, MD5) lists. The extractors
+/// reuse the file statuses with their own meanings — `.notInSet` is a skipped entry,
+/// `.unrecoverableCorrupt` a failed one (damage or a wrong password), `.checking` the entry
+/// being extracted — and so does the checksum check (nothing is ever recoverable there:
+/// `.possibleError` is a file that could not be read, `.notInSet` one never read because
+/// its name leads outside the folder), so the words differ.
 public enum FileListKind: Sendable, Hashable {
     case recoverySet
     case archive
+    case checksumList
 }
 
 extension FileStatus {
     /// The status in words for a list of `kind`.
     public func statusText(in kind: FileListKind) -> String {
-        guard kind == .archive else { return statusText }
+        switch kind {
+        case .recoverySet: return statusText
+        case .archive: return archiveStatusText
+        case .checksumList: return checksumStatusText
+        }
+    }
+
+    private var archiveStatusText: String {
         switch self {
         case .pending: return "Not extracted yet"
         case .checking: return "Extracting"
@@ -46,6 +57,21 @@ extension FileStatus {
             return statusText
         }
     }
+
+    private var checksumStatusText: String {
+        switch self {
+        case .pending: return "Not checked yet"
+        case .checking: return "Checking"
+        case .ok: return "OK"
+        case .unrecoverableCorrupt: return "Bad checksum"
+        case .unrecoverableMissing: return "Missing"
+        case .possibleError: return "Could not be read"
+        case .notInSet: return "Not checked, the name leads outside the folder"
+        // Never set by the checksum check.
+        case .recoverableMissing, .recoverableCorrupt, .recovered, .renamed:
+            return statusText
+        }
+    }
 }
 
 extension FileListKind {
@@ -54,6 +80,7 @@ extension FileListKind {
         switch self {
         case .recoverySet: return "Files in the set"
         case .archive: return "Files in the archive"
+        case .checksumList: return "Files in the checksum file"
         }
     }
 }
