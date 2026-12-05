@@ -1257,6 +1257,7 @@ bool Par2Repairer::VerifySourceFiles(const std::string& basepath, std::vector<st
     }
 
     ++sf;
+    ++filenumber; // MODERNPAR PATCH (see VENDORED.txt): upstream never advanced it
   }
 
   std::sort(sortedfiles.begin(), sortedfiles.end(), SortSourceFilesByFileName);
