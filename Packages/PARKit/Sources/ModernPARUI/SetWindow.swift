@@ -628,6 +628,7 @@ struct FolderAccessBanner: View {
             Image(systemName: "folder.badge.questionmark")
                 .font(.title3)
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("ModernPAR needs one-time access to “\(folderName)”")
                     .font(.callout.weight(.semibold))
@@ -645,6 +646,8 @@ struct FolderAccessBanner: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.quaternary.opacity(0.5))
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Folder access needed")
     }
 }
 
@@ -659,6 +662,7 @@ struct UnreliableChecksumsBanner: View {
             Image(systemName: "exclamationmark.triangle")
                 .font(.title3)
                 .foregroundStyle(.secondary)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 2) {
                 Text("This recovery set records wrong checksums")
                     .font(.callout.weight(.semibold))
@@ -676,6 +680,7 @@ struct UnreliableChecksumsBanner: View {
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.quaternary.opacity(0.5))
+        .accessibilityElement(children: .combine)
     }
 }
 

@@ -1,9 +1,11 @@
+import Accessibility
 import ModernPARCore
 import SwiftUI
 
 /// Bottom status line — green on an OK end-state, otherwise primary — plus the progress indicator
 /// and Cancel button (Cmd-.). Reproduces the original's status area. (ARCHITECTURE.md §7.2)
 public struct StatusBar: View {
+    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     let docStatus: DocStatus
     let progress: Double
     let isBusy: Bool
@@ -23,14 +25,24 @@ public struct StatusBar: View {
 
     public var body: some View {
         HStack(spacing: 10) {
+            // Green is the only sign of success besides the wording; with Differentiate
+            // Without Color on, a check mark says it too.
+            if differentiateWithoutColor, docStatus.isGreenEndState {
+                Image(systemName: "checkmark.circle")
+                    .foregroundStyle(.green)
+                    .accessibilityHidden(true)
+            }
             Text(label)
                 .font(.callout)
                 .foregroundStyle(docStatus.isGreenEndState ? Color.green : Color.primary)
                 .lineLimit(1)
+                .accessibilityLabel("Status")
+                .accessibilityValue(docStatus.spokenLabel)
             Spacer()
             if isBusy {
                 ProgressView(value: progress)
                     .frame(width: 120)
+                    .accessibilityLabel(label)
                 Button("Cancel", action: onCancel)
                     .keyboardShortcut(".", modifiers: .command)
             }
@@ -38,9 +50,37 @@ public struct StatusBar: View {
         .padding(.horizontal, 12)
         .frame(height: 28)
         .background(.bar)
+        .onChange(of: isBusy) { wasBusy, busy in
+            // One announcement per finished run (verify, repair, extract, create — or a
+            // cancel), never during progress.
+            guard wasBusy, !busy, docStatus.isRunOutcome else { return }
+            AccessibilityNotification.Announcement(docStatus.spokenLabel).post()
+        }
     }
 
     private var label: String { docStatus.label }
+}
+
+extension DocStatus {
+    /// The status line as VoiceOver says it: the line itself, led by the outcome its colour
+    /// shows on screen, so success and failure never rest on colour alone.
+    /// Whether this is how a run ended, worth announcing — not a state the window passes
+    /// through (an automatic post-process step that stages an archive without running it
+    /// ends busy at "Waiting to start").
+    var isRunOutcome: Bool {
+        switch self {
+        case .waitingToStart, .newParFileNeeded, .checking, .repairing, .extracting, .creating:
+            return false
+        default:
+            return true
+        }
+    }
+
+    var spokenLabel: String {
+        if isGreenEndState { return "Succeeded. " + label }
+        if isFailureEndState { return "Failed. " + label }
+        return label
+    }
 }
 
 /// The user-facing status line per document state — shared by the status bar and the

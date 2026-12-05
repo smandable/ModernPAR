@@ -17,18 +17,26 @@ public struct SetHeader: View {
             fact(
                 "\(parSet.files.count) file\(parSet.files.count == 1 ? "" : "s")",
                 systemImage: "doc")
-            fact(totalSize, systemImage: "externaldrive")
+            fact(totalSize, systemImage: "externaldrive", spoken: "\(totalSize) in total")
             if parSet.kind == .par2 {
+                let blockSize = parSet.sliceSizeBytes.formatted(.byteCount(style: .file))
                 fact(
-                    "\(parSet.sliceSizeBytes.formatted(.byteCount(style: .file))) blocks",
-                    systemImage: "square.grid.3x3")
-                fact("\(parSet.sourceBlockCount) source", systemImage: "square.stack.3d.up")
+                    "\(blockSize) blocks", systemImage: "square.grid.3x3",
+                    spoken: "Block size \(blockSize)")
+                fact(
+                    "\(parSet.sourceBlockCount) source", systemImage: "square.stack.3d.up",
+                    spoken: "\(parSet.sourceBlockCount) source blocks")
                 fact(
                     "\(parSet.recoveryBlocksAvailable) recovery (\(redundancy))",
-                    systemImage: "cross.case")
+                    systemImage: "cross.case",
+                    spoken:
+                        "\(parSet.recoveryBlocksAvailable) recovery blocks, \(redundancy) redundancy"
+                )
             }
             Spacer()
         }
+        // Read as one line: "PAR2 set, 8 files, 1.3 MB in total, …".
+        .accessibilityElement(children: .combine)
         .font(.callout)
         .foregroundStyle(.secondary)
         .padding(.horizontal, 12)
@@ -53,9 +61,12 @@ public struct SetHeader: View {
         return percent.formatted(.number.precision(.fractionLength(0...1))) + "%"
     }
 
-    private func fact(_ text: String, systemImage: String) -> some View {
+    /// `spoken` replaces the terse on-screen wording for VoiceOver ("84 source" → "84 source
+    /// blocks").
+    private func fact(_ text: String, systemImage: String, spoken: String? = nil) -> some View {
         Label(text, systemImage: systemImage)
             .labelStyle(.titleAndIcon)
             .lineLimit(1)
+            .accessibilityLabel(spoken ?? text)
     }
 }

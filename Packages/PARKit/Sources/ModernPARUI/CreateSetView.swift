@@ -145,6 +145,7 @@ struct CreateSetView: View {
             }
             .width(min: 80, ideal: 100)
         }
+        .accessibilityLabel("Files to protect")
         .contextMenu(forSelectionType: URL.self) { _ in
             Button("Remove", role: .destructive) { removeSelected() }
         }
@@ -168,6 +169,7 @@ struct CreateSetView: View {
             Section {
                 LabeledContent("Output name") {
                     TextField("name", text: $outputName, prompt: Text(create.defaultParName))
+                        .accessibilityLabel("Output name")
                         .frame(maxWidth: 220)
                         .disabled(session.isBusy)
                 }
@@ -234,10 +236,13 @@ struct CreateSetView: View {
                         .padding(.vertical, 8)
                     }
                     .background(.quinary, in: RoundedRectangle(cornerRadius: 8))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Set preview")
                 }
                 ForEach(messages, id: \.0) { message, color in
                     Text(message).font(.callout).foregroundStyle(color)
                         .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityLabel(SpokenMessage.text(message, color: color))
                 }
             }
             // The grouped form above caps its sections at this width; match it.
@@ -292,6 +297,7 @@ struct CreateSetView: View {
         ) {
             LabeledContent("Redundancy", value: "\(self.create.options.redundancyPercent)%")
         }
+        .accessibilityLabel("Redundancy")
         .disabled(session.isBusy)
 
         // Each choice keeps its value field in its own row, so a manual block size or a
@@ -326,6 +332,7 @@ struct CreateSetView: View {
                 Text("Always uniform when you choose the number of files")
             }
         }
+        .accessibilityLabel("Recovery file sizes")
         .disabled(session.isBusy || self.create.options.recoveryFileCount != nil)
 
         LabeledContent("Number of recovery files") {

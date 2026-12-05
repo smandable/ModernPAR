@@ -3,11 +3,28 @@ import SwiftUI
 
 /// Renders a `StatusIcon` as an SF Symbol. Phase 8 may swap in the original's bespoke .icns art;
 /// SF Symbols give us a crisp, native, accessible default now.
+///
+/// The symbol alone means nothing to VoiceOver (it read the OK check mark as "Selected"), so
+/// the icon carries the status in words as its label, and as a tooltip for sighted users.
 public struct StatusIconImage: View {
     let icon: StatusIcon
-    public init(icon: StatusIcon) { self.icon = icon }
+    let text: String
+
+    /// `text` is the file's own status in words (`FileStatus.statusText`); without it the
+    /// icon category's wording is used.
+    public init(icon: StatusIcon, text: String? = nil) {
+        self.icon = icon
+        self.text = text ?? icon.statusText
+    }
 
     public var body: some View {
+        symbol
+            .accessibilityLabel(text)
+            .help(text)
+    }
+
+    @ViewBuilder
+    private var symbol: some View {
         switch icon {
         case .neutral:
             Image(systemName: "circle.dotted").foregroundStyle(.secondary)

@@ -34,6 +34,7 @@ struct RuleEditorView: View {
             }
             .frame(minHeight: 150)
             .border(.separator)
+            .accessibilityLabel("Post-processing rules")
 
             // The lock on the pinned row read as "locked out / disabled" to a first-time
             // user (r/macapps report, 2026-07) — say what it means where it can be seen.
@@ -43,6 +44,7 @@ struct RuleEditorView: View {
                 )
             } icon: {
                 Image(systemName: "lock.fill")
+                    .accessibilityHidden(true)
             }
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -68,12 +70,16 @@ struct RuleEditorView: View {
                 } label: {
                     Image(systemName: "chevron.up")
                 }
+                .accessibilityLabel("Move Rule Up")
+                .help("Move the selected rule up")
                 .disabled(!canMoveSelection(up: true))
                 Button {
                     if let id = selection { model.settings.postProcessRules.moveDown(id) }
                 } label: {
                     Image(systemName: "chevron.down")
                 }
+                .accessibilityLabel("Move Rule Down")
+                .help("Move the selected rule down")
                 .disabled(!canMoveSelection(up: false))
 
                 Spacer()
@@ -114,9 +120,12 @@ struct RuleEditorView: View {
                 Image(systemName: "lock.fill")
                     .foregroundStyle(.tertiary)
                     .help("The built-in Unrar rule is always last and cannot be changed.")
+                    .accessibilityLabel("Built in, always last, cannot be changed")
             }
         }
         .padding(.vertical, 2)
+        // One element per rule: name, pattern and action, and the lock's meaning.
+        .accessibilityElement(children: .combine)
     }
 
     private var selectedEditableRule: PostProcessRule? {

@@ -15,5 +15,7 @@ public struct ParOutputPane: View {
         }
         .frame(minHeight: 80, maxHeight: 160)
         .background(.background.secondary)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("par Output")
     }
 }

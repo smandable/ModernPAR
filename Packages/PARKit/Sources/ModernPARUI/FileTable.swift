@@ -42,8 +42,13 @@ public struct FileTable: View {
             displayed, selection: $selection, sortOrder: $sortOrder,
             columnCustomization: $columnCustomization
         ) {
-            TableColumn("", sortUsing: FileEntryComparator(.status)) { row in
-                StatusIconImage(icon: row.status.icon)
+            // The title is drawn clear: the icon column shows only the sort indicator, while
+            // VoiceOver reads the header as "Status".
+            TableColumn(
+                Text("Status").foregroundStyle(.clear),
+                sortUsing: FileEntryComparator(.status)
+            ) { row in
+                StatusIconImage(icon: row.status.icon, text: row.status.statusText)
             }
             // Wide enough for the header's sort indicator next to the icon.
             .width(40)
@@ -67,10 +72,14 @@ public struct FileTable: View {
                 Text(row.blocksNeeded == 0 ? "—" : row.blocksNeeded.formatted())
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
+                    // Spoken only when there is a need: "3 blocks needed", not "em dash".
+                    .accessibilityLabel(FileEntry.blocksNeededText(row.blocksNeeded))
+                    .accessibilityHidden(row.blocksNeeded == 0)
             }
             .width(min: 90, ideal: 100)
             .customizationID("blocksNeeded")
         }
+        .accessibilityLabel("Files in the set")
         // Right-click acts on the clicked row, or on the whole selection when the clicked
         // row is part of it; a double-click shows the file in Finder.
         .contextMenu(forSelectionType: UUID.self) { ids in
