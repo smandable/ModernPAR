@@ -46,6 +46,8 @@ public struct FileTable: View {
 
     public var body: some View {
         let displayed = sorter.arrange(rows, by: sortOrder.first.map { $0.with(kind: kind) })
+        // Once per redraw; it touches no disk. The File menu and Space both need it.
+        let canOpen = canOpenSelection(displayed)
         Table(
             displayed, selection: $selection, sortOrder: $sortOrder,
             columnCustomization: $columnCustomization
@@ -116,7 +118,7 @@ public struct FileTable: View {
         }
         // Space toggles Quick Look, as in Finder.
         .onKeyPress(.space) {
-            guard previewURL != nil || canOpenSelection(displayed) else { return .ignored }
+            guard previewURL != nil || canOpen else { return .ignored }
             toggleQuickLook(displayed)
             return .handled
         }
@@ -129,25 +131,26 @@ public struct FileTable: View {
             guard previewURL != nil else { return }
             let selected = entries(displayed, selection)
             if MemberFileActions.canOpen(selected, setFolder: setFolder) {
-                showQuickLook(selected)
+                showQuickLook(selected, quietly: true)
             }
         }
         .onDisappear { endPreviewAccess() }
         .focusedSceneValue(
             \.fileRowActions,
             FileRowActions(
-                revealSelection: canOpenSelection(displayed)
+                revealSelection: canOpen
                     ? {
                         MemberFileActions.reveal(
                             entries(displayed, selection), setFolder: setFolder)
                     } : nil,
-                toggleQuickLook: previewURL != nil || canOpenSelection(displayed)
+                toggleQuickLook: previewURL != nil || canOpen
                     ? { toggleQuickLook(displayed) } : nil)
         )
         // Edit ▸ Copy (⌘C) on a focused table copies the selected file names — the
         // original's "Copy selected file names to clipboard" (v3.7; doc-01 §7.1).
-        // In display order, so a paste matches what the list shows.
-        .copyable(displayed.filter { selection.contains($0.id) }.map(\.name))
+        // In display order, so a paste matches what the list shows. The list is built only
+        // when something is copied (the argument is an autoclosure), not on redraw.
+        .copyable(entries(displayed, selection).map(\.name))
         .overlay {
             if rows.isEmpty {
                 ContentUnavailableView(
@@ -165,8 +168,8 @@ public struct FileTable: View {
         return displayed.filter { ids.contains($0.id) }
     }
 
-    /// Runs on every redraw (it feeds the File menu), so it stops at the first openable
-    /// selected row instead of collecting the selection.
+    /// Runs once per redraw (it feeds the File menu), so it checks no disk and stops at the
+    /// first openable selected row instead of collecting the selection.
     private func canOpenSelection(_ displayed: SortedRows) -> Bool {
         guard setFolder != nil, !selection.isEmpty else { return false }
         return displayed.contains {
@@ -184,17 +187,17 @@ public struct FileTable: View {
 
     /// Opens (or retargets) the Quick Look panel on the files that are there to read. With
     /// none — all missing, or the folder grant gone — it beeps instead of showing an empty
-    /// panel.
-    private func showQuickLook(_ targets: [FileEntry]) {
+    /// panel; `quietly` (the panel following the selection) leaves the panel as it is.
+    private func showQuickLook(_ targets: [FileEntry], quietly: Bool = false) {
         guard let setFolder else {
-            NSSound.beep()
+            if !quietly { NSSound.beep() }
             return
         }
         let access = SetFolderAccess(folder: setFolder)
         let urls = MemberFileActions.urls(of: targets, in: setFolder, readable: true)
         guard let first = urls.first else {
             access.end()
-            NSSound.beep()
+            if !quietly { NSSound.beep() }
             return
         }
         previewAccess?.end()

@@ -33,20 +33,36 @@ enum MemberFileActions {
         setFolder != nil && entries.contains { !$0.status.isMissingFromDisk }
     }
 
-    /// The on-disk URLs of `entries` that exist (and, for Quick Look, can be read). Call
-    /// inside a `SetFolderAccess` so a granted folder is reachable.
+    /// The most files one action hands to Finder or Quick Look. Select All on a 32 768-file
+    /// set would otherwise check every file on disk on the main thread and give Finder a
+    /// selection it takes ages to draw.
+    static let maxItems = 100
+    /// The most rows one action checks on disk, so a selection of files that are mostly gone
+    /// cannot scan the whole set either.
+    static let maxRowsChecked = 1_000
+
+    /// The on-disk URLs of `entries` that exist (and, for Quick Look, can be read), in order,
+    /// up to `maxItems` of them from the first `maxRowsChecked` rows that are not missing.
+    /// Call inside a `SetFolderAccess` so a granted folder is reachable.
     static func urls(
         of entries: [FileEntry], in folder: URL, readable: Bool
     ) -> [URL] {
         let fileManager = FileManager.default
-        return entries.lazy
-            .filter { !$0.status.isMissingFromDisk }
-            .compactMap { SetMemberLocation.url(ofMember: $0.nameOnDisk, inSetFolder: folder) }
-            .filter {
+        var found: [URL] = []
+        var checked = 0
+        for entry in entries where !entry.status.isMissingFromDisk {
+            guard found.count < maxItems, checked < maxRowsChecked else { break }
+            checked += 1
+            guard
+                let url = SetMemberLocation.url(ofMember: entry.nameOnDisk, inSetFolder: folder)
+            else { continue }
+            let present =
                 readable
-                    ? fileManager.isReadableFile(atPath: $0.path)
-                    : fileManager.fileExists(atPath: $0.path)
-            }
+                ? fileManager.isReadableFile(atPath: url.path)
+                : fileManager.fileExists(atPath: url.path)
+            if present { found.append(url) }
+        }
+        return found
     }
 
     /// Selects the files in a Finder window. Beeps when none of them is there.
