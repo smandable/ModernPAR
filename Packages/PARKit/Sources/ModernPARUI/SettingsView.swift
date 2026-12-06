@@ -2,10 +2,14 @@ import AppKit
 import ModernPARCore
 import SwiftUI
 
-/// Tabbed Settings mirroring the original's six Preferences panes — Basic / Par1 / Par2 /
-/// Extraction (the original's Unrar) / Post-processing / Other — every control bound to a persisted value under the
-/// original's defaults key (doc-01 §5). Validation messages reproduce the originals.
-/// (ROADMAP Phase 7)
+/// Tabbed Settings mirroring the original's six Preferences panes — Basic / PAR1 / PAR2 /
+/// Extraction (the original's Unrar) / Post-Processing / Other — every control bound to a
+/// persisted value under the original's defaults key (doc-01 §5). Validation messages
+/// reproduce the originals.
+///
+/// Labels of pickers and fields end in a colon; switches and section headings do not. On/off
+/// rows are switches throughout. Each tab is as tall as its content, so the window fits the
+/// tab it shows. (ROADMAP Phase 7)
 public struct SettingsView: View {
     @Environment(AppModel.self) private var model
     public init() {}
@@ -16,26 +20,28 @@ public struct SettingsView: View {
             basicTab(settings: $settings)
                 .tabItem { Label("Basic", systemImage: "gearshape") }
             par1Tab(settings: $settings)
-                .tabItem { Label("Par 1", systemImage: "1.circle") }
+                .tabItem { Label("PAR1", systemImage: "1.circle") }
             par2Tab(settings: $settings)
-                .tabItem { Label("Par 2", systemImage: "shield") }
+                .tabItem { Label("PAR2", systemImage: "shield") }
             unrarTab(settings: $settings)
                 .tabItem { Label("Extraction", systemImage: "archivebox") }
             postProcessingTab(settings: $settings)
-                .tabItem { Label("Post-processing", systemImage: "arrow.right.doc.on.clipboard") }
+                .tabItem { Label("Post-Processing", systemImage: "arrow.right.doc.on.clipboard") }
             otherTab(settings: $settings)
                 .tabItem { Label("Other", systemImage: "ellipsis.circle") }
         }
-        .frame(width: 560, height: 480)
     }
+
+    /// Every tab is this wide; its height is its content's.
+    static let tabWidth: CGFloat = 560
 
     // MARK: - Basic (doc-01 §5.1)
 
     private func basicTab(settings: Bindable<ModernPARCore.Settings>) -> some View {
         Form {
-            Picker("Default document type:", selection: settings.defaultMode) {
-                Text("Verify / Repair").tag(SessionRoute.Mode.verifyRepair)
-                Text("Create PAR Set").tag(SessionRoute.Mode.createSet)
+            Picker("New windows:", selection: settings.defaultMode) {
+                Text("Verify and repair").tag(SessionRoute.Mode.verifyRepair)
+                Text("Create a set").tag(SessionRoute.Mode.createSet)
             }
             Toggle("Repair automatically after verifying", isOn: settings.autoRepair)
             Toggle(
@@ -57,13 +63,14 @@ public struct SettingsView: View {
             .foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
+        .frame(width: Self.tabWidth)
     }
 
     // MARK: - Par1 (doc-01 §5.2 — the defaults a new PAR1 create window starts from)
 
     private func par1Tab(settings: Bindable<ModernPARCore.Settings>) -> some View {
         Form {
-            Section("Number of Pnn files to generate") {
+            Section("Recovery Files") {
                 Picker("Method:", selection: settings.par1VolumeMode) {
                     Text("Based on the number of files")
                         .tag(ModernPARCore.Settings.Par1VolumeMode.byFileCount)
@@ -74,27 +81,29 @@ public struct SettingsView: View {
 
                 if model.settings.par1VolumeMode == .byFileCount {
                     TextField(
-                        "Files per Pnn volume:", value: settings.par1FilesPerVolume,
+                        "Files per recovery file:", value: settings.par1FilesPerVolume,
                         format: .number)
                     if !(1...99).contains(model.settings.par1FilesPerVolume) {
                         validationText("The number of files must be a number between 1 and 99")
                     }
                 } else {
                     TextField(
-                        "Number of Pnn files:", value: settings.par1FixedVolumeCount,
+                        "Number of recovery files:", value: settings.par1FixedVolumeCount,
                         format: .number)
                     if !(0...99).contains(model.settings.par1FixedVolumeCount) {
-                        validationText("The number of Pnn files must be a number between 0 and 99")
+                        validationText(
+                            "The number of recovery files must be a number between 0 and 99")
                     }
                 }
             }
             Text(
-                "A new PAR 1 set (File ▸ New PAR 1 Set) starts with these values; you can change them for that set in its window."
+                "A new PAR1 set (File ▸ New PAR1 Set) starts with these values; you can change them for that set in its window."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
+        .frame(width: Self.tabWidth)
     }
 
     // MARK: - Par2 (doc-01 §5.3 — the defaults a new create window starts from)
@@ -109,12 +118,14 @@ public struct SettingsView: View {
                     validationText("The redundancy percentage must be a number between 1 and 100")
                 }
             }
-            Section("Block size") {
-                Picker("Block size:", selection: settings.par2BlockSizeAutomatic) {
+            Section("Block Size") {
+                // The section heading names the choice; the label stays for VoiceOver.
+                Picker("Block size", selection: settings.par2BlockSizeAutomatic) {
                     Text("Automatic").tag(true)
                     Text("Manual (KB)").tag(false)
                 }
                 .pickerStyle(.radioGroup)
+                .labelsHidden()
                 if !model.settings.par2BlockSizeAutomatic {
                     TextField(
                         "Block size (KB):", value: settings.par2BlockSizeKB,
@@ -132,10 +143,11 @@ public struct SettingsView: View {
                 .foregroundStyle(.secondary)
             }
             Toggle(
-                "Limit par2 file size to match largest data file",
+                "Limit PAR2 file size to match largest data file",
                 isOn: settings.par2LimitFileSize)
         }
         .formStyle(.grouped)
+        .frame(width: Self.tabWidth)
     }
 
     // MARK: - Unrar (doc-01 §5.4)
@@ -150,15 +162,18 @@ public struct SettingsView: View {
         VStack(alignment: .leading, spacing: 10) {
             Toggle(
                 "Automatically post-process files after repair",
-                isOn: settings.autoPostProcess)
+                isOn: settings.autoPostProcess
+            )
+            .toggleStyle(.switch)
             Text(
-                "After a set verifies or repairs successfully, the first rule (top to bottom) whose pattern matches a file in the set fires — one rule per set. When off, use Operation ▸ Apply Rule."
+                "After a set verifies or repairs successfully, the first rule (top to bottom) whose pattern matches a file in the set fires — one rule per set. When off, use Operation ▸ Run Post-Processing."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
             RuleEditorView()
         }
         .padding(20)
+        .frame(width: Self.tabWidth)
     }
 
     // MARK: - Other (doc-01 §5.6)
@@ -189,28 +204,30 @@ public struct SettingsView: View {
             cpuCoreLimitRow(settings: settings)
         }
         .formStyle(.grouped)
+        .frame(width: Self.tabWidth)
     }
 
     /// The original's "Limit CPU cores used for par2 … of the %d CPU cores" (doc-01 §5.6):
-    /// off = every core. PAR2 only — the native PAR1 engines run on one core anyway.
+    /// off = every core. PAR2 only — the native PAR1 engines run on one core anyway. A
+    /// switch like every other on/off row, with the number on a row of its own beneath it.
     @ViewBuilder
     private func cpuCoreLimitRow(settings: Bindable<ModernPARCore.Settings>) -> some View {
         let cores = model.settings.machineCoreCount
-        HStack(spacing: 6) {
-            Toggle("Limit PAR2 processing to", isOn: settings.limitsCPUCores)
-                .toggleStyle(.checkbox)
-            Text("\(model.settings.cpuCoreLimit)")
-                .monospacedDigit()
-                .foregroundStyle(model.settings.limitsCPUCores ? .primary : .secondary)
-                .accessibilityHidden(true)
-            Stepper("CPU cores for PAR2 processing", value: settings.cpuCoreLimit, in: 1...cores)
+        let limits = model.settings.limitsCPUCores
+        Toggle("Limit the CPU cores PAR2 uses", isOn: settings.limitsCPUCores)
+        LabeledContent("CPU cores:") {
+            HStack(spacing: 6) {
+                Text("\(model.settings.cpuCoreLimit) of \(cores)")
+                    .monospacedDigit()
+                    .accessibilityHidden(true)
+                Stepper(
+                    "CPU cores for PAR2 processing", value: settings.cpuCoreLimit, in: 1...cores
+                )
                 .labelsHidden()
-                .disabled(!model.settings.limitsCPUCores)
                 .accessibilityValue("\(model.settings.cpuCoreLimit) of \(cores)")
-            Text("of the \(cores) CPU cores")
-                .foregroundStyle(model.settings.limitsCPUCores ? .primary : .secondary)
-            Spacer(minLength: 0)
+            }
         }
+        .disabled(!limits)
         Text(
             "Off uses every core. The limit caps the cores a PAR2 repair or create uses to compute recovery data, which keeps the Mac responsive during a long run; reading and checking files runs alongside, so a run can use a little more. A verify reads two files at a time, or one at a limit of 1, which can help on a slow or network disk. A change applies to the next run that starts."
         )
@@ -305,6 +322,7 @@ private struct UnrarTab: View {
             }
         }
         .formStyle(.grouped)
+        .frame(width: SettingsView.tabWidth)
         .alert("Delete segments permanently?", isPresented: $confirmingPermanentDelete) {
             Button("Delete Permanently", role: .destructive) {
                 settings.segmentDisposal = .deletePermanently
