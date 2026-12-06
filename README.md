@@ -11,7 +11,7 @@ Built with **Swift 6 + SwiftUI** (Xcode 26, macOS 14+).
 > (pure-Swift GF(2⁸) Reed-Solomon, byte-identical to the original's Intel helper and
 > cross-verified by it), RAR/zip extraction including `.001` splits and SFX, the full six-tab
 > preference surface, the post-process rule editor, and in-app help. Every Mach-O in the bundle
-> is arm64-only (CI-gated, including the embedded Sparkle 2). 854 tests, including byte-for-byte
+> is arm64-only (CI-gated, including the embedded Sparkle 2). 856 tests, including byte-for-byte
 > oracle checks against the original tools and license-compliance gates. The signing /
 > notarization / Sparkle / DMG pipeline is live: **v1.1.0 is the latest release** — a
 > notarized, stapled DMG (Gatekeeper-accepted offline, app and DMG both stapled) with an

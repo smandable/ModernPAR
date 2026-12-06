@@ -47,7 +47,8 @@ All notable changes to ModernPAR are documented here. The format follows
   windows and post-processing rule list are labelled.
 - Extract 7z archives with ⌘U, by dropping one on a window, from Finder's Open With and the
   "Verify or Extract" service, or automatically after a clean check: LZMA, LZMA2, BZip2,
-  Deflate and PPMd, solid or not, including `name.7z.001` splits opened from any volume.
+  Deflate, PPMd and branch filters, solid or not, including `name.7z.001` splits opened
+  from any volume. A truncated archive or a missing split volume is reported by name.
   Encrypted 7z archives are not supported; ModernPAR says so and extracts nothing. Two
   built-in post-processing rules for `.7z` and `.7z.001` are added once, after any rules of
   your own, so a rule you already wrote for those files keeps running first.
@@ -60,10 +61,13 @@ All notable changes to ModernPAR are documented here. The format follows
 - PAR2 sets can span subfolders. Add a folder, or files from several subfolders, to a New
   PAR 2 Set window and each file is stored by its path inside their common folder. Verify
   and repair handle damaged and missing files in subfolders, including a whole missing
-  subfolder. PAR1 sets stay within one folder.
+  subfolder. A folder added later must share that common folder with the files already
+  listed. PAR1 sets stay within one folder.
 - Opening a folder opens every PAR set in it, and in its subfolders unless that is turned off
-  in Settings ▸ Other. Each further set gets its own window, and ModernPAR asks once before
-  one action opens more than 10 windows.
+  in Settings ▸ Other. Each further set gets its own window, each set opens once however
+  the folders were selected, and ModernPAR asks once, in front, before one action opens
+  more than 10 windows. A window restored at launch whose set has since gone shows what its
+  folder holds now.
 
 ### Changed
 - "Move PAR files to the Trash after a successful repair or extraction" (Settings ▸ Basic,
@@ -79,8 +83,9 @@ All notable changes to ModernPAR are documented here. The format follows
   repair exactly as before, and repairs are byte-identical.
 - A PAR2 set is refused, before anything is read or written, when its file names lead
   outside its own folder (through symbolic links, `..` parts, or two names that reach one
-  file through a link), or when its recovery files disagree about which files belong to
-  it. The window says why.
+  file through a symbolic link), or when its recovery files disagree about which files
+  belong to it. The window says why. Members that are hard links of each other are fine: a
+  repair restores each name as a file of its own.
 
 ### Fixed
 - The Help window no longer opens every time you double-click a .par2/.rar in Finder or drop
@@ -112,8 +117,13 @@ All notable changes to ModernPAR are documented here. The format follows
   one file with another; the later file is saved as "name 2".
 - A zip entry whose name can't be read is now counted as skipped, so the run reads as
   partial instead of complete.
+- A zip that is cut short or damaged part-way now delivers the files extracted before that
+  point, and the run still reads as failed; before, nothing was delivered. 7z archives
+  behave the same way.
 - A long extraction's working folder can no longer be cleared by another extraction that
   starts in the same destination.
+- A file named `x.001` that isn't a regular file (such as a named pipe) can no longer hang
+  a folder scan.
 - Adding thousands of files to a New PAR 2 Set window no longer freezes the app.
 
 ## [1.1.0] — 2026-09-15

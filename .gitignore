@@ -27,3 +27,7 @@ Packages/*/.build/
 *.cer
 *.provisionprofile
 notarization-credentials.json
+
+# Python
+__pycache__/
+*.pyc
