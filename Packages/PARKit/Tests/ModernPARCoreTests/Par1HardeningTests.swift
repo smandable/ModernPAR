@@ -117,7 +117,10 @@ struct Par1HardeningTests {
 
     /// A roster with more in-set entries than the format has indices for is refused like
     /// any other malformed index, with a reason the window can show.
-    @Test(.timeLimit(.minutes(1)))
+    // Five minutes, not one: CI runs every test target in one process on a three-core
+    // runner, so a test can wait well over a minute for its turn. The limit is there to
+    // stop a wedged test, not to measure speed.
+    @Test(.timeLimit(.minutes(5)))
     func rosterLargerThanTheFormatAllowsIsRefused() async throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }
