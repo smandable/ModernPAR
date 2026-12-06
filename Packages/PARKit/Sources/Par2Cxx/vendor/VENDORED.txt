@@ -231,7 +231,9 @@ applied to 1.5.0 without conflicts.
    file's own name is followed the same way for reads; Create
    (O_CREAT|O_EXCL|O_NOFOLLOW, missing folders made with mkdirat), Rename and Delete act on
    the entry itself, as before. Moving a damaged file aside probes "name.N" without following
-   links and uses renameatx_np(RENAME_EXCL), so it never replaces an entry; a file opened this
+   links and uses renameatx_np(RENAME_EXCL), so it never replaces an entry (on a volume that
+   cannot rename exclusively — exFAT, FAT, SMB answer ENOTSUP — it falls back to renameat after
+   the no-follow probe, as upstream's stat-then-rename did); a file opened this
    way takes its size from fstat. Files outside this (the .par2 files, extra files, and a
    found copy's own source path when it lies outside the folder) use upstream's path calls.
    Why: the app's checks look at the folder before the run, and the engine used plain paths

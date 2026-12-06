@@ -1547,7 +1547,14 @@ bool DiskFile::Rename(void)
       struct stat st;
       if (fstatat(dirfd, (leaf + suffix).c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0)
         continue;
-      if (renameatx_np(dirfd, leaf.c_str(), dirfd, (leaf + suffix).c_str(), RENAME_EXCL) == 0)
+      int moved = renameatx_np(dirfd, leaf.c_str(), dirfd, (leaf + suffix).c_str(), RENAME_EXCL);
+      if (moved != 0 && (errno == ENOTSUP || errno == EINVAL))
+      {
+        // The volume cannot rename exclusively (exFAT, FAT, SMB and others): the name was just
+        // found free without following links, so rename plainly, as upstream does.
+        moved = renameat(dirfd, leaf.c_str(), dirfd, (leaf + suffix).c_str());
+      }
+      if (moved == 0)
       {
         close(dirfd);
         filename += suffix;
