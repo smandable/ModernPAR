@@ -31,6 +31,8 @@ public struct SetWindow: View {
     /// The other sets a folder-open found, waiting for the user's yes when there are more
     /// than `FolderSetScanner.windowsWithoutAsking` of them (v1.3).
     @State private var pendingOtherSets: PendingSets?
+    /// The security scopes this window started for its route, given back when it closes.
+    @State private var scopes = WindowScopes()
     /// The folder this window opened and the set it showed inside it (`openedSetPath`), as
     /// `<folder path>\0<set path>`, kept with the window's restored state so a restored
     /// folder window shows the same set. Empty when the window shows anything else.
@@ -265,6 +267,10 @@ public struct SetWindow: View {
                 model.openQueue.settle(ticket)
                 queueTicket = nil
             }
+            // Give back the route's scopes once nothing this window started still runs.
+            let scopes = scopes
+            let session = session
+            Task { @MainActor in await scopes.release(after: session) }
         }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
@@ -475,8 +481,13 @@ public struct SetWindow: View {
         // covers the set), and the set's own file says which one. Resolved first, so the
         // set's bookmark resolves inside the folder's scope. (v1.3)
         let setInFolder = setInFolder(of: route)
+        if let setInFolder {
+            scopes.hold(setInFolder.folder, didStart: setInFolder.folderScopeStarted)
+        }
         let fromFolder = setInFolder.map { (url: $0.anchor, isStale: false, didStart: false) }
-        guard let resolved = fromFolder ?? (try? ScopedAccess.resolve(bookmark)) else {
+        let fromBookmark = fromFolder == nil ? (try? ScopedAccess.resolve(bookmark)) : nil
+        if let fromBookmark { scopes.hold(fromBookmark.url, didStart: fromBookmark.didStart) }
+        guard let resolved = fromFolder ?? fromBookmark else {
             if route.anchorBookmark != nil || route.folderBookmark != nil {
                 session.reportOpenFailure(
                     "The set this window was showing can no longer be found (moved or deleted)."
@@ -587,6 +598,7 @@ public struct SetWindow: View {
             if folder.didStart { folder.url.stopAccessingSecurityScopedResource() }
             return false
         }
+        scopes.hold(folder.url, didStart: folder.didStart)
         var anchor: URL?
         if let anchorBookmark = route.anchorBookmark,
             let resolved = try? ScopedAccess.resolve(anchorBookmark)
@@ -612,7 +624,9 @@ public struct SetWindow: View {
     /// The folder and the set inside it when the route is one a folder-open fanned out
     /// (both bookmarks, the folder's resolving to a folder); nil for every other route. The
     /// set's bookmark resolves inside the folder's scope, which stays open for the window.
-    private func setInFolder(of route: SessionRoute) -> (folder: URL, anchor: URL)? {
+    private func setInFolder(
+        of route: SessionRoute
+    ) -> (folder: URL, anchor: URL, folderScopeStarted: Bool)? {
         route.resolveSetInFolder()
     }
 
