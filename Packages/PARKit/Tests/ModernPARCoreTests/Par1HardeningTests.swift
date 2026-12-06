@@ -146,4 +146,55 @@ struct Par1HardeningTests {
             }
         }
     }
+
+    // MARK: - Roster names
+
+    /// Two roster entries with one name: the intact file on disk stays where it is.
+    @Test func duplicateRosterNamesNeverMoveAnIntactFileAside() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let present = Data([0x41, 0x42])
+        let file = folder.appendingPathComponent("x.bin")
+        try present.write(to: file)
+        try writeSet([entry("x.bin", present), entry("x.bin", Data([0x43, 0x44]))], in: folder)
+
+        let events = try await run(anchor: "set.par", in: folder, autoRepair: true)
+        #expect((try? Data(contentsOf: file)) == present)
+        #expect(
+            !FileManager.default.fileExists(atPath: folder.appendingPathComponent("x.bin.1").path))
+        #expect(finalStatus(events) == .notValid)
+        #expect(logs(events).contains { $0.contains("lists “x.bin” more than once") })
+        #expect(try contents(of: folder) == ["set.p01", "set.par", "x.bin"])
+    }
+
+    /// Names that differ only in case or in Unicode normalization are one file on a Mac
+    /// disk, so they collide too.
+    @Test func rosterNamesCollidingByCaseOrNormalizationAreRefused() {
+        let payload = Data([1, 2])
+        let pairs = [("Movie.AVI", "movie.avi"), ("caf\u{E9}.txt", "cafe\u{301}.txt")]
+        for (first, second) in pairs {
+            let archive = Par1Builder.archive(files: [
+                entry(first, payload), entry(second, Data([3, 4])),
+            ])
+            #expect(throws: Par1Parser.ParseError.duplicateName(second)) {
+                _ = try Par1Parser.parse(archive)
+            }
+        }
+    }
+
+    /// A roster entry named like one of the set's own volumes never moves that volume aside.
+    @Test func aRosterNameEqualToAVolumeIsRefused() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let present = Data([0x41, 0x42])
+        try present.write(to: folder.appendingPathComponent("a.bin"))
+        try writeSet([entry("a.bin", present), entry("SET.P01", Data([0x43, 0x44]))], in: folder)
+        let volume = try Data(contentsOf: folder.appendingPathComponent("set.p01"))
+
+        let events = try await run(anchor: "set.par", in: folder, autoRepair: true)
+        #expect(finalStatus(events) == .notValid)
+        #expect(logs(events).contains { $0.contains("one of the set's own PAR files") })
+        #expect(try contents(of: folder) == ["a.bin", "set.p01", "set.par"])
+        #expect(try Data(contentsOf: folder.appendingPathComponent("set.p01")) == volume)
+    }
 }

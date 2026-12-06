@@ -417,10 +417,19 @@ struct Par1SynthesizedTests {
         let md5 = MD5Digest.hash(Data([7])).bytes
         let archive = Par1Builder.archive(files: [
             .init(name: "copy1.dat", size: 10, md5: md5, status: 1),
-            .init(name: "copy1.dat", size: 10, md5: md5, status: 1),  // same name AND content
+            .init(name: "copy2.dat", size: 10, md5: md5, status: 1),  // same content
         ])
         let parSet = ParSet(par1: try Par1Parser.parse(archive))
         #expect(Set(parSet.files.map(\.id)).count == 2)
+
+        // The parser refuses two entries with one name, but the bridge must still never
+        // produce one row id for two rows (that traps `Dictionary(uniqueKeysWithValues:)`).
+        let parsed = try Par1Parser.parse(archive)
+        let twin = Par1Archive(
+            clientID: parsed.clientID, controlHash: parsed.controlHash,
+            controlHashVerified: false, setHash: parsed.setHash, setHashVerified: false,
+            volumeNumber: 0, files: [parsed.files[0], parsed.files[0]], comment: nil)
+        #expect(Set(ParSet(par1: twin).files.map(\.id)).count == 2)
     }
 
     @Test func hostileNameWithPathComponentsIsStripped() throws {

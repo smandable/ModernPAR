@@ -533,6 +533,9 @@ private struct Par1SetContext {
         let largest = archive.filesInParitySet.map(\.fileSize).max() ?? 0
         var found: [Volume] = []
         var seenNumbers = Set<Int>()
+        // Every file of this set on disk (the anchor, and any sibling carrying its set hash),
+        // usable or not: none of them can also be a file the set protects.
+        var memberNames = [anchor.lastPathComponent]
         let siblings =
             (try? FileManager.default.contentsOfDirectory(
                 at: folder, includingPropertiesForKeys: [.isRegularFileKey])) ?? []
@@ -541,6 +544,7 @@ private struct Par1SetContext {
                 let probe = Par1SetContext.probeVolume(at: url, expectedSetHash: archive.setHash)
             else { continue }
             let name = url.lastPathComponent
+            memberNames.append(name)
             guard probe.volumeNumber > 0 else { continue }  // the index itself
             // volumeNumber is an UNTRUSTED 64-bit header field: PAR1 caps total entities at
             // 255, so anything above is invalid — and converting it unchecked would trap
@@ -578,6 +582,19 @@ private struct Par1SetContext {
                     dataSize: probe.dataSize))
         }
         self.volumes = found
+
+        // A roster name that is one of the set's own PAR files: a repair would move the index
+        // or a volume aside as "damaged" and then read parity from a file that is gone.
+        let ownFiles = Set(memberNames.map(Par1Parser.collisionKey))
+        if let clash = roster.first(where: { ownFiles.contains(Par1Parser.collisionKey($0.name)) })
+        {
+            continuation.yield(.docStatusChanged(.notValid))
+            continuation.yield(
+                .logLine(
+                    "The PAR file lists “\(clash.name)”, one of the set's own PAR files, as a file to protect — the file is damaged."
+                ))
+            throw EngineError.launchFailed("PAR1 roster names a PAR file of the set")
+        }
     }
 
     struct VolumeProbe {
