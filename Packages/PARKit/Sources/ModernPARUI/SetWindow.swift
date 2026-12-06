@@ -259,20 +259,7 @@ public struct SetWindow: View {
                 }
             }
         }
-        .onDisappear {
-            // Closing the document cancels its operation (the original's behavior) and frees
-            // the quit gate; the engine unwinds cooperatively in the background. A queued or
-            // active ticket is released so the next window can proceed.
-            session.cancel()
-            if let ticket = queueTicket {
-                model.openQueue.settle(ticket)
-                queueTicket = nil
-            }
-            // Give back the route's scopes once nothing this window started still runs.
-            let scopes = scopes
-            let session = session
-            Task { @MainActor in await scopes.release(after: session) }
-        }
+        .onDisappear { windowClosed() }
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
@@ -336,6 +323,24 @@ public struct SetWindow: View {
             OpenFilesClaimant(
                 model: model, route: route, canClaim: { canClaimOpen },
                 openFirst: { claimFirstOpen($0) }))
+    }
+
+    /// Closing the document cancels its operation (the original's behavior) and frees the quit
+    /// gate; the engine unwinds cooperatively in the background. A queued or active ticket is
+    /// released so the next window can proceed, and the route's scopes are given back once
+    /// nothing this window started still runs.
+    ///
+    /// A method of its own, not a closure in `body`: inline, the scope hand-back made the
+    /// body's modifier chain too slow to type-check on the CI toolchain.
+    private func windowClosed() {
+        session.cancel()
+        releaseQueueTicket()
+        let scopes = scopes
+        let session = session
+        let release: @MainActor @Sendable () async -> Void = {
+            await scopes.release(after: session)
+        }
+        Task(operation: release)
     }
 
     /// Whether this window may take a Finder-opened URL into itself: it was opened empty (no
