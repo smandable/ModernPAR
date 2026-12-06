@@ -900,8 +900,8 @@ bool DiskFile::CheckContained(const std::string &path, std::string &reason)
 }
 
 // MODERNPAR PATCH (see VENDORED.txt): whether a repair could make `path` (missing now) beneath
-// the set's folder: false, with the reason, for a refusal and for a name this volume cannot
-// hold. Looking a name up says so for one that is too long, or that exFAT will not take; APFS
+// the set's folder: false, with the reason, for a refusal, for a name this volume cannot hold,
+// and for something already there under the name that the run could not read. Looking a name up says so for one that is too long, or that exFAT will not take; APFS
 // looks up a name that is not UTF-8 as absent and refuses it only when it is made, so such a
 // name is made here with O_EXCL and removed again (only if it is still the file made).
 bool DiskFile::CheckCreatable(const std::string &path, std::string &reason)
@@ -959,7 +959,25 @@ bool DiskFile::CheckCreatable(const std::string &path, std::string &reason)
   }
   struct stat st;
   bool ok = true;
-  if (fstatat(dirfd, leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0)
+  if (fstatat(dirfd, leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0)
+  {
+    // Something is there under the name that the run could not read as the member: making
+    // the file would fail (it is never replaced), so the repair stops before it moves anything.
+    ok = false;
+    if (S_ISDIR(st.st_mode))
+      reason = "a folder is already there under its name";
+    else
+    {
+      int fd = openat(dirfd, leaf.c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+      int openerror = errno;
+      if (fd >= 0)
+        close(fd);
+      reason = "a file is already there under its name";
+      if (fd < 0)
+        reason += std::string(" that cannot be read (") + strerror(openerror) + ")";
+    }
+  }
+  else
   {
     error = errno;
     if (unholdable(error))
@@ -983,7 +1001,7 @@ bool DiskFile::CheckCreatable(const std::string &path, std::string &reason)
     }
   }
   close(dirfd);
-  if (!ok)
+  if (!ok && reason.empty())
     reason = std::string("this volume cannot hold its name (") + strerror(error) + ")";
   return ok;
 }

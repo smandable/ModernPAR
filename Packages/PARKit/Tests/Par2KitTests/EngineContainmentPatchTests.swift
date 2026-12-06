@@ -866,6 +866,48 @@ struct EngineUnholdableNameTests {
         #expect(try Data(contentsOf: staged.dir.appendingPathComponent("y.bin")) == staged.damaged)
     }
 
+    @Test(.enabled(if: getuid() != 0, "root reads a file whatever its mode"))
+    func aRepairThatFindsAFileItCannotReadUnderAMissingMembersNameChangesNothing() async throws {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("unreadable-member-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        defer {
+            chmod(dir.appendingPathComponent("y.bin").path, 0o644)
+            try? FileManager.default.removeItem(at: dir)
+        }
+        var files: [URL] = []
+        for (file, size) in [("a.bin", 40_000), ("x.bin", 20_000), ("y.bin", 20_000)] {
+            let url = dir.appendingPathComponent(file)
+            try random(size).write(to: url)
+            files.append(url)
+        }
+        let par = dir.appendingPathComponent("set.par2")
+        try Par2Create.createSet(
+            parFile: par, files: files, blockSize: 4096, recoveryBlockCount: 20)
+        let x = dir.appendingPathComponent("x.bin")
+        var damaged = try Data(contentsOf: x)
+        damaged.replaceSubrange(0..<4096, with: Data(count: 4096))
+        try damaged.write(to: x)
+        // y.bin is there but cannot be read, so the run counts it missing; making it again
+        // would fail on the name, so the repair must stop before x.bin is moved aside.
+        #expect(chmod(dir.appendingPathComponent("y.bin").path, 0) == 0)
+        let before = try names(dir)
+
+        let (result, lines) = await shim(
+            par, extra: dir.appendingPathComponent("a.bin"), repair: true)
+
+        #expect(result == PAR2SHIM_FILE_IO_ERROR, "\(lines)")
+        #expect(lines.contains("Target: \"y.bin\" - missing."), "\(lines)")
+        #expect(
+            lines.contains {
+                $0.contains(
+                    "\"y.bin\", which cannot be made in the set's folder: a file is already there "
+                        + "under its name that cannot be read (Permission denied)")
+            }, "\(lines)")
+        #expect(try names(dir) == before)
+        #expect(try Data(contentsOf: x) == damaged)
+    }
+
     @Test func throughTheAppAVerifyShowsItMissingAndARepairSaysWhy() async throws {
         let staged = try stage(.tooLong)
         defer { try? FileManager.default.removeItem(at: staged.dir) }

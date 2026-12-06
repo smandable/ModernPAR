@@ -242,8 +242,14 @@ applied to 1.5.0 without conflicts.
    refuses only when it is made), an O_EXCL create that fails with one, refuses the repair
    (eFileIOError, "…cannot be made in the set's folder: this volume cannot hold its name (…).
    Nothing was changed."); the probe file is removed at once, only if it is still the one
-   made. Upstream moved the damaged files aside first and then failed the rename or create,
-   leaving them only as "name.1". Not covered: a missing folder whose own name APFS would
+   made. An entry already there under the name of a target the run counts missing (a file it
+   cannot read, a folder) refuses the repair the same way ("…a file is already there under its
+   name that cannot be read (…)"), since making the file would never replace it. Upstream
+   moved the damaged files aside first and then failed the rename or create ("File exists"),
+   leaving them only as "name.1". A member whose open fails with any other answer (EIO,
+   EMFILE, ENFILE) fails the run at VerifySourceFiles with the file's name and the reason,
+   before anything moves; upstream (c71a4f9) read every failed open as missing, and in a
+   repair that ended at the create as above. Not covered: a missing folder whose own name APFS would
    refuse when made (it fails at create, as upstream). A link at the
    file's own name is followed the same way for reads; Create
    (O_CREAT|O_EXCL|O_NOFOLLOW, missing folders made with mkdirat), Rename and Delete act on
