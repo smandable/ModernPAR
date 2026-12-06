@@ -293,6 +293,20 @@ FIXTURES = {
         link_entry("copy", "d/l2/somefile", kind=FILE_COPY, copied=b"user data\n"),
         file_entry("after.txt", "a\n"),
     ],
+    # Names a Windows disk refuses: characters it does not allow, a control
+    # character, a trailing dot or space, in files and folders, beside a real
+    # entry with the name the first would be written under elsewhere.
+    "unusable-names.rar": [
+        file_entry("q_.txt", "real q_\n"),
+        file_entry("q?.txt", "question\n"),
+        file_entry("c:d.txt", "colon\n"),
+        file_entry('dq".txt', "quote\n"),
+        file_entry("ctl\x01.txt", "control\n"),
+        file_entry("dot.", "dot\n"),
+        file_entry("sp ", "space\n"),
+        file_entry("fold?/f.txt", "in folder\n"),
+        file_entry("fold./g.txt", "in dotted folder\n"),
+    ],
 }
 
 

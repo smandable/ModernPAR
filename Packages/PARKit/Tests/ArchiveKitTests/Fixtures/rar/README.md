@@ -119,6 +119,10 @@ each one as a check.
 - `link-escape-target.rar` — the chain of `dir-link-escape.rar` without
   the folder mark, then a hard link and a file copy to `d/l2/somefile`,
   which would be a file beside the archive.
+- `unusable-names.rar` — `q_.txt`, then names a Windows disk refuses
+  (`q?.txt`, `c:d.txt`, `dq".txt`, a control character, a trailing dot or
+  space, and folders `fold?/` and `fold./`): on a disk that may refuse them
+  they are written with `_`, never over `q_.txt`.
 - `retry-name.rar` — `lock_ed/f.txt`, then a folder `lock?ed/` nobody may
   open, stored before its file `lock?ed/f.txt`, then `z.txt`: the locked
   file cannot be created, and must not be written as `lock_ed/f.txt` (over

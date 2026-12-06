@@ -19,7 +19,9 @@ struct RARTwinNameTests {
     static let nfc = "caf\u{E9}.txt"
     static let nfd = "cafe\u{301}.txt"
 
-    private func extract(_ archive: String) async throws -> (events: [EngineEvent], folder: URL) {
+    private func extract(
+        _ archive: String, rules: DiskNameRules = .caseBlind
+    ) async throws -> (events: [EngineEvent], folder: URL) {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("rar-twins-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -30,7 +32,7 @@ struct RARTwinNameTests {
             mode: .extractArchive,
             folderBookmark: try? ScopedAccess.bookmark(for: folder),
             anchorBookmark: try ScopedAccess.bookmark(for: anchor))
-        let stream = RARExtractor(trash: .unavailable, nameRules: { _ in .caseBlind }).extract(
+        let stream = RARExtractor(trash: .unavailable, nameRules: { _ in rules }).extract(
             route, options: ExtractOptions(), password: CountingPasswordProvider(nil),
             conflicts: AutoConflictResolver(.cancel))
         var events: [EngineEvent] = []
@@ -264,6 +266,77 @@ struct RARTwinNameTests {
         #expect(!RAROutputPlan.ignoredByMacOSExtended("\u{2010}"))
         #expect(!RAROutputPlan.ignoredByMacOSExtended("\u{2029}"))
         #expect(!RAROutputPlan.ignoredByMacOSExtended("\u{2070}"))
+    }
+
+    /// On a disk that may refuse names a Windows disk does not allow (a network share, or a
+    /// format the Mac's own drivers do not handle), such names are written with `_` in place
+    /// of what is not allowed, every entry still arrives, and none takes a name the archive
+    /// itself uses. The Mac's own disks keep the names as they are.
+    @Test func namesADiskMayRefuseAreWrittenSoTheyArrive() async throws {
+        let safe = DiskNameRules(caseSensitive: false, windowsSafeNames: true)
+        let (events, folder) = try await extract("unusable-names.rar", rules: safe)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        #expect(summary(events)?.payloadFullyDelivered == true)
+        let out = folder.appendingPathComponent("unusable-names")
+        func text(_ name: String) -> String? {
+            try? String(contentsOf: out.appendingPathComponent(name), encoding: .utf8)
+        }
+        #expect(text("q_.txt") == "real q_\n")
+        #expect(text("q_ 2.txt") == "question\n")
+        #expect(text("c_d.txt") == "colon\n")
+        #expect(text("dq_.txt") == "quote\n")
+        #expect(text("ctl_.txt") == "control\n")
+        #expect(text("dot_") == "dot\n")
+        #expect(text("sp_") == "space\n")
+        #expect(text("fold_/f.txt") == "in folder\n")
+        #expect(text("fold_ 2/g.txt") == "in dotted folder\n")
+        #expect(
+            names(in: out)
+                == [
+                    "q_.txt", "q_ 2.txt", "c_d.txt", "dq_.txt", "ctl_.txt", "dot_", "sp_", "fold_",
+                    "fold_ 2",
+                ])
+        #expect(rowStatuses(events).allSatisfy { $0.status == .ok })
+        let lines = events.compactMap { if case .logLine(let line) = $0 { line } else { nil } }
+        #expect(
+            lines.contains(
+                "Saved \"q?.txt\" as \"q_ 2.txt\": that name is not allowed on this disk."))
+        #expect(
+            lines.contains("Saved \"fold.\" as \"fold_ 2\": that name is not allowed on this disk.")
+        )
+
+        let (kept, other) = try await extract("unusable-names.rar")
+        defer { try? FileManager.default.removeItem(at: other) }
+        #expect(summary(kept)?.payloadFullyDelivered == true)
+        #expect(
+            names(in: other.appendingPathComponent("unusable-names"))
+                == [
+                    "q_.txt", "q?.txt", "c:d.txt", "dq\".txt", "ctl\u{1}.txt", "dot.", "sp ",
+                    "fold?", "fold.",
+                ])
+    }
+
+    /// Which disks get Windows-safe names, and how a name is made safe.
+    @Test func windowsSafeNamesFollowTheEnginesOwnFallback() {
+        func safe(_ format: String, local: Bool) -> Bool {
+            DiskNameRules.rules(format: format, isLocal: local, reportsCaseSensitive: false)
+                .windowsSafeNames
+        }
+        #expect(!safe("apfs", local: true))
+        #expect(!safe("hfs", local: true))
+        #expect(!safe("exfat", local: true))
+        #expect(!safe("msdos", local: true))
+        #expect(safe("smbfs", local: false))
+        #expect(safe("nfs", local: false))
+        #expect(safe("ntfs", local: true))
+        #expect(safe("apfs", local: false))
+        #expect(DiskNameRules.windowsSafe("q?*<>|\":\\.txt") == "q________.txt")
+        #expect(DiskNameRules.windowsSafe("a\u{1}b\tc") == "a_b_c")
+        #expect(DiskNameRules.windowsSafe("dot.") == "dot_")
+        #expect(DiskNameRules.windowsSafe("sp ") == "sp_")
+        #expect(DiskNameRules.windowsSafe("...") == ".._")
+        #expect(DiskNameRules.windowsSafe(".hidden") == ".hidden")
+        #expect(DiskNameRules.windowsSafe("caf\u{E9}") == "caf\u{E9}")
     }
 
     @Test func enginePathsFollowUnRARsOwnRewriting() {

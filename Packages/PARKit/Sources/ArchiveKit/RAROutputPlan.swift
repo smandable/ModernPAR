@@ -195,6 +195,11 @@ enum RAROutputPlan {
         func key(_ path: some StringProtocol) -> String { plan.key(path) }
         // A folder as the archive names it (disk key) → where it really goes.
         var folders: [String: String] = [:]
+        // A name as written on this disk.
+        func written(_ part: Substring) -> String {
+            rules.windowsSafeNames ? DiskNameRules.windowsSafe(part) : String(part)
+        }
+        // Names the archive itself uses: no renamed entry takes one.
         let reserved = namesInArchive(entries.compactMap(\.path), caseSensitive: caseSensitive)
 
         func join(_ parent: String, _ name: some StringProtocol) -> String {
@@ -233,7 +238,14 @@ enum RAROutputPlan {
                     output = mapped
                     continue
                 }
-                var candidate = join(output, part)
+                let name = written(part)
+                var candidate = join(output, name)
+                if name != part,
+                    reserved.contains(key(candidate)) || plan.slots[key(candidate)] != nil
+                {
+                    // A name made writable never takes one the archive uses.
+                    candidate = freeSibling(of: candidate)
+                }
                 switch plan.slots[key(candidate)] {
                 case .entry(_, _, let isLink)?:
                     if isLink { return nil }
@@ -246,6 +258,10 @@ enum RAROutputPlan {
                     plan.slots[key(candidate)] = .folder(path: path, spellings: spellings)
                     candidate = path
                 case nil:
+                    if name != part {
+                        plan.notes[index, default: []].append(
+                            Self.notAllowedNote(original, candidate))
+                    }
                     plan.slots[key(candidate)] = .folder(path: candidate, spellings: [spelling])
                 }
                 folders[key(original)] = candidate
@@ -272,8 +288,14 @@ enum RAROutputPlan {
                 plan.withheld[index] = throughLinkReason
                 continue
             }
-            var candidate = join(parent, last)
-            if plan.slots[key(candidate)] != nil {
+            let name = written(last)
+            var candidate = join(parent, name)
+            if name != last {
+                if plan.slots[key(candidate)] != nil || reserved.contains(key(candidate)) {
+                    candidate = freeSibling(of: candidate)
+                }
+                plan.notes[index, default: []].append(Self.notAllowedNote(path, candidate))
+            } else if plan.slots[key(candidate)] != nil {
                 let renamed = freeSibling(of: candidate)
                 plan.notes[index, default: []].append(note(path, renamed))
                 candidate = renamed
@@ -437,6 +459,10 @@ enum RAROutputPlan {
             }
         }
         return names
+    }
+
+    private static func notAllowedNote(_ original: String, _ renamed: String) -> String {
+        "Saved \"\(original)\" as \"\((renamed as NSString).lastPathComponent)\": that name is not allowed on this disk."
     }
 
     private static func note(_ original: String, _ renamed: String, caseSensitive: Bool) -> String {
