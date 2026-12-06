@@ -438,6 +438,39 @@ struct SevenZipExtractorTests {
         #expect(!logs(events).contains { $0.contains("\"entry 2\"") })
     }
 
+    /// A long run's staging folder grows older than the sweep's one-hour cutoff while it is
+    /// still in use. A second extraction into the same folder must leave it alone, and still
+    /// reclaim a genuinely orphaned one.
+    @Test func aSecondRunNeverSweepsALiveStagingFolder() async throws {
+        let folder = try stage(["single.7z"])
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let twoHoursAgo = Date(timeIntervalSinceNow: -7200)
+        func backdate(_ url: URL) throws {
+            var values = URLResourceValues()
+            values.creationDate = twoHoursAgo
+            var url = url
+            try url.setResourceValues(values)
+        }
+
+        let live = try ExtractPlacement.makeStaging(in: folder)
+        try Data("half done\n".utf8).write(to: live.appendingPathComponent("part.bin"))
+        try backdate(live)
+        let orphan = folder.appendingPathComponent(ExtractPlacement.stagingPrefix + "orphaned")
+        try FileManager.default.createDirectory(at: orphan, withIntermediateDirectories: false)
+        try backdate(orphan)
+
+        let events = try await run("single.7z", in: folder)
+        #expect(summary(events) != nil, "got \(String(describing: finalResult(events)))")
+        #expect(
+            FileManager.default.fileExists(atPath: live.appendingPathComponent("part.bin").path))
+        #expect(!FileManager.default.fileExists(atPath: orphan.path))
+
+        ExtractPlacement.discardStaging(live)
+        #expect(!FileManager.default.fileExists(atPath: live.path))
+        #expect(!ExtractPlacement.isLive(live))
+        expectUntouched(folder, inputs: ["single.7z", "single.txt"])
+    }
+
     // MARK: - Volume helpers
 
     @Test func volumeNamesAndBaseNames() {

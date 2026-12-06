@@ -244,7 +244,7 @@ enum LibArchiveEngine {
                 ), continuation: continuation)
             return
         }
-        defer { try? FileManager.default.removeItem(at: staging) }
+        defer { ExtractPlacement.discardStaging(staging) }
 
         // ZipCrypto's 1-byte verifier means a wrong password CAN slip through to a CRC
         // failure — same shape as legacy RAR, so encrypted names feed the same heuristic.

@@ -1,5 +1,6 @@
 import Foundation
 import ModernPARCore
+import os
 
 /// Staging + placement machinery shared by every extractor (RAR, zip): output is extracted
 /// into a fresh hidden staging folder inside the destination, then moved into place — a
@@ -11,9 +12,20 @@ public enum ExtractPlacement {
 
     public static let stagingPrefix = ".ModernPAR-extract-"
 
+    /// Staging folders of runs still going in this process, by folder name (the name is
+    /// unique per run, and unlike a path it does not depend on how the folder was reached:
+    /// /var vs /private/var, a symlinked destination). The sweep never touches these: a
+    /// long extraction's staging folder is older than the cutoff while it is still in use.
+    private static let liveNames = OSAllocatedUnfairLock(initialState: Set<String>())
+
+    static func isLive(_ staging: URL) -> Bool {
+        liveNames.withLock { $0.contains(staging.lastPathComponent) }
+    }
+
     /// Reclaims staging folders orphaned by a hard crash/power loss (the in-run cleanup is a
     /// `defer`, which cannot run if the process dies). Only sweeps clearly-stale ones so a
-    /// hypothetical concurrent extraction from another ModernPAR process is not disturbed.
+    /// hypothetical concurrent extraction from another ModernPAR process is not disturbed,
+    /// and never one a run in this process is still using, however old.
     static func sweepStaleStaging(in folder: URL) {
         let manager = FileManager.default
         guard
@@ -25,7 +37,7 @@ public enum ExtractPlacement {
             let created =
                 (try? entry.resourceValues(forKeys: [.creationDateKey]))?.creationDate
                 ?? .distantPast
-            if created < cutoff { try? manager.removeItem(at: entry) }
+            if created < cutoff, !isLive(entry) { try? manager.removeItem(at: entry) }
         }
     }
 
@@ -33,8 +45,24 @@ public enum ExtractPlacement {
     static func makeStaging(in destFolder: URL) throws -> URL {
         let staging = destFolder.appendingPathComponent(
             stagingPrefix + UUID().uuidString.prefix(8), isDirectory: true)
-        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+        // Live before it exists, so no sweep can see it unprotected.
+        _ = liveNames.withLock { $0.insert(staging.lastPathComponent) }
+        do {
+            try FileManager.default.createDirectory(
+                at: staging, withIntermediateDirectories: false)
+        } catch {
+            // Not ours (it may already exist): only drop the protection.
+            _ = liveNames.withLock { $0.remove(staging.lastPathComponent) }
+            throw error
+        }
         return staging
+    }
+
+    /// Removes the run's staging folder (whatever is left in it) and stops protecting it
+    /// from the sweep. Every run that made one calls this on the way out.
+    static func discardStaging(_ staging: URL) {
+        try? FileManager.default.removeItem(at: staging)
+        _ = liveNames.withLock { $0.remove(staging.lastPathComponent) }
     }
 
     enum Placement {
