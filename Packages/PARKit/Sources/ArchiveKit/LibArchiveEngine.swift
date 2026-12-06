@@ -179,7 +179,9 @@ enum LibArchiveEngine {
         let archiveBase =
             format == .sevenZip
             ? SevenZipVolumes.baseName(for: firstVolume) : RARVolumes.baseName(for: anchor)
-        let broker = PasswordBroker(provider: password, token: token, archiveName: archiveBase)
+        // The prompt names the archive by its whole file name, extension and all.
+        let broker = PasswordBroker(
+            provider: password, token: token, archiveName: firstVolume.lastPathComponent)
 
         // ── Pass 1: list (zip names/sizes are never encrypted; 7z header encryption is
         // detected here, before anything is unpacked) ──────────────────────────────────────

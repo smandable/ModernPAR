@@ -141,7 +141,9 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         }
 
         let archiveBase = RARVolumes.baseName(for: firstVolume)
-        let broker = PasswordBroker(provider: password, token: token, archiveName: archiveBase)
+        // The prompt names the archive by its whole file name, extension and all.
+        let broker = PasswordBroker(
+            provider: password, token: token, archiveName: firstVolume.lastPathComponent)
 
         // ── Pass 1: list ────────────────────────────────────────────────────────────────
         let collector = ListCollector(broker: broker, token: token)
@@ -767,7 +769,9 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         if flags & UInt32(UNRARSHIM_FLAG_RECOVERY) != 0 { notes.append("recovery record") }
         let suffix = notes.isEmpty ? "" : " (\(notes.joined(separator: ", ")))"
         continuation.yield(
-            .logLine("Archive: \(Plural.count(fileCount, "file")), \(size)\(suffix) — \(engineVersion())"))
+            .logLine(
+                "Archive: \(Plural.count(fileCount, "file")), \(size)\(suffix) — \(engineVersion())"
+            ))
     }
 
     private static func engineVersion() -> String {
