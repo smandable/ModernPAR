@@ -46,6 +46,7 @@ struct SetInFolderRouteTests {
                 stopAccessing: { scopes.stopped.append($0) }))
         #expect(found.folder == folder)
         #expect(found.anchor == anchor)
+        #expect(found.folderScopeStarted)
         #expect(scopes.open == [folder])
     }
 

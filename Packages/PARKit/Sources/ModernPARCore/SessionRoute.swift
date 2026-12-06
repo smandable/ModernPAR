@@ -47,14 +47,14 @@ public struct SessionRoute: Codable, Hashable, Sendable, Identifiable {
 extension SessionRoute {
     /// For a window a folder-open fanned out (v1.3): the folder and the set inside it, from the
     /// route's two bookmarks; nil for every other route. The folder's security scope is left
-    /// open for the window's lifetime — the session opens and re-bookmarks through it — and
-    /// the set's own scope is closed at once, since the folder's covers it. On any nil return
-    /// every scope this started is closed again.
+    /// open — `folderScopeStarted` says whether this started one, which the window holds and
+    /// gives back when it closes (`WindowScopes`) — and the set's own scope is closed at once,
+    /// since the folder's covers it. On any nil return every scope this started is closed.
     public func resolveSetInFolder(
         resolve: (Data) throws -> (url: URL, isStale: Bool, didStart: Bool) = ScopedAccess.resolve,
         isDirectory: (URL) -> Bool = FinderServiceRouting.isDirectory,
         stopAccessing: (URL) -> Void = { $0.stopAccessingSecurityScopedResource() }
-    ) -> (folder: URL, anchor: URL)? {
+    ) -> (folder: URL, anchor: URL, folderScopeStarted: Bool)? {
         guard mode == .verifyRepair, let folderBookmark, let anchorBookmark,
             let folder = try? resolve(folderBookmark)
         else { return nil }
@@ -63,6 +63,6 @@ extension SessionRoute {
             return nil
         }
         if anchor.didStart { stopAccessing(anchor.url) }
-        return (folder.url, anchor.url)
+        return (folder.url, anchor.url, folder.didStart)
     }
 }
