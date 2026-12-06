@@ -1,8 +1,8 @@
 import Foundation
-@testable import Par2Kit
 import Testing
 
 @testable import ModernPARCore
+@testable import Par2Kit
 
 /// Cancel during a create, pressed in the window as the engine reaches a given step: the set
 /// the engine had finished writing when Cancel arrived is kept and the window says it was

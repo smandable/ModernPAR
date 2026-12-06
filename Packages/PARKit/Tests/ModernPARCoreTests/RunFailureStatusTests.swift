@@ -108,15 +108,19 @@ struct RunFailureStatusTests {
     }
 
     /// Each launch failure the extractors report reads as a plain sentence; one not known
-    /// here still does not show internal wording.
+    /// here still does not show internal wording. A run that is not an extraction keeps its
+    /// engine's reason, and is never called an extraction.
     @Test func launchFailuresReadAsPlainSentences() {
         #expect(
             OperationSession.launchFailureSentence(
-                "destination must be chosen before extraction starts")
+                "destination must be chosen before extraction starts", extracting: true)
                 == "No folder was chosen for the extracted files. Click Extract and choose one.")
         #expect(
-            OperationSession.launchFailureSentence("something internal")
+            OperationSession.launchFailureSentence("something internal", extracting: true)
                 == "The extraction could not start. Show par Output for the details.")
+        #expect(
+            OperationSession.launchFailureSentence("output already exists", extracting: false)
+                == "Could not start the operation: output already exists")
     }
 
     /// Every extraction failure that has a reason carries it to the status area.

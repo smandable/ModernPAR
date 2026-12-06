@@ -1072,9 +1072,11 @@ public final class OperationSession {
         return Scope(url: url, didStart: url.startAccessingSecurityScopedResource())
     }
 
-    /// What a failed start of an extraction tells the user: the extractors' launch failures
-    /// are internal wording ("session has no archive bookmark").
-    nonisolated static func launchFailureSentence(_ reason: String) -> String {
+    /// What a failed start tells the user. The extractors' launch failures are internal
+    /// wording ("session has no archive bookmark"), so an extraction gets a sentence of its
+    /// own; any other run keeps its engine's reason ("output already exists").
+    nonisolated static func launchFailureSentence(_ reason: String, extracting: Bool) -> String {
+        guard extracting else { return "Could not start the operation: \(reason)" }
         switch reason {
         case "session has no archive bookmark":
             return
@@ -1264,7 +1266,8 @@ public final class OperationSession {
                         settleFailure(verifyFallback: .notValid)
                         // The log keeps the engine's words; the status area gets a sentence
                         // the user can act on.
-                        failureLine = Self.launchFailureSentence(reason)
+                        failureLine = Self.launchFailureSentence(
+                            reason, extracting: runKind == .extract)
                         log.append("Could not start the operation: \(reason)")
                     case .engine(let code, let message):
                         settleFailure(verifyFallback: .internalError)
