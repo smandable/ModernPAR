@@ -750,7 +750,8 @@ struct OpenFilesClaimant: View {
                 token = OpenFilesBroker.register(
                     OpenFilesRouter.Claimant(
                         open: { handleOpen($0, windowActions) },
-                        create: { handleCreate($0, windowActions) }))
+                        create: { handleCreate($0, windowActions) },
+                        openPlan: { openPlanned($0, $1, windowActions) }))
             }
             .onDisappear {
                 if let token { OpenFilesBroker.unregister(token) }
@@ -764,27 +765,46 @@ struct OpenFilesClaimant: View {
     }
 
     private func handleOpen(_ urls: [URL], _ actions: WindowActions) {
-        guard urls.contains(where: FinderServiceRouting.isDirectory) else {
+        let sequencer = model.folderOpens
+        guard urls.contains(where: FinderServiceRouting.isDirectory) || !sequencer.isIdle else {
             openPlainly(urls, actions)
             return
         }
         // Folders: scan them all first (off the main thread), so the sets of the whole action
-        // are counted, asked about once, and each opened once. (v1.3)
+        // are counted, asked about once, and each opened once. An action that arrives while
+        // another is still scanning waits for it, and is applied through whichever window is
+        // live by then — this one may have closed. (v1.3)
         let includingSubfolders = model.settings.scanSubfoldersForSets
-        Task { @MainActor in
-            let plan = await Task.detached {
-                FolderOpenPlan.make(urls, includingSubfolders: includingSubfolders)
-            }.value
-            openPlainly(plan.plainOpens, actions)
-            guard !plan.sets.isEmpty, !plan.needsConfirmation || confirm(plan) else { return }
+        sequencer.enqueue(
+            urls,
+            plan: { urls in
+                await Task.detached {
+                    FolderOpenPlan.make(urls, includingSubfolders: includingSubfolders)
+                }.value
+            },
+            apply: { plan, turn in
+                await OpenFilesBroker.shared.currentClaimant().openPlan(plan, turn)
+            })
+    }
+
+    /// Opens one planned action through this window.
+    private func openPlanned(
+        _ plan: FolderOpenPlan, _ turn: FolderOpenSequencer.Turn, _ actions: WindowActions
+    ) -> Bool {
+        openPlainly(plan.plainOpens, actions)
+        var openedSets = false
+        if !plan.sets.isEmpty, !plan.needsConfirmation || confirm(plan) {
             for found in plan.sets {
                 if let route = model.makeRoute(openingSet: found.anchor, inFolder: found.folder) {
                     actions.open(value: route)
                 }
             }
-            // A pristine window that took nothing closes, as for a Finder create.
-            if canClaim() { actions.dismiss() }
+            openedSets = true
         }
+        // A pristine window that took nothing closes, as for a Finder create — once no
+        // action is queued behind this one.
+        if turn.isLast, openedSets || turn.earlierOpenedSets, canClaim() { actions.dismiss() }
+        return openedSets
     }
 
     /// Opens each item as it always has: the first into this window when it is pristine.
@@ -806,6 +826,9 @@ struct OpenFilesClaimant: View {
         let count = plan.sets.count
         alert.addButton(withTitle: "Open \(count.formatted()) \(count == 1 ? "Window" : "Windows")")
         alert.addButton(withTitle: "Don’t Open")
+        // The open came from Finder or the Dock, so the app may be behind them: bring it
+        // forward for the question, or it waits unseen.
+        NSApp.activate()
         return alert.runModal() == .alertFirstButtonReturn
     }
 

@@ -14,6 +14,8 @@ public final class AppModel {
     /// One-by-one multi-open processing (doc-01 §5.6) — fresh windows enqueue their auto-run
     /// here unless `SimultaneousProcessing` is on.
     public let openQueue = MultiOpenQueue()
+    /// Puts overlapping open actions in order (v1.3).
+    public let folderOpens = FolderOpenSequencer()
     public var par2Engine: any PAR2Engine
     /// The PAR2 creator (EmbeddedEngine in the app; nil in previews). Injected behind the
     /// protocol so Core/UI stay engine-module-free. (ROADMAP Phase 6)
