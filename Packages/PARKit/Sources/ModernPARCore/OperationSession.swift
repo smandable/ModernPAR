@@ -235,6 +235,15 @@ public final class OperationSession {
     public typealias TrashItem = @MainActor (URL) throws -> Void
     private let trashItem: TrashItem
 
+    /// Whether a folder can be listed. A sandboxed open of one `.par2` reaches only that
+    /// file until the folder is granted; the tests stand in for that.
+    var folderIsReadable: @Sendable (URL) -> Bool = {
+        FileManager.default.isReadableFile(atPath: $0.path)
+    }
+
+    /// How many of the set's files had no surviving description when it was opened.
+    private var missingDescriptionsAtOpen = 0
+
     public init(trashItem: @escaping TrashItem = OperationSession.moveToTrash) {
         self.trashItem = trashItem
     }
@@ -286,6 +295,7 @@ public final class OperationSession {
         }
         mintBookmarks(into: &route, anchor: anchorURL)
         start(route, engine: engine, verifyOnly: verifyOnly)
+        refreshSetFactsIfIncomplete(anchor: anchorURL, folderBookmark: route.folderBookmark)
         // After start(), which clears the log: the refusal has to survive into the run the
         // user is watching, not be wiped by the run it downgraded.
         if let refusedRepair {
@@ -715,12 +725,14 @@ public final class OperationSession {
         let isLink =
             (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
         let openedLink = linkPath ?? (isLink ? url.path : nil)
+        let folderIsReadable = folderIsReadable
         task = Task { [weak self] in
             let outcome = await Self.parse(
                 url: url, anchor: anchor, includingSubfolders: includingSubfolders,
-                fallingBack: fallingBackWhenAnchorIsGone)
+                fallingBack: fallingBackWhenAnchorIsGone, folderIsReadable: folderIsReadable)
             guard let self, !Task.isCancelled else { return }
             self.parSet = outcome.parSet
+            self.missingDescriptionsAtOpen = outcome.missingDescriptions
             self.checksumFormat = outcome.checksumFormat
             self.checksumList = outcome.checksumList
             self.openedURL = url
@@ -834,6 +846,7 @@ public final class OperationSession {
         var logLines: [String] = []
         var otherSets: [URL] = []
         var setPathInFolder: String?
+        var missingDescriptions = 0
     }
 
     /// A window restored at launch (parse only, never a run, never more windows): reopens the
@@ -860,7 +873,8 @@ public final class OperationSession {
     /// Runs off the main actor. Brackets the work in a security-scoped grant (drag-drop and
     /// dock-open URLs are not auto-scoped — ARCHITECTURE.md §5.2), then dispatches on file type.
     private nonisolated static func parse(
-        url: URL, anchor explicitAnchor: URL?, includingSubfolders: Bool, fallingBack: Bool
+        url: URL, anchor explicitAnchor: URL?, includingSubfolders: Bool, fallingBack: Bool,
+        folderIsReadable: @Sendable (URL) -> Bool
     ) async -> ParseOutcome {
         let scope = beginScopedAccess(url)
         defer { scope.end() }
@@ -935,9 +949,16 @@ public final class OperationSession {
                 return outcome
             }
             if anchor.pathExtension.lowercased() == "par2" {
-                let set = try Par2Parser.loadSet(anchor: anchor)
-                let parSet = ParSet(par2: set, anchor: anchor)
+                // The recovery volumes beside the opened file are read only if the folder can
+                // be listed: inside a grant remembered in an earlier launch, or an opened
+                // folder. Otherwise the recovery count is not known until the folder is
+                // granted and the set is read again (`refreshSetFactsIfIncomplete`).
+                let (loaded, readable) = loadSetWithFolderAccess(
+                    anchor: anchor, folderIsReadable: folderIsReadable)
+                let set = try loaded.get()
+                let parSet = ParSet(par2: set, anchor: anchor).with(recoveryCountKnown: readable)
                 outcome.parSet = parSet
+                outcome.missingDescriptions = set.missingDescriptionIDs.count
                 outcome.rows = parSet.files
                 outcome.logLines.append(
                     "Loaded PAR2 set \(set.setID) from \(set.sourceFiles.count) file(s).")
@@ -1051,6 +1072,66 @@ public final class OperationSession {
         }
         return sorted.first { $0.pathExtension.lowercased() == "par" }
             ?? firstFile("sfv") ?? firstFile("md5")
+    }
+
+    /// Reads the PAR2 set `anchor` belongs to inside the remembered grant on its folder, when
+    /// there is one, and says whether the folder could be listed while it did.
+    private nonisolated static func loadSetWithFolderAccess(
+        anchor: URL, folderIsReadable: @Sendable (URL) -> Bool
+    ) -> (Result<Par2RecoverySet, any Error>, Bool) {
+        let folder = anchor.deletingLastPathComponent()
+        return FolderAccessStore.withAccess(toFolder: folder) {
+            (Result { try Par2Parser.loadSet(anchor: anchor) }, folderIsReadable(folder))
+        }
+    }
+
+    /// A set first read without its folder in reach is read again once a run starts with
+    /// the folder granted, so the header shows the whole set's recovery blocks and totals.
+    /// Runs beside the run, off the main actor; the result is dropped if the window has
+    /// moved on to another document meanwhile.
+    private func refreshSetFactsIfIncomplete(anchor: URL, folderBookmark: Data?) {
+        guard let parSet, parSet.kind == .par2, !parSet.recoveryCountKnown else { return }
+        let setID = parSet.id
+        let readable = folderIsReadable
+        let missingBefore = missingDescriptionsAtOpen
+        Task { [weak self] in
+            let reread = await Self.reread(
+                anchor: anchor, folderBookmark: folderBookmark, folderIsReadable: readable)
+            guard let self, let reread, let current = self.parSet, current.id == setID,
+                self.anchorURL == anchor
+            else { return }
+            self.parSet = current.refreshed(from: reread.parSet)
+            self.missingDescriptionsAtOpen = reread.missing
+            guard reread.parSet.recoveryCountKnown else { return }
+            let blocks = reread.parSet.recoveryBlocksAvailable
+            self.log.append(
+                "Read the set again with access to its folder: \(blocks) recovery block\(blocks == 1 ? "" : "s")."
+            )
+            if reread.missing > 0 {
+                self.log.append(
+                    "\(reread.missing) file(s) in the recovery set still have no surviving description."
+                )
+            } else if missingBefore > 0 {
+                self.log.append("Every file in the recovery set has its description.")
+            }
+        }
+    }
+
+    private nonisolated static func reread(
+        anchor: URL, folderBookmark: Data?, folderIsReadable: @Sendable (URL) -> Bool
+    ) async -> (parSet: ParSet, missing: Int)? {
+        var started: URL?
+        if let folderBookmark, let scope = try? ScopedAccess.resolve(folderBookmark),
+            scope.didStart
+        {
+            started = scope.url
+        }
+        defer { started?.stopAccessingSecurityScopedResource() }
+        let (loaded, readable) = loadSetWithFolderAccess(
+            anchor: anchor, folderIsReadable: folderIsReadable)
+        guard let set = try? loaded.get() else { return nil }
+        let parSet = ParSet(par2: set, anchor: anchor).with(recoveryCountKnown: readable)
+        return (parSet, set.missingDescriptionIDs.count)
     }
 
     private struct Scope: Sendable {

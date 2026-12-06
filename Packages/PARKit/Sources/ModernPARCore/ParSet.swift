@@ -16,6 +16,11 @@ public struct ParSet: Identifiable, Sendable {
     /// Number of source blocks; ≤ 32 768 for PAR2 (the GF(2¹⁶) limit).
     public let sourceBlockCount: Int
     public let recoveryBlocksAvailable: Int
+    /// Whether `recoveryBlocksAvailable` counts the whole set. False when the set was read
+    /// before its folder could be listed — a sandboxed open of one `.par2` reaches only that
+    /// file, so the recovery volumes beside it were not seen and the count is not a figure to
+    /// show. A set that truly has no recovery blocks reads 0 with this true.
+    public let recoveryCountKnown: Bool
     public let files: [FileEntry]
     /// The PAR files the parser read for this set: the `.par2` files that contributed packets,
     /// or the PAR1 file that was opened. A sandboxed open often cannot list the folder yet,
@@ -44,6 +49,7 @@ public struct ParSet: Identifiable, Sendable {
         sliceSizeBytes: UInt64 = 0,
         sourceBlockCount: Int = 0,
         recoveryBlocksAvailable: Int = 0,
+        recoveryCountKnown: Bool = true,
         files: [FileEntry] = [],
         parFiles: [URL] = [],
         setIdentifier: MD5Digest? = nil,
@@ -56,6 +62,7 @@ public struct ParSet: Identifiable, Sendable {
         self.sliceSizeBytes = sliceSizeBytes
         self.sourceBlockCount = sourceBlockCount
         self.recoveryBlocksAvailable = recoveryBlocksAvailable
+        self.recoveryCountKnown = recoveryCountKnown
         self.files = files
         self.parFiles = parFiles
         self.setIdentifier = setIdentifier
@@ -69,8 +76,32 @@ public struct ParSet: Identifiable, Sendable {
         ParSet(
             id: id, kind: kind, sliceSizeBytes: sliceSizeBytes,
             sourceBlockCount: sourceBlockCount, recoveryBlocksAvailable: recoveryBlocksAvailable,
-            files: files, parFiles: parFiles, setIdentifier: setIdentifier,
-            setIdentifierVerified: setIdentifierVerified, baseName: baseName,
-            emptyFileDefect: defect)
+            recoveryCountKnown: recoveryCountKnown, files: files, parFiles: parFiles,
+            setIdentifier: setIdentifier, setIdentifierVerified: setIdentifierVerified,
+            baseName: baseName, emptyFileDefect: defect)
+    }
+
+    /// This set, marked as read with or without its folder in reach.
+    public func with(recoveryCountKnown known: Bool) -> ParSet {
+        ParSet(
+            id: id, kind: kind, sliceSizeBytes: sliceSizeBytes,
+            sourceBlockCount: sourceBlockCount, recoveryBlocksAvailable: recoveryBlocksAvailable,
+            recoveryCountKnown: known, files: files, parFiles: parFiles,
+            setIdentifier: setIdentifier, setIdentifierVerified: setIdentifierVerified,
+            baseName: baseName, emptyFileDefect: emptyFileDefect)
+    }
+
+    /// This set with the facts of `newer`, the same set read again once its folder could be
+    /// listed: its block counts, files and PAR files. It keeps its identity, and a defect
+    /// already found stays found.
+    public func refreshed(from newer: ParSet) -> ParSet {
+        ParSet(
+            id: id, kind: kind, sliceSizeBytes: newer.sliceSizeBytes,
+            sourceBlockCount: newer.sourceBlockCount,
+            recoveryBlocksAvailable: newer.recoveryBlocksAvailable,
+            recoveryCountKnown: newer.recoveryCountKnown, files: newer.files,
+            parFiles: newer.parFiles, setIdentifier: newer.setIdentifier,
+            setIdentifierVerified: newer.setIdentifierVerified, baseName: baseName,
+            emptyFileDefect: emptyFileDefect ?? newer.emptyFileDefect)
     }
 }
