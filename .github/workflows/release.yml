@@ -30,9 +30,12 @@ jobs:
     steps:
       # SHA-pinned (= v5): this workflow's env holds the Developer ID identity and the
       # Sparkle private key — the credentials for the whole update channel — so a mutable
-      # action tag is not acceptable here even though ci.yml uses tag pins.
+      # action tag is not acceptable here.
       - uses: actions/checkout@93cb6efe18208431cddfb8368fd83d5badbf9bfd # v5
         with:
+          # Nothing here pushes with git: the release is published with `gh` and its own
+          # token, so the checkout's token is not left in the repository's git config.
+          persist-credentials: false
           # release.sh derives the Sparkle build number from `git rev-list --count` and
           # checks monotonicity against every existing v* tag.
           fetch-depth: 0
