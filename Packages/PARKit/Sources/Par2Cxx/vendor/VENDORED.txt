@@ -203,6 +203,28 @@ applied to 1.5.0 without conflicts.
    set could pass the checks and still repair through a symbolic link out of the folder or
    onto another member. Regression tests: EngineTargetVetTests (one per route, all through
    the real engine).
+19. src/diskfile.{h,cpp} ContainUnder + ResolveContained + Open/Create/Delete/Rename (POSIX) and
+   src/par2repairer.{h,cpp} VetTargetFiles/Contain — the run opens the set's folder (basepath)
+   once, with open(O_SEARCH), before the vet hook sees the names, and every target the run
+   opens, creates, moves aside, moves into place or deletes is reached from that descriptor
+   one component at a time (fstatat AT_SYMLINK_NOFOLLOW, then openat O_SEARCH|O_NOFOLLOW). A
+   symbolic link on the way is read and its destination walked in its place from the current
+   folder: ".." never climbs above the set's folder, an absolute destination counts only under
+   the folder's resolved path (F_GETPATH) or the path the engine was given for it, at most 32
+   links per name, and anything that leads out refuses that file with a message naming the
+   reason and errno. A link at the file's own name is followed the same way for reads; Create
+   (O_CREAT|O_EXCL|O_NOFOLLOW, missing folders made with mkdirat), Rename and Delete act on
+   the entry itself, as before. Moving a damaged file aside probes "name.N" without following
+   links and uses renameatx_np(RENAME_EXCL), so it never replaces an entry; a file opened this
+   way takes its size from fstat. Files outside this (the .par2 files, extra files, and a
+   found copy's own source path when it lies outside the folder) use upstream's path calls.
+   Why: the app's checks look at the folder before the run, and the engine used plain paths
+   afterwards, so a folder swapped for a link between the two — or a member that is a link
+   out of the folder — let a repair write, rename or delete outside it. Links that stay inside
+   the folder verify and repair exactly as before. Not covered: CreateSourceFileList's size
+   probe for the progress total (a stat by path, nothing is read). Par2Shim.cpp also ends an
+   explicit base path with '/', as the CLI does for -B. Regression tests:
+   EngineContainmentPatchTests (links in and out of the folder, swaps at each step).
 20. src/par2repairer.{h,cpp} PlainTargetNames, called from VetTargetFiles — every target must
    be a plain path below basepath: a target whose name (after the par2-to-local translation) is
    empty or has an empty, "." or ".." component refuses the run (eLogicError, "The recovery

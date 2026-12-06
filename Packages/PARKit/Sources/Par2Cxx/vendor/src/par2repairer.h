@@ -82,6 +82,7 @@ protected:
   bool CreateSourceFileList(void);
   bool VetTargetFiles(void); // MODERNPAR PATCH (see VENDORED.txt)
   bool PlainTargetNames(void); // MODERNPAR PATCH (see VENDORED.txt)
+  void Contain(DiskFile *diskfile); // MODERNPAR PATCH (see VENDORED.txt)
 
   // Determine the total number of DataBlocks for the recoverable source files
   // The allocate the DataBlocks and assign them to each source file
@@ -165,6 +166,11 @@ protected:
   std::string               searchpath;              // Where to find files on disk
 
   std::string               basepath;
+
+  // MODERNPAR PATCH (see VENDORED.txt): the set's folder, opened once for the run, and its
+  // resolved path (see DiskFile::ContainUnder).
+  int                       containfd = -1;
+  std::string               containreal;
 
   static u32 filethreads;      // Number of threads for file processing
 

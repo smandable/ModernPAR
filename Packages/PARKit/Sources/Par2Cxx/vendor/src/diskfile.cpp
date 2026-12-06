@@ -19,6 +19,7 @@
 //  Foundation, Inc., 59 Temple Place, Suite 330, Boston, MA  02111-1307  USA
 
 #include "libpar2internal.h"
+#include <deque> // MODERNPAR PATCH (see VENDORED.txt)
 
 #ifdef _MSC_VER
 #ifdef _DEBUG
@@ -478,6 +479,187 @@ DiskFile::~DiskFile(void)
     fclose(file);
 }
 
+// MODERNPAR PATCH (see VENDORED.txt): the folder holding `path`, reached from `containfd` one
+// component at a time without ever leaving it. Each component is looked at with fstatat
+// (AT_SYMLINK_NOFOLLOW): a folder is opened with openat(O_SEARCH | O_NOFOLLOW) and the walk
+// goes on from that descriptor; a symbolic link is read and its target walked in its place
+// from the current folder, with ".." never climbing above the root and an absolute target
+// allowed only under `containreal`; at most 32 links per path. The last component is followed
+// the same way when `followfinal` (reads), and left as the entry itself otherwise (create,
+// rename, delete). Missing folders are made with mkdirat when `create`. Returns the parent
+// folder's descriptor (the caller closes it) and the last component in `leaf`, or -1 with
+// errno set; a missing file or folder (ENOENT) prints nothing, every refusal does.
+int DiskFile::ResolveContained(const std::string &path, bool followfinal, bool create, std::string &leaf)
+{
+  struct Walk
+  {
+    std::vector<int> fds;
+    ~Walk() { for (size_t i = 1; i < fds.size(); i++) close(fds[i]); }
+    void reset() { while (fds.size() > 1) { close(fds.back()); fds.pop_back(); } }
+  } walk;
+  walk.fds.push_back(containfd);
+
+  auto refuse = [&](const char *why, int error) -> int
+  {
+    std::lock_guard<std::mutex> lock(*serr_lock);
+    *serr << "Refusing to use " << path << ": " << why;
+    if (error != 0)
+      *serr << " (" << strerror(error) << ")";
+    *serr << std::endl;
+    errno = error != 0 ? error : EPERM;
+    return -1;
+  };
+  auto split = [](const std::string &text, std::deque<std::string> &into, bool front)
+  {
+    std::vector<std::string> parts;
+    std::string::size_type start = 0;
+    for (;;)
+    {
+      std::string::size_type slash = text.find('/', start);
+      parts.push_back(text.substr(start, slash == std::string::npos ? std::string::npos : slash - start));
+      if (slash == std::string::npos)
+        break;
+      start = slash + 1;
+    }
+    if (front)
+      into.insert(into.begin(), parts.begin(), parts.end());
+    else
+      into.insert(into.end(), parts.begin(), parts.end());
+  };
+
+  if (containfd < 0 || path.size() <= containroot.size() || path.compare(0, containroot.size(), containroot) != 0)
+    return refuse("it is not inside the set's folder", EINVAL);
+
+  std::deque<std::string> queue;
+  split(path.substr(containroot.size()), queue, false);
+  for (std::deque<std::string>::const_iterator part = queue.begin(); part != queue.end(); ++part)
+  {
+    if (part->empty() || *part == "." || *part == "..")
+      return refuse("it is not a plain path inside the set's folder", EINVAL);
+  }
+
+  int hops = 0;
+  leaf.clear();
+  while (!queue.empty())
+  {
+    const std::string part = queue.front();
+    queue.pop_front();
+    const bool last = queue.empty();
+
+    // Only a link's target can hold these.
+    if (part.empty() || part == ".")
+    {
+      if (last)
+        return refuse("a symbolic link on the way leads to a folder, not a file", EISDIR);
+      continue;
+    }
+    if (part == "..")
+    {
+      if (walk.fds.size() == 1)
+        return refuse("a symbolic link on the way leads out of the set's folder", 0);
+      close(walk.fds.back());
+      walk.fds.pop_back();
+      if (last)
+        return refuse("a symbolic link on the way leads to a folder, not a file", EISDIR);
+      continue;
+    }
+
+    const int folder = walk.fds.back();
+    if (last && !followfinal)
+    {
+      leaf = part;
+      break;
+    }
+
+    struct stat st;
+    if (fstatat(folder, part.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0)
+    {
+      int error = errno;
+      if (error == ENOENT && last)
+      {
+        leaf = part;
+        break;
+      }
+      if (error == ENOENT && create && ++hops <= 32)
+      {
+        if (mkdirat(folder, part.c_str(), S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH) != 0 && errno != EEXIST)
+          return refuse("a folder on the way could not be created", errno);
+        queue.push_front(part); // look at what is there now
+        continue;
+      }
+      if (error == ENOENT)
+      {
+        errno = ENOENT;
+        return -1;
+      }
+      return refuse("a component could not be examined", error);
+    }
+
+    if (S_ISLNK(st.st_mode))
+    {
+      if (++hops > 32)
+        return refuse("too many symbolic links on the way", ELOOP);
+      char target[PATH_MAX];
+      ssize_t length = readlinkat(folder, part.c_str(), target, sizeof(target));
+      if (length < 0)
+        return refuse("a symbolic link on the way could not be read", errno);
+      if ((size_t)length >= sizeof(target))
+        return refuse("a symbolic link on the way is too long", ENAMETOOLONG);
+      std::string destination(target, (size_t)length);
+      if (!destination.empty() && destination[0] == '/')
+      {
+        // Under the folder as resolved, or as the engine spells it (the same folder by
+        // another name, such as /var for /private/var); never anywhere else.
+        std::string spelled = containroot.substr(0, containroot.size() - 1);
+        std::string base;
+        if (destination == containreal || destination.compare(0, containreal.size() + 1, containreal + "/") == 0)
+          base = containreal;
+        else if (!spelled.empty() && (destination == spelled || destination.compare(0, containroot.size(), containroot) == 0))
+          base = spelled;
+        else
+          return refuse("a symbolic link on the way leads out of the set's folder", 0);
+        walk.reset();
+        destination = destination.substr(base.size());
+        if (!destination.empty() && destination[0] == '/')
+          destination = destination.substr(1);
+      }
+      split(destination, queue, true);
+      continue;
+    }
+
+    if (last)
+    {
+      leaf = part;
+      break;
+    }
+    if (!S_ISDIR(st.st_mode))
+      return refuse("a component on the way is not a folder", ENOTDIR);
+
+    int next = openat(folder, part.c_str(), O_SEARCH | O_NOFOLLOW);
+    if (next < 0)
+    {
+      int error = errno;
+      if ((error == ELOOP || error == ENOTDIR) && ++hops <= 32)
+      {
+        queue.push_front(part); // changed since fstatat: look again
+        continue;
+      }
+      return refuse("a folder on the way could not be opened", error);
+    }
+    walk.fds.push_back(next);
+  }
+
+  if (leaf.empty())
+    return refuse("it does not name a file", EISDIR);
+
+  int result = walk.fds.back() == containfd ? dup(containfd) : walk.fds.back();
+  if (result < 0)
+    return refuse("the set's folder could not be opened", errno);
+  if (walk.fds.size() > 1)
+    walk.fds.pop_back(); // handed to the caller
+  return result;
+}
+
 bool DiskFile::CreateParentDirectory(std::string _pathname)
 {
   // do we have a path separator in the filename ?
@@ -519,7 +701,8 @@ bool DiskFile::Create(std::string _filename, u64 _filesize)
   filename = _filename;
   filesize = _filesize;
 
-  if (!DiskFile::CreateParentDirectory(filename))
+  // MODERNPAR PATCH (see VENDORED.txt): a contained file's folders are made by the walk.
+  if (containfd < 0 && !DiskFile::CreateParentDirectory(filename))
     return false;
 
   if (_filesize > (u64)MaxOffset)
@@ -529,7 +712,28 @@ bool DiskFile::Create(std::string _filename, u64 _filesize)
     return false;
   }
 
-  int fd = open(_filename.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
+  // MODERNPAR PATCH (see VENDORED.txt): a contained file is created (and removed again if
+  // that fails) relative to its folder's descriptor; a link at its own name is not followed.
+  int dirfd = AT_FDCWD;
+  std::string leaf = _filename;
+  if (containfd >= 0)
+  {
+    dirfd = ResolveContained(_filename, false, true, leaf);
+    if (dirfd < 0)
+    {
+      std::lock_guard<std::mutex> lock(*serr_lock);
+      *serr << "Could not create " << _filename << ": " << strerror(errno) << std::endl;
+      return false;
+    }
+  }
+  struct ParentGuard
+  {
+    int fd;
+    ~ParentGuard() { if (fd >= 0) close(fd); }
+  } parent{dirfd};
+  auto discard = [&]() { unlinkat(dirfd, leaf.c_str(), 0); };
+
+  int fd = openat(dirfd, leaf.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH);
   if (fd < 0)
   {
     std::lock_guard<std::mutex> lock(*serr_lock);
@@ -543,7 +747,7 @@ bool DiskFile::Create(std::string _filename, u64 _filesize)
   {
     int savederrno = errno;
     close(fd);
-    ::remove(filename.c_str());
+    discard(); // MODERNPAR PATCH (see VENDORED.txt)
     errno = savederrno;
 
     std::lock_guard<std::mutex> lock(*serr_lock);
@@ -563,7 +767,7 @@ bool DiskFile::Create(std::string _filename, u64 _filesize)
 
       fclose(file);
       file = 0;
-      ::remove(filename.c_str());
+      discard(); // MODERNPAR PATCH (see VENDORED.txt)
       return false;
     }
 
@@ -576,7 +780,7 @@ bool DiskFile::Create(std::string _filename, u64 _filesize)
 
       fclose(file);
       file = 0;
-      ::remove(filename.c_str());
+      discard(); // MODERNPAR PATCH (see VENDORED.txt)
       return false;
     }
   }
@@ -657,7 +861,40 @@ bool DiskFile::Open(const std::string &_filename, u64 _filesize)
     return false;
   }
 
-  file = fopen(filename.c_str(), "rb");
+  if (containfd < 0)
+  {
+    file = fopen(filename.c_str(), "rb");
+  }
+  else
+  {
+    // MODERNPAR PATCH (see VENDORED.txt): reached by the contained walk, the file's own name
+    // included; a link swapped in between the walk and the open is walked again.
+    for (int attempt = 0; attempt < 8 && file == 0; attempt++)
+    {
+      std::string leaf;
+      int dirfd = ResolveContained(filename, true, false, leaf);
+      if (dirfd < 0)
+        return false;
+      int fd = openat(dirfd, leaf.c_str(), O_RDONLY | O_NOFOLLOW);
+      int savederrno = errno;
+      close(dirfd);
+      if (fd < 0)
+      {
+        if (savederrno == ELOOP)
+          continue;
+        return false;
+      }
+      struct stat st;
+      if (fstat(fd, &st) == 0 && S_ISREG(st.st_mode))
+        filesize = (u64)st.st_size;
+      file = fdopen(fd, "rb");
+      if (file == 0)
+      {
+        close(fd);
+        return false;
+      }
+    }
+  }
   if (file == 0)
   {
     return false;
@@ -981,7 +1218,23 @@ bool DiskFile::Delete(void)
 #else
   assert(file == 0);
 
-  if (filename.size() > 0 && 0 == unlink(filename.c_str()))
+  bool deleted = false;
+  if (filename.size() > 0 && containfd < 0)
+  {
+    deleted = 0 == unlink(filename.c_str());
+  }
+  else if (filename.size() > 0)
+  {
+    // MODERNPAR PATCH (see VENDORED.txt): the entry itself, reached by the contained walk.
+    std::string leaf;
+    int dirfd = ResolveContained(filename, false, false, leaf);
+    if (dirfd >= 0)
+    {
+      deleted = 0 == unlinkat(dirfd, leaf.c_str(), 0);
+      close(dirfd);
+    }
+  }
+  if (deleted)
   {
     exists = false;
     return true;
@@ -1065,6 +1318,47 @@ bool DiskFile::Rename(void)
 #else
 bool DiskFile::Rename(void)
 {
+  // MODERNPAR PATCH (see VENDORED.txt): a contained file is moved aside in its own folder,
+  // probing names without following links and never replacing an entry that is there.
+  if (containfd >= 0)
+  {
+    std::string leaf;
+    int dirfd = ResolveContained(filename, false, false, leaf);
+    if (dirfd < 0)
+    {
+      std::lock_guard<std::mutex> lock(*serr_lock);
+      *serr << filename << " cannot be renamed: " << strerror(errno) << std::endl;
+      return false;
+    }
+    for (u32 index = 1; index != 0; index++)
+    {
+      std::string suffix = "." + std::to_string(index);
+      if ((filename + suffix).length() > _MAX_PATH)
+      {
+        close(dirfd);
+        std::lock_guard<std::mutex> lock(*serr_lock);
+        *serr << filename << " pathlength is more than " << _MAX_PATH << "." << std::endl;
+        return false;
+      }
+      struct stat st;
+      if (fstatat(dirfd, (leaf + suffix).c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0)
+        continue;
+      if (renameatx_np(dirfd, leaf.c_str(), dirfd, (leaf + suffix).c_str(), RENAME_EXCL) == 0)
+      {
+        close(dirfd);
+        filename += suffix;
+        return true;
+      }
+      if (errno != EEXIST)
+        break;
+    }
+    int savederrno = errno;
+    close(dirfd);
+    std::lock_guard<std::mutex> lock(*serr_lock);
+    *serr << filename << " cannot be renamed: " << strerror(savederrno) << std::endl;
+    return false;
+  }
+
   u32 index = 0;
   std::string newname;
   struct stat st;
@@ -1138,7 +1432,28 @@ bool DiskFile::Rename(std::string _filename)
 {
   assert(file == 0);
 
-  if (::rename(filename.c_str(), _filename.c_str()) == 0)
+  bool renamed = false;
+  if (containfd < 0)
+  {
+    renamed = ::rename(filename.c_str(), _filename.c_str()) == 0;
+  }
+  else
+  {
+    // MODERNPAR PATCH (see VENDORED.txt): both names are entries reached by the contained walk
+    // (a file found outside the folder is moved in by its path).
+    std::string toleaf, fromleaf = filename;
+    int todir = ResolveContained(_filename, false, false, toleaf);
+    int fromdir = AT_FDCWD;
+    if (todir >= 0 && filename.size() > containroot.size() && filename.compare(0, containroot.size(), containroot) == 0)
+      fromdir = ResolveContained(filename, false, false, fromleaf);
+    if (todir >= 0 && fromdir != -1)
+      renamed = renameat(fromdir, fromleaf.c_str(), todir, toleaf.c_str()) == 0;
+    if (todir >= 0)
+      close(todir);
+    if (fromdir >= 0)
+      close(fromdir);
+  }
+  if (renamed)
   {
     filename.swap(_filename);
 

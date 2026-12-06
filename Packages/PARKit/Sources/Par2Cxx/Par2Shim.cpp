@@ -158,7 +158,13 @@ Par2ShimResult runEngine(
  * par2 CLI computes (commandline.cpp). */
 std::string resolveBasePath(const char *base_path, const std::string &parfilename) {
     if (base_path != nullptr && base_path[0] != '\0') {
-        return DiskFile::GetCanonicalPathname(base_path);
+        /* The engine joins names straight onto the base path and compares targets with it as
+         * a prefix (the CLI adds the separator for -B the same way), so it must end in one. */
+        std::string basepath = DiskFile::GetCanonicalPathname(base_path);
+        if (!basepath.empty() && basepath.back() != '/') {
+            basepath += '/';
+        }
+        return basepath;
     }
     std::string path, name;
     DiskFile::SplitFilename(parfilename, path, name);

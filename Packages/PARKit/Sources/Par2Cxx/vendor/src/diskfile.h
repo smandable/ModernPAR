@@ -96,6 +96,20 @@ public:
   // Delete the file
   bool Delete(void);
 
+  // MODERNPAR PATCH (see VENDORED.txt): keep this file's operations beneath a folder. `root`
+  // is the folder's path as the engine spells it (ending in the separator), `rootfd` a
+  // descriptor for it opened once for the run (not owned), `rootreal` its resolved path.
+  // Open, Create, Rename and Delete then reach the file by walking down from `rootfd` one
+  // component at a time: a symbolic link is followed only while it stays beneath the folder
+  // (an absolute one only under `rootreal`), anything that leads out is refused, Create makes
+  // missing folders with mkdirat, and Rename/Delete act on the entry itself. POSIX builds only.
+  void ContainUnder(const std::string &root, int rootfd, const std::string &rootreal)
+  {
+    containroot = root;
+    containfd = rootfd;
+    containreal = rootreal;
+  }
+
 public:
   static std::string GetCanonicalPathname(std::string filename);
 
@@ -125,6 +139,14 @@ protected:
 
   std::string filename;
   u64    filesize;
+
+  // MODERNPAR PATCH (see VENDORED.txt): see ContainUnder; containfd < 0 = upstream behavior.
+  std::string containroot;
+  int containfd = -1;
+  std::string containreal;
+#ifndef _WIN32
+  int ResolveContained(const std::string &path, bool followfinal, bool create, std::string &leaf);
+#endif
 
   // OS file handle
 #ifdef _WIN32

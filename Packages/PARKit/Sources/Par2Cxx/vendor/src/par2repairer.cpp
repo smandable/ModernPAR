@@ -105,6 +105,11 @@ Par2Repairer::~Par2Repairer(void)
   // workers read/write — with the patched joining deinit this makes exception unwinds safe.
   parpar.deinit();
 
+#ifndef _WIN32
+  if (containfd >= 0)
+    close(containfd); // MODERNPAR PATCH (see VENDORED.txt)
+#endif
+
   delete [] (u8*)transferbuffer;
 
   std::map<u32,RecoveryPacket*>::iterator rp = recoverypacketmap.begin();
@@ -1022,10 +1027,38 @@ bool Par2Repairer::CheckPacketConsistency(void)
 ModernparTargetVet modernpar_target_vet = 0;
 void *modernpar_target_vet_context = 0;
 
+// MODERNPAR PATCH (see VENDORED.txt): a file the run opens, creates, renames or deletes as a
+// target is reached beneath the set's folder only.
+void Par2Repairer::Contain(DiskFile *diskfile)
+{
+#ifndef _WIN32
+  if (containfd >= 0)
+    diskfile->ContainUnder(basepath, containfd, containreal);
+#endif
+}
+
 // MODERNPAR PATCH (see VENDORED.txt): hand every target path the run will use to the
 // embedding app's vet, if one is set.
 bool Par2Repairer::VetTargetFiles(void)
 {
+#ifndef _WIN32
+  // Every target is reached from this one descriptor for the set's folder, opened before the
+  // vet looks at the names (see DiskFile::ContainUnder).
+  if (containfd < 0)
+  {
+    containfd = open(basepath.c_str(), O_SEARCH | O_DIRECTORY | O_CLOEXEC);
+    char real[PATH_MAX];
+    if (containfd < 0 || fcntl(containfd, F_GETPATH, real) != 0)
+    {
+      serr << "The set's folder " << basepath << " could not be opened: " << strerror(errno) << std::endl;
+      return false;
+    }
+    containreal = real;
+    while (containreal.size() > 1 && containreal[containreal.size() - 1] == '/')
+      containreal.erase(containreal.size() - 1);
+  }
+#endif
+
   if (modernpar_target_vet == 0)
     return PlainTargetNames();
 
@@ -1409,6 +1442,7 @@ bool Par2Repairer::VerifySourceFiles(const std::string& basepath, std::vector<st
     else
     {
       DiskFile *diskfile = new DiskFile(sout, serr, output_lock);
+      Contain(diskfile); // MODERNPAR PATCH (see VENDORED.txt)
 
       // Does the target file exist
       if (diskfile->Open(file))
@@ -2400,6 +2434,7 @@ bool Par2Repairer::RenameTargetFiles(void)
       // Rename it
       diskFileMap.Remove(targetfile);
 
+      Contain(targetfile); // MODERNPAR PATCH (see VENDORED.txt)
       if (!targetfile->Rename(sourcefile->TargetFileName()))
         return false;
 
@@ -2447,6 +2482,7 @@ bool Par2Repairer::CreateTargetFiles(void)
     if (!sourcefile->GetTargetExists())
     {
       DiskFile *targetfile = new DiskFile(sout, serr, output_lock);
+      Contain(targetfile); // MODERNPAR PATCH (see VENDORED.txt)
       std::string filename = sourcefile->TargetFileName();
       u64 filesize = sourcefile->GetDescriptionPacket()->FileSize();
 
