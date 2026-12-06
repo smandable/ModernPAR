@@ -925,6 +925,11 @@ public final class OperationSession {
                         "\(missing) file(s) in the recovery set have no surviving description — totals are a lower bound."
                     )
                 }
+                for stopped in set.scanStoppedEarly {
+                    outcome.logLines.append(
+                        "Stopped reading \"\(stopped.lastPathComponent)\" early: it holds more damaged packet headers than a damaged file would, so packets after that point were not used."
+                    )
+                }
                 if let defect = parSet.emptyFileDefect {
                     // Nothing may run against this set: verifying it would call intact files
                     // damaged and repairing would overwrite them. (`Par2EmptyFileDefect`)
