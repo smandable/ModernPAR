@@ -245,6 +245,7 @@ final class LineBridge: @unchecked Sendable {
     private let lock = NSLock()
     private var parser: TurboOutputParser
     private let continuation: AsyncStream<EngineEvent>.Continuation
+    private var lastError: String?
 
     init(parser: TurboOutputParser, continuation: AsyncStream<EngineEvent>.Continuation) {
         self.parser = parser
@@ -254,10 +255,19 @@ final class LineBridge: @unchecked Sendable {
     func handle(_ line: String, isError: Bool) {
         lock.lock()
         let events = parser.consume(line, isError: isError)
+        if isError, !line.allSatisfy(\.isWhitespace) { lastError = line }
         lock.unlock()
         for event in events {
             continuation.yield(event)
         }
+    }
+
+    /// The last non-blank line the engine wrote to its error stream: on a run it refused
+    /// (a malformed set), the reason.
+    var lastErrorLine: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastError
     }
 
     var repairedCount: Int {

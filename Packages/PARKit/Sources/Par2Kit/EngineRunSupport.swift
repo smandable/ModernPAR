@@ -414,7 +414,13 @@ enum EngineRunSupport {
         default:
             continuation.yield(.docStatusChanged(.internalError))
             continuation.yield(
-                .finished(.failure(.engine(code: code, message: "par2 engine failed"))))
+                .finished(
+                    .failure(
+                        .engine(
+                            code: code,
+                            // The engine says why it refused a set (patches 8 and 17) on its
+                            // error stream; that beats a bare "failed" in the window.
+                            message: bridge.lastErrorLine ?? "par2 engine failed"))))
         }
     }
 }
