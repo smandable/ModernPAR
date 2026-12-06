@@ -97,10 +97,26 @@ struct RunFailureStatusTests {
         session.apply([.finished(.failure(.launchFailed("session has no archive bookmark")))])
         #expect(session.docStatus == .extractionFailed)
         #expect(session.lastRunEnd?.status == .extractionFailed)
-        // The reason shows after the status line, as an engine failure's does.
+        // A sentence the user can act on shows after the status line; the log keeps the
+        // engine's own words.
         #expect(
             session.failureReason
-                == "Could not start the operation: session has no archive bookmark")
+                == "ModernPAR could not reach the archive. Open it again; if it is on a disk that was disconnected, connect the disk first."
+        )
+        #expect(
+            session.log.last == "Could not start the operation: session has no archive bookmark")
+    }
+
+    /// Each launch failure the extractors report reads as a plain sentence; one not known
+    /// here still does not show internal wording.
+    @Test func launchFailuresReadAsPlainSentences() {
+        #expect(
+            OperationSession.launchFailureSentence(
+                "destination must be chosen before extraction starts")
+                == "No folder was chosen for the extracted files. Click Extract and choose one.")
+        #expect(
+            OperationSession.launchFailureSentence("something internal")
+                == "The extraction could not start. Show par Output for the details.")
     }
 
     /// Every extraction failure that has a reason carries it to the status area.

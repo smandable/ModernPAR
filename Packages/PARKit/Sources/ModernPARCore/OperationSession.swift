@@ -1040,6 +1040,20 @@ public final class OperationSession {
         return Scope(url: url, didStart: url.startAccessingSecurityScopedResource())
     }
 
+    /// What a failed start of an extraction tells the user: the extractors' launch failures
+    /// are internal wording ("session has no archive bookmark").
+    nonisolated static func launchFailureSentence(_ reason: String) -> String {
+        switch reason {
+        case "session has no archive bookmark":
+            return
+                "ModernPAR could not reach the archive. Open it again; if it is on a disk that was disconnected, connect the disk first."
+        case "destination must be chosen before extraction starts":
+            return "No folder was chosen for the extracted files. Click Extract and choose one."
+        default:
+            return "The extraction could not start. Show par Output for the details."
+        }
+    }
+
     /// A run that ended in failure reads as failed, whatever status it had reached: an
     /// extractor can fail in its list pass, before it announces `.extracting`, and the status
     /// line, the failure notice and the spoken announcement all go by a failure status. A
@@ -1215,7 +1229,9 @@ public final class OperationSession {
                         // A verdict the engine already published (the create engine's
                         // .createFailed, the checksum engine's .notChecksumFile) stands.
                         settleFailure(verifyFallback: .notValid)
-                        failureLine = "Could not start the operation: \(reason)"
+                        // The log keeps the engine's words; the status area gets a sentence
+                        // the user can act on.
+                        failureLine = Self.launchFailureSentence(reason)
                         log.append("Could not start the operation: \(reason)")
                     case .engine(let code, let message):
                         settleFailure(verifyFallback: .internalError)
