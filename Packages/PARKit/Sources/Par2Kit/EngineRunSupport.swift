@@ -136,8 +136,8 @@ enum EngineRunSupport {
     /// set ID from the first packet it loads, and picks each file's description from its own
     /// file order. So the engine reports every target path it will use, after loading the set
     /// and before opening, renaming or creating any of them (vendor patch 18), and this vets
-    /// exactly those: the same containment checks, plus agreement with the roster's names,
-    /// since rows painted from one set can't follow a run over another.
+    /// exactly those: the same containment checks, plus no name the roster doesn't have, since
+    /// rows painted from one set can't follow a run over another.
     ///
     /// `paths` are the engine's bytes (nil for a null pointer). A name that is not UTF-8 — old
     /// Windows creators write the ANSI code page, so `caf\xE9.mkv` — is compared under the
@@ -174,7 +174,12 @@ enum EngineRunSupport {
         {
             return problem
         }
-        guard names.sorted() == expected.sorted() else {
+        // Fewer is honest: the engine reads only the anchor and `<base>.*.par2` (the parser
+        // reads every `*.par2`, any case), and it drops descriptions the parser keeps (a
+        // short file whose 16 KiB hash isn't its full hash, a mis-sized verification packet),
+        // so a file the roster shows can simply be unknown to it, as before the vet. A name
+        // the roster never had is a different set or description from the one painted.
+        guard Set(names).isSubset(of: Set(expected)) else {
             return "this .par2 is malformed: its recovery files disagree about which files "
                 + "belong to the set"
         }
