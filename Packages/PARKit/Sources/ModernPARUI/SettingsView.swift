@@ -8,32 +8,110 @@ import SwiftUI
 /// reproduce the originals.
 ///
 /// Labels of pickers and fields end in a colon; switches and section headings do not. On/off
-/// rows are switches throughout. Each tab is as tall as its content, so the window fits the
-/// tab it shows. (ROADMAP Phase 7)
+/// rows are switches throughout, and a radio group keeps its label above its choices.
+///
+/// A grouped `Form` scrolls and gives the Settings window no height to size to, so each tab
+/// has an explicit frame (`height(of:)`): the window follows it from tab to tab, and a tab is
+/// never cut short or left half empty. (ROADMAP Phase 7)
 public struct SettingsView: View {
     @Environment(AppModel.self) private var model
-    public init() {}
+    @State private var selection: Tab
+    /// Set only by tests: draws that one tab's content without its frame, to measure it.
+    private let measuring: Tab?
+
+    public init() {
+        _selection = State(initialValue: .basic)
+        measuring = nil
+    }
+
+    /// Opens on `tab`, as the window would after the user chose it.
+    init(showing tab: Tab) {
+        _selection = State(initialValue: tab)
+        measuring = nil
+    }
+
+    init(measuring tab: Tab) {
+        _selection = State(initialValue: tab)
+        measuring = tab
+    }
+
+    enum Tab: CaseIterable, Hashable {
+        case basic, par1, par2, extraction, postProcessing, other
+    }
 
     public var body: some View {
-        @Bindable var settings = model.settings
-        TabView {
-            basicTab(settings: $settings)
-                .tabItem { Label("Basic", systemImage: "gearshape") }
-            par1Tab(settings: $settings)
-                .tabItem { Label("PAR1", systemImage: "1.circle") }
-            par2Tab(settings: $settings)
-                .tabItem { Label("PAR2", systemImage: "shield") }
-            unrarTab(settings: $settings)
-                .tabItem { Label("Extraction", systemImage: "archivebox") }
-            postProcessingTab(settings: $settings)
-                .tabItem { Label("Post-Processing", systemImage: "arrow.right.doc.on.clipboard") }
-            otherTab(settings: $settings)
-                .tabItem { Label("Other", systemImage: "ellipsis.circle") }
+        if let measuring {
+            content(of: measuring)
+        } else {
+            TabView(selection: $selection) {
+                ForEach(Tab.allCases, id: \.self) { tab in
+                    content(of: tab)
+                        .frame(width: Self.tabWidth, height: shownHeight(of: tab))
+                        .tabItem { label(of: tab) }
+                        .tag(tab)
+                }
+            }
         }
     }
 
-    /// Every tab is this wide; its height is its content's.
+    /// Every tab is this wide.
     static let tabWidth: CGFloat = 560
+
+    /// Each tab's height: its content measured at `tabWidth` (`SettingsTabHeightTests` keeps
+    /// the content within it) and a little over, plus room for the rows a choice adds:
+    /// Extraction's Folder row with "Inside this folder:", PAR2's block size field with
+    /// Manual, and the line under an out-of-range number on PAR1 and PAR2.
+    static func height(of tab: Tab, settings: ModernPARCore.Settings) -> CGFloat {
+        switch tab {
+        case .basic: return 360
+        case .par1: return 276
+        case .par2: return settings.par2BlockSizeAutomatic ? 250 : 290
+        case .extraction:
+            return settings.unrarDestinationChoice == .fixed ? 746 : 706
+        case .postProcessing: return 420
+        case .other: return 410
+        }
+    }
+
+    /// The height shown: `height(of:)`, but never taller than the screen leaves room for
+    /// below the menu bar and the window's title bar and toolbar; a tab that would be, scrolls.
+    private func shownHeight(of tab: Tab) -> CGFloat {
+        Self.capped(
+            Self.height(of: tab, settings: model.settings),
+            screenHeight: NSScreen.main?.visibleFrame.height)
+    }
+
+    static func capped(_ height: CGFloat, screenHeight: CGFloat?) -> CGFloat {
+        min(height, max(300, (screenHeight ?? 900) - windowChrome))
+    }
+
+    /// The Settings window's title bar and tab toolbar, with a little margin.
+    static let windowChrome: CGFloat = 110
+
+    @ViewBuilder
+    private func content(of tab: Tab) -> some View {
+        @Bindable var settings = model.settings
+        switch tab {
+        case .basic: basicTab(settings: $settings)
+        case .par1: par1Tab(settings: $settings)
+        case .par2: par2Tab(settings: $settings)
+        case .extraction: unrarTab(settings: $settings)
+        case .postProcessing: postProcessingTab(settings: $settings)
+        case .other: otherTab(settings: $settings)
+        }
+    }
+
+    private func label(of tab: Tab) -> Label<Text, Image> {
+        switch tab {
+        case .basic: return Label("Basic", systemImage: "gearshape")
+        case .par1: return Label("PAR1", systemImage: "1.circle")
+        case .par2: return Label("PAR2", systemImage: "shield")
+        case .extraction: return Label("Extraction", systemImage: "archivebox")
+        case .postProcessing:
+            return Label("Post-Processing", systemImage: "arrow.right.doc.on.clipboard")
+        case .other: return Label("Other", systemImage: "ellipsis.circle")
+        }
+    }
 
     // MARK: - Basic (doc-01 §5.1)
 
@@ -63,7 +141,6 @@ public struct SettingsView: View {
             .foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
-        .frame(width: Self.tabWidth)
     }
 
     // MARK: - Par1 (doc-01 §5.2 — the defaults a new PAR1 create window starts from)
@@ -103,7 +180,6 @@ public struct SettingsView: View {
             .foregroundStyle(.secondary)
         }
         .formStyle(.grouped)
-        .frame(width: Self.tabWidth)
     }
 
     // MARK: - Par2 (doc-01 §5.3 — the defaults a new create window starts from)
@@ -145,7 +221,6 @@ public struct SettingsView: View {
                 isOn: settings.par2LimitFileSize)
         }
         .formStyle(.grouped)
-        .frame(width: Self.tabWidth)
     }
 
     // MARK: - Unrar (doc-01 §5.4)
@@ -176,7 +251,6 @@ public struct SettingsView: View {
             RuleEditorView()
                 .padding([.horizontal, .bottom], 20)
         }
-        .frame(width: Self.tabWidth)
     }
 
     // MARK: - Other (doc-01 §5.6)
@@ -207,7 +281,6 @@ public struct SettingsView: View {
             cpuCoreLimitRow(settings: settings)
         }
         .formStyle(.grouped)
-        .frame(width: Self.tabWidth)
     }
 
     /// The original's "Limit CPU cores used for par2 … of the %d CPU cores" (doc-01 §5.6):
@@ -325,7 +398,6 @@ private struct UnrarTab: View {
             }
         }
         .formStyle(.grouped)
-        .frame(width: SettingsView.tabWidth)
         .alert("Delete segments permanently?", isPresented: $confirmingPermanentDelete) {
             Button("Delete Permanently", role: .destructive) {
                 settings.segmentDisposal = .deletePermanently
