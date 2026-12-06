@@ -238,13 +238,15 @@ private struct UnrarTab: View {
             Toggle("Keep incorrectly expanded (broken) files", isOn: $settings.keepBrokenFiles)
 
             Section("Destination") {
-                Picker("Destination:", selection: $settings.unrarDestinationChoice) {
+                // The section heading already names the group; the label stays for VoiceOver.
+                Picker("Destination", selection: $settings.unrarDestinationChoice) {
                     Text("Inside the folder where the archive is")
                         .tag(UnrarDestinationChoice.besideArchive)
                     Text("Always let me choose a location").tag(UnrarDestinationChoice.ask)
                     Text("Inside this folder:").tag(UnrarDestinationChoice.fixed)
                 }
                 .pickerStyle(.radioGroup)
+                .labelsHidden()
                 if settings.unrarDestinationChoice == .fixed {
                     LabeledContent("Folder:") {
                         HStack {
@@ -274,12 +276,14 @@ private struct UnrarTab: View {
                 // the alert is up, or an extraction starting meanwhile, would otherwise act
                 // on an unconfirmed destructive choice. The proxy binding routes that one
                 // selection through the alert instead of the setting. (Phase 7 review)
-                Picker("Segments:", selection: segmentDisposalProxy) {
+                // Each choice names the segments itself; the label stays for VoiceOver.
+                Picker("Segments", selection: segmentDisposalProxy) {
                     Text("Move segments to the Trash").tag(SegmentDisposal.moveToTrash)
                     Text("Leave segments alone").tag(SegmentDisposal.leave)
                     Text("Delete segments permanently").tag(SegmentDisposal.deletePermanently)
                 }
                 .pickerStyle(.radioGroup)
+                .labelsHidden()
                 Text("Applies to the volumes of a RAR set. Zip and 7z archives are left in place.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
