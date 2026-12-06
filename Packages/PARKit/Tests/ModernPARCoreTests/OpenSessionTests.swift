@@ -30,7 +30,9 @@ struct OpenSessionTests {
         #expect(session.rows.count == 4)
         #expect(session.rows.allSatisfy { $0.status == .pending })
         #expect(session.docStatus == .waitingToStart)
-        #expect(session.log.contains { $0.contains("Loaded PAR2 set") })
+        // Counted in words, and without the set's id, which tells a user nothing.
+        #expect(session.log.contains("Loaded the PAR2 set: 4 files."))
+        #expect(!session.log.joined().contains("(s)"))
     }
 
     @Test func openingAFolderFindsTheIndexFile() async throws {

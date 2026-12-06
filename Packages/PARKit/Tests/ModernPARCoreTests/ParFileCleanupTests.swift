@@ -153,7 +153,7 @@ struct ParFileCleanupTests {
             #expect(exists(folder, "file-a.bin") && exists(folder, "tiny.bin"))
             #expect(exists(folder, "payload.rar"))
             #expect(session.parFilesSwept)
-            #expect(session.log.contains("Moved 4 par files to the Trash."))
+            #expect(session.log.contains("Moved 4 PAR files to the Trash."))
         }
     }
 
@@ -192,7 +192,7 @@ struct ParFileCleanupTests {
         #expect(session.docStatus == .extractedSuccessfully)
         #expect(Self.par2Names.allSatisfy { !exists(folder, $0) })
         #expect(exists(folder, "file-a.bin") && exists(folder, "payload.rar"))
-        #expect(session.log.contains("Moved 4 par files to the Trash."))
+        #expect(session.log.contains("Moved 4 PAR files to the Trash."))
     }
 
     @Test func extractionThatDoesNotSucceedKeepsTheParFiles() async throws {

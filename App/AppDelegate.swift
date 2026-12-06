@@ -52,7 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             alert.informativeText =
                 busy
                 ? "Quitting now interrupts the running operation (verify, repair, or extraction). It can be run again later, but quitting mid-write leaves partially written files."
-                : "A cancelled operation is still cleaning up its working files. Quitting this instant may leave leftovers behind — try again in a moment."
+                : "A canceled operation is still cleaning up its working files. Quitting this instant may leave leftovers behind — try again in a moment."
             alert.addButton(withTitle: "Cancel")
             alert.addButton(withTitle: "Quit Anyway")
             return alert.runModal() == .alertFirstButtonReturn ? .terminateCancel : .terminateNow

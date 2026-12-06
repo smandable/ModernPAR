@@ -664,11 +664,11 @@ public final class OperationSession {
             }
         }
         if trashed > 0 {
-            log.append("Moved \(trashed) par file\(trashed == 1 ? "" : "s") to the Trash.")
+            log.append("Moved \(trashed) PAR file\(trashed == 1 ? "" : "s") to the Trash.")
         }
         if failed > 0 {
             log.append(
-                "\(failed) par file\(failed == 1 ? "" : "s") could not be moved to the Trash and were left in place."
+                "\(failed) PAR file\(failed == 1 ? "" : "s") could not be moved to the Trash and \(failed == 1 ? "was" : "were") left in place."
             )
         }
     }
@@ -961,17 +961,17 @@ public final class OperationSession {
                 outcome.missingDescriptions = set.missingDescriptionIDs.count
                 outcome.rows = parSet.files
                 outcome.logLines.append(
-                    "Loaded PAR2 set \(set.setID) from \(set.sourceFiles.count) file(s).")
+                    "Loaded the PAR2 set: \(Self.count(set.sourceFiles.count, "file")).")
                 if let creator = set.creator { outcome.logLines.append("Creator: \(creator)") }
                 if set.corruptPacketCount > 0 {
                     outcome.logLines.append(
-                        "Skipped \(set.corruptPacketCount) corrupt packet candidate(s) in the folder's .par2 files."
+                        "Skipped \(Self.count(set.corruptPacketCount, "corrupt packet candidate")) in the folder's .par2 files."
                     )
                 }
                 let missing = set.missingDescriptionIDs.count
                 if missing > 0 {
                     outcome.logLines.append(
-                        "\(missing) file(s) in the recovery set have no surviving description — totals are a lower bound."
+                        "\(Self.count(missing, "file")) in the recovery set \(missing == 1 ? "has" : "have") no surviving description — totals are a lower bound."
                     )
                 }
                 for stopped in set.scanStoppedEarly {
@@ -996,7 +996,7 @@ public final class OperationSession {
                 outcome.parSet = parSet
                 outcome.rows = parSet.files
                 outcome.logLines.append(
-                    "Loaded PAR1 archive (\(archive.files.count) file(s), volume \(archive.volumeNumber))."
+                    "Loaded the PAR1 set: \(Self.count(archive.files.count, "file")) (volume \(archive.volumeNumber))."
                 )
                 outcome.logLines.append(contentsOf: resolved.notes)
             }
@@ -1109,7 +1109,7 @@ public final class OperationSession {
             )
             if reread.missing > 0 {
                 self.log.append(
-                    "\(reread.missing) file(s) in the recovery set still have no surviving description."
+                    "\(Self.count(reread.missing, "file")) in the recovery set still \(reread.missing == 1 ? "has" : "have") no surviving description."
                 )
             } else if missingBefore > 0 {
                 self.log.append("Every file in the recovery set has its description.")
@@ -1201,6 +1201,11 @@ public final class OperationSession {
         guard extracted > 0 else { return nil }
         return ExtractTally(
             extracted: extracted, failed: failed, skipped: skipped, notReached: notReached)
+    }
+
+    /// "1 file", "3 files": a count for the log, with its noun in the right number.
+    nonisolated static func count(_ count: Int, _ singular: String) -> String {
+        "\(count) \(count == 1 ? singular : singular + "s")"
     }
 
     private func recordRunEnd(wasCancelled: Bool, triggersPostProcess: Bool, willRetry: Bool) {

@@ -567,7 +567,7 @@ struct CreateSetView: View {
             FolderAccessStore.remember(chosen)
             folderBookmark = try? ScopedAccess.bookmark(for: chosen)
         } else {
-            session.note("Create cancelled — folder access is needed to write the recovery files.")
+            session.note("Create canceled — folder access is needed to write the recovery files.")
             return
         }
 

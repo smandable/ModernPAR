@@ -24,3 +24,14 @@ struct Par1CreateWordingTests {
                 "Files per recovery file must be a number between 1 and 99."))
     }
 }
+
+/// The log counts in words: "1 file", "3 files".
+struct LogCountTests {
+    @Test func countsReadAsWords() {
+        #expect(OperationSession.count(1, "file") == "1 file")
+        #expect(OperationSession.count(3, "file") == "3 files")
+        #expect(
+            OperationSession.count(0, "corrupt packet candidate")
+                == "0 corrupt packet candidates")
+    }
+}
