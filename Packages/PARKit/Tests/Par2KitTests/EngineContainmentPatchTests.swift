@@ -255,6 +255,56 @@ struct EngineContainmentPatchTests {
         #expect(result != PAR2SHIM_SUCCESS)
     }
 
+    /// Repairs `par` in the helper CLI, allowed `openFiles` open files: run as its own
+    /// process, so the test process keeps its own limit.
+    private func helperRepair(_ par: URL, openFiles: Int) throws -> (status: Int32, text: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/bin/sh")
+        process.arguments = [
+            "-c", "ulimit -n \(openFiles) && exec \"$0\" r -q -t1 -T1 \"$1\"",
+            HelperProcessEngineTests.helperURL.path, par.path,
+        ]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let data = output.fileHandleForReading.readDataToEndOfFile()
+        process.waitUntilExit()
+        return (process.terminationStatus, String(decoding: data, as: UTF8.self))
+    }
+
+    private static let deepPath = (1...60).map { "d\($0)" }.joined(separator: "/") + "/x.bin"
+
+    @Test func aDeepMemberRepairsWithFewDescriptorsToSpare() throws {
+        // The walk down to a member holds only a few folders open at a time, so a member sixty
+        // folders down still verifies and repairs in a process allowed 40 open files.
+        let staged = try stage("deep", members: [Self.deepPath])
+        defer { try? FileManager.default.removeItem(at: staged.root) }
+        let member = staged.folder.appendingPathComponent(Self.deepPath)
+        let original = try Data(contentsOf: member)
+        _ = try damage(member)
+
+        let run = try helperRepair(staged.par, openFiles: 40)
+        #expect(run.status == 0, "\(run.text)")
+        #expect(try Data(contentsOf: member) == original)
+    }
+
+    @Test func runningOutOfDescriptorsRefusesTheRunWithTheReason() throws {
+        // Allowed 9 open files, the engine can read the recovery files but not walk down to the
+        // member: it says why and stops before anything is moved, never calling it missing.
+        let staged = try stage("deep-starved", members: [Self.deepPath])
+        defer { try? FileManager.default.removeItem(at: staged.root) }
+        let member = staged.folder.appendingPathComponent(Self.deepPath)
+        let damaged = try damage(member)
+
+        let run = try helperRepair(staged.par, openFiles: 9)
+        #expect(run.status == 7, "\(run.text)")  // eLogicError
+        #expect(run.text.contains("which cannot be used: a folder on the way could not be opened"))
+        #expect(!run.text.contains("missing"))
+        #expect(try contents(member.deletingLastPathComponent()) == ["x.bin"])
+        #expect(try Data(contentsOf: member) == damaged)
+    }
+
     @Test func anExtraFileSwappedForALinkOutOfTheFolderIsNotRead() async throws {
         // x.bin is missing and its data sits outside the folder. The run is given extra.bin, an
         // ordinary file in the folder; as the engine starts on the extra files, extra.bin
