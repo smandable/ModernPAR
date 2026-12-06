@@ -31,7 +31,11 @@ public struct StatusIconImage: View {
         case .ok:
             Image(systemName: "checkmark.circle.fill").foregroundStyle(.green)
         case .recoverable:
-            Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.yellow)
+            // A black mark in a yellow triangle, like a caution sign: yellow alone was pale on
+            // white rows. (Multicolor draws the same pale triangle in the light appearance.)
+            Image(systemName: "exclamationmark.triangle.fill")
+                .symbolRenderingMode(.palette)
+                .foregroundStyle(Color.black, Color.yellow)
         case .error:
             Image(systemName: "xmark.octagon.fill").foregroundStyle(.red)
         case .notInVolumeSet:
