@@ -124,10 +124,11 @@ public struct PostProcessRules: Sendable, Equatable, Codable {
     /// matched row comes back so the caller can hand over the file on disk (`nameOnDisk`) —
     /// the one the engine verified, which a crafted Unicode name can differ from.
     ///
-    /// An Open action hands that file to Finder or an app as it is, so its rule must match the
-    /// on-disk name as well: a set whose shown name says `Movie.mkv` and whose file is
-    /// `Movie.terminal` must not have the latter opened by a `*.mkv` rule. An extractor reads
-    /// the file's content as its own format, so for it the shown name is enough.
+    /// An Open action hands that file to Finder or an app, which go by the file's own name, so
+    /// an Open rule must match the on-disk name as well as the listed one: a row listed as
+    /// `notes.txt` whose file is `notes.pdf` is not opened by a `*.txt` rule. An extractor
+    /// reads the file as its own format whatever it is called, so for it the listed name is
+    /// enough.
     public func firstMatch(inRows rows: [FileEntry]) -> (rule: PostProcessRule, file: FileEntry)? {
         for rule in allRules {
             if let file = rows.first(where: { Self.rule(rule, matches: $0) }) {

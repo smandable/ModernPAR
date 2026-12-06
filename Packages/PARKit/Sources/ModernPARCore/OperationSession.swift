@@ -1039,9 +1039,9 @@ public final class OperationSession {
     }
 
     /// A run that ended in failure reads as failed, whatever status it had reached: an
-    /// extractor can fail in its list pass, before it announces `.extracting`, and a window
-    /// left at "Waiting to start" sends no failure notice and announces nothing. A failure
-    /// status the engine already published is the more specific verdict and stands.
+    /// extractor can fail in its list pass, before it announces `.extracting`, and the status
+    /// line, the failure notice and the spoken announcement all go by a failure status. A
+    /// failure status the engine already published is the more specific verdict and stands.
     private func settleFailure(verifyFallback: DocStatus) {
         guard !docStatus.isFailureEndState else { return }
         switch runKind {

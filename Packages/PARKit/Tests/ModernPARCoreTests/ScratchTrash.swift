@@ -3,8 +3,7 @@ import Foundation
 @testable import ModernPARCore
 
 /// Stands in for the Trash in session tests: swept files are moved into a scratch folder of
-/// their own, removed with this object, so running the suite never fills the user's real
-/// Trash with fixture copies.
+/// their own, removed with this object, so running the suite moves nothing into the Trash.
 @MainActor
 final class ScratchTrash {
     let folder: URL

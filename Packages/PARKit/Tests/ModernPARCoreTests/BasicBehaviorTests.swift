@@ -10,7 +10,6 @@ struct BasicBehaviorTests {
     /// Sweeps go here, never into the real Trash.
     private let trash = ScratchTrash()
 
-
     static let fixtures = Bundle.module.url(forResource: "Fixtures", withExtension: nil)!
 
     private func waitUntilIdle(_ session: OperationSession) async throws {

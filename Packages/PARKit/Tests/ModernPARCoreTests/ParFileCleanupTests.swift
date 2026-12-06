@@ -14,7 +14,6 @@ struct ParFileCleanupTests {
     /// Sweeps go here, never into the real Trash.
     private let trash = ScratchTrash()
 
-
     static let fixtures = Bundle.module.url(forResource: "Fixtures", withExtension: nil)!
 
     /// The PAR2 fixture's par files: an index and three recovery volumes.

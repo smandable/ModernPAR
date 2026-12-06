@@ -162,22 +162,22 @@ struct PostProcessRulesTests {
     }
 
     @Test func anOpenRuleMustMatchTheFileOnDiskToo() throws {
-        let open = PostProcessRule(name: "Movies", pattern: "*.mkv", action: .openInFinder)
+        let open = PostProcessRule(name: "Notes", pattern: "*.txt", action: .openInFinder)
         let app = PostProcessRule(
-            name: "Player", pattern: "*.mkv",
-            action: .openWithApp(appPath: "/Applications/Player.app", appName: "Player"))
-        let disguised = FileEntry(name: "Movie.mkv", status: .ok, diskName: "Movie.terminal")
+            name: "Editor", pattern: "*.txt",
+            action: .openWithApp(appPath: "/Applications/Editor.app", appName: "Editor"))
+        let otherOnDisk = FileEntry(name: "notes.txt", status: .ok, diskName: "notes.pdf")
         for rule in [open, app] {
             let rules = PostProcessRules(rules: [rule])
-            // Shown as .mkv, stored as something else: an Open rule does not fire on it.
-            #expect(rules.firstMatch(inRows: [disguised]) == nil)
-            // A later row that really is a .mkv still matches.
-            let real = FileEntry(name: "Movie2.mkv", status: .ok, diskName: "Movie2.mkv")
-            let match = try #require(rules.firstMatch(inRows: [disguised, real]))
-            #expect(match.file.name == "Movie2.mkv")
+            // Listed as .txt, stored under another extension: an Open rule does not fire.
+            #expect(rules.firstMatch(inRows: [otherOnDisk]) == nil)
+            // A later row whose file really is a .txt still matches.
+            let plain = FileEntry(name: "todo.txt", status: .ok, diskName: "todo.txt")
+            let match = try #require(rules.firstMatch(inRows: [otherOnDisk, plain]))
+            #expect(match.file.name == "todo.txt")
         }
         // A differently spelled name with the same extension still opens.
-        let respelled = FileEntry(name: "Café.mkv", status: .ok, diskName: "Cafe.mkv")
+        let respelled = FileEntry(name: "Café.txt", status: .ok, diskName: "Cafe.txt")
         #expect(PostProcessRules(rules: [open]).firstMatch(inRows: [respelled]) != nil)
     }
 

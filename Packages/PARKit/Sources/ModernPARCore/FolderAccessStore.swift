@@ -155,8 +155,8 @@ public final class OpenFilesRouter {
 }
 
 /// The sets windows are opening or still working on, so that opening several files of one
-/// set (its index and volumes, several parts of a RAR) opens one window, not one per file
-/// that then verifies, repairs and post-processes the same set in turn. Finder's open does
+/// set (its index and volumes, several parts of a RAR) opens one window, not one per file.
+/// Finder's open does
 /// not arrive in one piece — the first file reaches a window's `onOpenURL`, the rest the app
 /// delegate — so a set is remembered from the moment a window takes it until that window's
 /// work ends (the moment its multi-open ticket settles) or it closes. Opening the set again
