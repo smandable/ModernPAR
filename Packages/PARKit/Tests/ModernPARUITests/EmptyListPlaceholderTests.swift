@@ -1,0 +1,69 @@
+import ModernPARCore
+import Testing
+
+@testable import ModernPARUI
+
+/// What an empty file list and the status line say when a run ends before any file is listed.
+struct EmptyListPlaceholderTests {
+
+    @Test func aWindowWithNothingOpenKeepsTheOpenPrompt() {
+        #expect(
+            EmptyListPlaceholder.make(
+                openedName: nil, rowCount: 0, kind: .recoverySet, docStatus: .waitingToStart,
+                isBusy: false) == nil)
+    }
+
+    @Test func aListWithRowsShowsNoPlaceholder() {
+        #expect(
+            EmptyListPlaceholder.make(
+                openedName: "a.7z", rowCount: 2, kind: .archive, docStatus: .extractionFailed,
+                isBusy: false) == nil)
+    }
+
+    /// The encrypted-7z window: the archive's name, and that it failed before any file.
+    @Test func anArchiveThatFailedBeforeAnyRowSaysSo() throws {
+        let placeholder = try #require(
+            EmptyListPlaceholder.make(
+                openedName: "encrypted.7z", rowCount: 0, kind: .archive,
+                docStatus: .extractionFailed, isBusy: false))
+        #expect(placeholder.title == "encrypted.7z")
+        #expect(placeholder.message == "Failed before any file was listed. Nothing was extracted.")
+        #expect(!placeholder.message.contains("No PAR set open"))
+    }
+
+    /// The same shape for a set or checksum file that could not be read.
+    @Test func aSetOrChecksumFileThatFailedSaysSo() throws {
+        for (kind, status) in [
+            (FileListKind.recoverySet, DocStatus.notValid),
+            (.checksumList, .notChecksumFile),
+        ] {
+            let placeholder = try #require(
+                EmptyListPlaceholder.make(
+                    openedName: "set.par2", rowCount: 0, kind: kind, docStatus: status,
+                    isBusy: false))
+            #expect(placeholder.message == "Failed before any file was listed.")
+        }
+    }
+
+    @Test func anArchiveWaitingOrReadingSaysWhere() throws {
+        let staged = try #require(
+            EmptyListPlaceholder.make(
+                openedName: "a.rar", rowCount: 0, kind: .archive, docStatus: .waitingToStart,
+                isBusy: false))
+        #expect(staged.message == "Not extracted yet.")
+        let reading = try #require(
+            EmptyListPlaceholder.make(
+                openedName: "a.rar", rowCount: 0, kind: .archive, docStatus: .waitingToStart,
+                isBusy: true))
+        #expect(reading.message == "Reading the archive…")
+    }
+
+    @Test func theStatusLineCarriesTheEnginesReason() {
+        #expect(
+            DocStatus.line(
+                DocStatus.extractionFailed.label, detail: "This 7z archive is encrypted.")
+                == "Extraction failed. This 7z archive is encrypted.")
+        #expect(DocStatus.line("Extraction failed.", detail: nil) == "Extraction failed.")
+        #expect(DocStatus.line("Extraction failed.", detail: "") == "Extraction failed.")
+    }
+}

@@ -91,7 +91,7 @@ public struct SetWindow: View {
                 rows: session.rows, selection: $selection,
                 setFolder: session.fileListKind == .archive
                     ? nil : session.anchorURL?.deletingLastPathComponent(),
-                kind: session.fileListKind, log: session.note)
+                kind: session.fileListKind, log: session.note, placeholder: listPlaceholder)
 
             if isOutputShown {
                 Divider()
@@ -119,6 +119,7 @@ public struct SetWindow: View {
                 retryingPassword: session.lastError == .badPassword,
                 declinedPrompt: session.passwordPromptDeclined,
                 outcomeSequence: session.runEnded,
+                detail: session.failureReason,
                 onCancel: {
                     // Cancelling a chained extraction means "keep this window" — a stale
                     // armed flag would close it after a LATER successful extraction.
@@ -128,6 +129,14 @@ public struct SetWindow: View {
             )
         }
         .frame(minWidth: 560, minHeight: 360)
+    }
+
+    /// What the file list says while it is empty but the window has something open.
+    private var listPlaceholder: EmptyListPlaceholder? {
+        EmptyListPlaceholder.make(
+            openedName: (session.anchorURL ?? session.openedURL)?.lastPathComponent,
+            rowCount: session.rows.count, kind: session.fileListKind,
+            docStatus: session.docStatus, isBusy: session.isBusy)
     }
 
     /// Window-level state: pane and settings sync, title, focused values, drops, the route.
@@ -221,9 +230,9 @@ public struct SetWindow: View {
                 if model.settings.unattendedOperation, status.isFailureEndState {
                     ExtractionNotifier.shared.notifyFailure(
                         documentName: session.openedURL?.lastPathComponent ?? "this set",
-                        status: status.label)
+                        status: DocStatus.line(status.label, detail: session.failureReason))
                 }
-                if status == .extractionFailed {
+                if status.isFailureEndState {
                     closeWhenExtracted = false
                 }
                 // Notify only on the green end state — a partial/failed extraction may still

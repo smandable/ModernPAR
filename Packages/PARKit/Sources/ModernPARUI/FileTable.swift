@@ -40,15 +40,20 @@ public struct FileTable: View {
     /// selection says so there).
     let log: ((String) -> Void)?
 
-    public init(
+    /// What an empty list says when the window has something open; nil when it has nothing.
+    let placeholder: EmptyListPlaceholder?
+
+    init(
         rows: [FileEntry], selection: Binding<Set<UUID>>, setFolder: URL? = nil,
-        kind: FileListKind = .recoverySet, log: ((String) -> Void)? = nil
+        kind: FileListKind = .recoverySet, log: ((String) -> Void)? = nil,
+        placeholder: EmptyListPlaceholder? = nil
     ) {
         self.rows = rows
         self._selection = selection
         self.setFolder = setFolder
         self.kind = kind
         self.log = log
+        self.placeholder = placeholder
     }
 
     public var body: some View {
@@ -133,7 +138,11 @@ public struct FileTable: View {
         // when something is copied (the argument is an autoclosure), not on redraw.
         .copyable(entries(displayed, selection).map(\.name))
         .overlay {
-            if rows.isEmpty {
+            if rows.isEmpty, let placeholder {
+                ContentUnavailableView(
+                    placeholder.title, systemImage: placeholder.systemImage,
+                    description: Text(placeholder.message))
+            } else if rows.isEmpty {
                 ContentUnavailableView(
                     "No PAR set open",
                     systemImage: "doc.badge.gearshape",

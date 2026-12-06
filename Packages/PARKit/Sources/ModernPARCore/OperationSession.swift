@@ -82,6 +82,9 @@ public final class OperationSession {
     /// The terminal error of the last run, if it failed — the UI reacts to extraction's
     /// `.badPassword` / `.passwordNeeded` by re-prompting and re-running.
     public private(set) var lastError: EngineError?
+    /// Why the last extraction failed, in the extractor's own words ("This 7z archive is
+    /// encrypted…"), for the status area. Nil after any other run, and while one runs.
+    public private(set) var failureReason: String?
     /// Bumped each time a VERIFY/REPAIR run ends in a green state — the post-processing
     /// trigger (ROADMAP Phase 5). Extraction runs never bump it, so a chained extraction's
     /// own green end state cannot re-fire the chain.
@@ -991,6 +994,19 @@ public final class OperationSession {
         return Scope(url: url, didStart: url.startAccessingSecurityScopedResource())
     }
 
+    /// A run that ended in failure reads as failed, whatever status it had reached: an
+    /// extractor can fail in its list pass, before it announces `.extracting`, and a window
+    /// left at "Waiting to start" sends no failure notice and announces nothing. A failure
+    /// status the engine already published is the more specific verdict and stands.
+    private func settleFailure(verifyFallback: DocStatus) {
+        guard !docStatus.isFailureEndState else { return }
+        switch runKind {
+        case .verifyRepair: docStatus = verifyFallback
+        case .extract: docStatus = .extractionFailed
+        case .create: docStatus = .createFailed
+        }
+    }
+
     private func recordRunEnd(wasCancelled: Bool, triggersPostProcess: Bool, willRetry: Bool) {
         runEndSequence += 1
         let kind: RunEnd.Kind
@@ -1019,6 +1035,7 @@ public final class OperationSession {
         }
         placedURL = nil
         lastError = nil
+        failureReason = nil
         extractGate = nil
         reportedLateCancel = false
         if !keepingDocument {
@@ -1110,9 +1127,11 @@ public final class OperationSession {
                         // Either cancel() already restored terminal state (task cancellation),
                         // or the ENGINE reported a user-cancel (e.g. Cancel at the destination-
                         // conflict dialog) — then the running status must be cleared here or
-                        // the window shows "Extracting files…" forever.
+                        // the window shows "Extracting files…" forever. Likewise a run that
+                        // was cancelled before it claimed a status.
                         if docStatus == .checking || docStatus == .repairing
                             || docStatus == .extracting || docStatus == .creating
+                            || docStatus == .waitingToStart
                         {
                             docStatus = .cancelled
                         }
@@ -1120,22 +1139,18 @@ public final class OperationSession {
                         docStatus = .internalError
                         log.append("Operation failed: not implemented yet.")
                     case .launchFailed(let reason):
-                        // The create engine already published .createFailed, and the checksum
-                        // engine .notChecksumFile, as the authoritative terminal status; don't
-                        // override either with the PAR parse-failure status.
-                        if docStatus != .createFailed, docStatus != .notChecksumFile {
-                            docStatus = .notValid
-                        }
+                        // A verdict the engine already published (the create engine's
+                        // .createFailed, the checksum engine's .notChecksumFile) stands.
+                        settleFailure(verifyFallback: .notValid)
                         log.append("Could not start the operation: \(reason)")
                     case .engine(let code, let message):
-                        if docStatus == .checking || docStatus == .repairing {
-                            docStatus = .internalError
-                        } else if docStatus == .extracting {
-                            docStatus = .extractionFailed
-                        } else if docStatus == .creating || docStatus == .createFailed {
-                            docStatus = .createFailed
+                        settleFailure(verifyFallback: .internalError)
+                        // The extractors log their reason themselves, just before finishing:
+                        // the window shows it once.
+                        if log.last != message {
+                            log.append("Engine failed (code \(code)): \(message)")
                         }
-                        log.append("Engine failed (code \(code)): \(message)")
+                        if runKind == .extract { failureReason = message }
                     case .passwordNeeded:
                         docStatus = .extractionFailed
                         log.append(
@@ -1146,7 +1161,9 @@ public final class OperationSession {
                         log.append("The password is wrong (or the encrypted data is damaged).")
                     case .volumeMissing(let name):
                         docStatus = .extractionFailed
-                        log.append("A required volume is missing: \(name)")
+                        let line = "A required volume is missing: \(name)"
+                        log.append(line)
+                        failureReason = line
                     }
                 }
                 // Terminal state must be atomic from an observer's perspective: the UI's
