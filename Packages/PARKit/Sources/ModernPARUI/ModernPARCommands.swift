@@ -13,6 +13,7 @@ public struct ModernPARCommands: Commands {
     @FocusedValue(\.logPaneToggle) private var logPaneToggle
     @FocusedValue(\.extractAction) private var extractAction
     @FocusedValue(\.addFilesAction) private var addFilesAction
+    @FocusedValue(\.emptyWindowOpener) private var emptyWindowOpener
     private let model: AppModel
 
     public init(model: AppModel) {
@@ -32,14 +33,14 @@ public struct ModernPARCommands: Commands {
         // The New items together, then the ways to open what exists.
         CommandGroup(after: .newItem) {
             Button(MenuTitles.newPar2Set) {
-                openWindow(value: SessionRoute(mode: .createSet))
+                openNew(SessionRoute(mode: .createSet))
             }
             .keyboardShortcut("s", modifiers: [.command, .shift])
 
             // PAR1 authoring rides the native RS engine (ROADMAP Phase 8; the original's
             // onNewPar1:).
             Button(MenuTitles.newPar1Set) {
-                openWindow(value: SessionRoute(mode: .createSet, createsPar1: true))
+                openNew(SessionRoute(mode: .createSet, createsPar1: true))
             }
 
             Divider()
@@ -47,14 +48,15 @@ public struct ModernPARCommands: Commands {
             // Opens a PAR set, a checksum file, an archive or a folder: whatever it is, it is
             // verified, checked or extracted as a Finder open would be.
             Button(MenuTitles.open) {
-                if let url = OpenSetPanel.present() {
-                    openWindow(value: model.makeRoute(opening: url))
-                }
+                if let url = OpenSetPanel.present() { open(url) }
             }
             .keyboardShortcut("o")
 
             Button(MenuTitles.extractArchive) {
-                if let url = OpenArchivePanel.present() {
+                guard let url = OpenArchivePanel.present() else { return }
+                if let emptyWindowOpener {
+                    emptyWindowOpener.open(url)
+                } else {
                     openWindow(value: model.makeRoute(extracting: url))
                 }
             }
@@ -184,6 +186,25 @@ public struct ModernPARCommands: Commands {
             Button("Acknowledgements") {
                 openWindow(id: "modernpar-acknowledgements")
             }
+        }
+    }
+
+    /// Opens what the user chose: into the key window when it is still empty and untouched
+    /// (`EmptyWindowOpener`), as a Finder open does, otherwise in a window of its own.
+    private func open(_ url: URL, bookmark: Data? = nil) {
+        if let emptyWindowOpener {
+            emptyWindowOpener.open(url, bookmark: bookmark)
+        } else {
+            openWindow(value: model.makeRoute(opening: url, bookmark: bookmark))
+        }
+    }
+
+    /// A new create window, which takes the place of an empty, untouched key window.
+    private func openNew(_ route: SessionRoute) {
+        if let emptyWindowOpener {
+            emptyWindowOpener.replace(with: route)
+        } else {
+            openWindow(value: route)
         }
     }
 

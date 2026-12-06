@@ -209,13 +209,50 @@ public struct SetWindow: View {
             }
     }
 
-    /// The window's toolbar actions, for the menus: View ▸ Show Log and Operation ▸ Extract.
+    /// The window's toolbar actions, for the menus: View ▸ Show Log and Operation ▸ Extract;
+    /// and, while the window is empty, the File menu's opens into it.
     private var windowMenuValues: some View {
         windowBasics
             .focusedSceneValue(
                 \.logPaneToggle, LogPaneToggle(isShown: isOutputShown, toggle: toggleLog)
             )
             .focusedSceneValue(\.extractAction, extractAction)
+            .focusedSceneValue(\.emptyWindowOpener, emptyWindowOpener)
+            .environment(
+                \.openFromEmptyWindow,
+                OpenFromEmptyWindowAction {
+                    if let url = OpenSetPanel.present() { openUserInitiated(url) }
+                })
+    }
+
+    /// Offered while the window is empty and untouched (`canClaimOpen`): the File menu opens
+    /// into this window rather than beside it.
+    private var emptyWindowOpener: EmptyWindowOpener? {
+        guard canClaimOpen else { return nil }
+        // Read while the view is installed, not later from the stored closure.
+        let openWindow = openWindow
+        let dismiss = dismiss
+        return EmptyWindowOpener(
+            open: { url, bookmark in openIntoEmptyWindow(url, bookmark: bookmark) },
+            replace: { route in
+                openWindow(value: route)
+                dismiss()
+            })
+    }
+
+    /// File ▸ Open… (or Open Recent, or Extract Archive…) into this empty window, as the
+    /// toolbar's Open button does; into a window of its own if this one was taken meanwhile.
+    private func openIntoEmptyWindow(_ url: URL, bookmark: Data?) {
+        guard canClaimOpen, !place.isClosed else {
+            openWindow(value: model.makeRoute(opening: url, bookmark: bookmark))
+            return
+        }
+        var target = url
+        if let bookmark, let resolved = try? ScopedAccess.resolve(bookmark) {
+            scopes.hold(resolved.url, didStart: resolved.didStart)
+            target = resolved.url
+        }
+        openUserInitiated(target)
     }
 
     /// What follows an open: the set a folder window took, further sets, the folder grant.

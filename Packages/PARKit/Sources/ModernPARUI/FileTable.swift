@@ -149,13 +149,7 @@ public struct FileTable: View {
                     placeholder.title, systemImage: placeholder.systemImage,
                     description: Text(placeholder.message))
             } else if rows.isEmpty {
-                ContentUnavailableView(
-                    "No PAR set open",
-                    systemImage: "doc.badge.gearshape",
-                    description: Text(
-                        "Open a .par2 file to verify and repair, or an .sfv or .md5 file to check, or drop one here."
-                    )
-                )
+                EmptyWindowPlaceholder()
             }
         }
     }
