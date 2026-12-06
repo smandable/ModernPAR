@@ -14,10 +14,14 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
     /// The most files a create of this engine held open at once, for the tests.
     let openFileStats = Par1OpenFileStats()
 
+    /// Runs between the hash pass and the parity pass (tests change a source here).
+    let afterHashing: (@Sendable () -> Void)?
+
     public init() { self.init(openFileBudget: Par1FilePool.defaultBudget) }
 
-    init(openFileBudget: Int) {
+    init(openFileBudget: Int, afterHashing: (@Sendable () -> Void)? = nil) {
         self.openFileBudget = openFileBudget
+        self.afterHashing = afterHashing
     }
 
     /// Our program id in the version field's high dword (the Intel par wrote 0x02000900).
@@ -32,12 +36,14 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
             continuation.onTermination = { _ in token.cancel() }
             let budget = openFileBudget
             let stats = openFileStats
+            let afterHashing = afterHashing
             Self.queue.async {
                 EngineDrainRegistry.shared.enter()
                 defer { EngineDrainRegistry.shared.leave() }
                 let pool = Par1FilePool(budget: budget, stats: stats)
                 Self.execute(
-                    request: request, pool: pool, token: token, continuation: continuation)
+                    request: request, pool: pool, afterHashing: afterHashing, token: token,
+                    continuation: continuation)
                 continuation.finish()
             }
         }
@@ -48,6 +54,7 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
     private static func execute(
         request: CreateRequest,
         pool: Par1FilePool,
+        afterHashing: (@Sendable () -> Void)?,
         token: Par1CancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) {
@@ -97,7 +104,8 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
         do {
             try author(
                 sources: sources, volumeCount: volumeCount, parFile: parFile, targets: targets,
-                created: &created, pool: pool, token: token, continuation: continuation)
+                created: &created, pool: pool, afterHashing: afterHashing, token: token,
+                continuation: continuation)
             continuation.yield(.extractionPlaced(parFile))
             continuation.yield(.overallProgress(fraction: 1))
             continuation.yield(.docStatusChanged(.createdSuccessfully))
@@ -138,6 +146,7 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
         targets: [URL],
         created: inout [URL],
         pool: Par1FilePool,
+        afterHashing: (@Sendable () -> Void)?,
         token: Par1CancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) throws {
@@ -165,6 +174,7 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
         }
         continuation.yield(.scanningStarted(totalFiles: files.count))
         continuation.yield(.filesDiscovered(rows))
+        afterHashing?()
 
         // ── Wire bytes shared by index and volumes ──────────────────────────────────────
         let fileList = makeFileList(files)
@@ -217,6 +227,9 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
             created.append(targets[v])
         }
 
+        // Each source's bytes are hashed again as the parity pass reads them.
+        var sourceHashes = files.map { _ in Insecure.MD5() }
+
         // Coefficient product rows precompute once — they are constant across chunks.
         let coefficients = (1...volumeCount).map { v in
             (1...files.count).map { j in Par1RS.coefficient(volume: v, fileIndex: j) }
@@ -226,7 +239,12 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
         while offset < paddedSize {
             try token.checkCancelled()
             let length = Int(min(UInt64(Par1Engine.chunkSize), paddedSize - offset))
-            let chunks = try readers.map { try $0.readChunk(length: length) }
+            var chunks: [[UInt8]] = []
+            chunks.reserveCapacity(readers.count)
+            for (index, reader) in readers.enumerated() {
+                chunks.append(
+                    try reader.readChunk(length: length) { sourceHashes[index].update(data: $0) })
+            }
             for (vIndex, writer) in writers.enumerated() {
                 var parity = [UInt8](repeating: 0, count: length)
                 for (jIndex, chunk) in chunks.enumerated() {
@@ -239,6 +257,20 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
             continuation.yield(
                 .overallProgress(
                     fraction: 0.4 + Double(offset) / Double(max(1, paddedSize)) * 0.6))
+        }
+        // The index and the parity describe the files as the hash pass read them. A file that
+        // changed since (rewritten in place, or grown) would not match the set just made.
+        for (file, hasher) in zip(files, sourceHashes) {
+            // stat, not URL resource values: a URL caches the size it read in the hash pass.
+            var info = stat()
+            let size = stat(file.url.path, &info) == 0 ? UInt64(info.st_size) : nil
+            guard MD5Digest(bytes: Data(hasher.finalize())) == file.md5, size == file.size else {
+                continuation.yield(
+                    .logLine(
+                        "“\(file.name)” changed while the set was being made, so the set would not match it. Nothing was kept; make the set again once the file has stopped changing."
+                    ))
+                throw EngineError.engine(code: 11, message: "a source changed during create")
+            }
         }
         for (v, writer) in writers.enumerated() {
             try writer.finish()

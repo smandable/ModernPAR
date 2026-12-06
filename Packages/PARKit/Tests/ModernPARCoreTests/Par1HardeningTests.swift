@@ -528,4 +528,31 @@ struct Par1HardeningTests {
         #expect(try Data(contentsOf: target) == original)
         #expect(FileManager.default.fileExists(atPath: backup.path))
     }
+
+    // MARK: - Create
+
+    /// A source rewritten between the hash pass and the parity pass would leave a set that
+    /// does not match it: the create fails and keeps nothing.
+    @Test(arguments: [false, true])
+    func aSourceChangingDuringCreateFailsIt(grows: Bool) async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = try makeFiles(3, in: folder)
+        let victim = urls[1]
+        let engine = Par1CreateEngine(
+            openFileBudget: Par1FilePool.defaultBudget,
+            afterHashing: {
+                try? (grows ? Data([1, 0x01, 0x02]) : Data([0x77, 0x01])).write(to: victim)
+            })
+        let request = CreateRequest(
+            parFile: folder.appendingPathComponent("set.par"), files: urls,
+            options: CreateOptions(),
+            folderBookmark: try? ScopedAccess.bookmark(for: folder), par1VolumeCount: 1)
+        var events: [EngineEvent] = []
+        for await event in engine.create(request) { events.append(event) }
+
+        #expect(finalStatus(events) == .createFailed)
+        #expect(logs(events).contains { $0.contains("“f001.bin” changed while the set") })
+        #expect(try contents(of: folder) == ["f000.bin", "f001.bin", "f002.bin"])
+    }
 }
