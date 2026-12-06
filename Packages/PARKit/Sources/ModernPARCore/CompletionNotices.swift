@@ -145,13 +145,17 @@ public struct CompletionNotices: Sendable {
             guard awaitingChainedExtraction, !end.willRetry else { return nil }
             awaitingChainedExtraction = false
             guard end.status.isFailureEndState, !context.unattended else { return nil }
+            let body: String
+            if case .extractedPartly(let tally) = end.status {
+                body =
+                    tally.extracted == tally.total
+                    ? "Every file of “\(context.documentName)” was extracted, but the extraction ended with an error."
+                    : "“\(context.documentName)” was only partly extracted."
+            } else {
+                body = "“\(context.documentName)” could not be extracted."
+            }
             return CompletionNotice(
-                outcome: .failed,
-                title: "Extraction failed",
-                body: end.status.isPartialExtraction
-                    ? "“\(context.documentName)” was only partly extracted."
-                    : "“\(context.documentName)” could not be extracted.",
-                revealURL: nil)
+                outcome: .failed, title: "Extraction failed", body: body, revealURL: nil)
         }
     }
 

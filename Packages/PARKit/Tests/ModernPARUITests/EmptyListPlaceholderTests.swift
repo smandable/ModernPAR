@@ -68,8 +68,29 @@ struct EmptyListPlaceholderTests {
     }
 
     @Test func aPartialExtractionSaysHowMuchWasKept() {
-        let status = DocStatus.extractedPartly(ExtractTally(extracted: 1, total: 3))
-        #expect(status.label == "Partly extracted: 1 of 3 files; the rest failed.")
-        #expect(status.spokenLabel == "Failed. Partly extracted: 1 of 3 files; the rest failed.")
+        let status = DocStatus.extractedPartly(
+            ExtractTally(extracted: 1, failed: 1, notReached: 1))
+        #expect(status.label == "Partly extracted: 1 of 3 files; 1 failed, 1 not reached.")
+        #expect(
+            status.spokenLabel == "Failed. Partly extracted: 1 of 3 files; 1 failed, 1 not reached."
+        )
+    }
+
+    /// Skipped entries are named apart from failed ones, and a failed file whose damaged copy
+    /// was kept says so.
+    @Test func skippedAndKeptFilesAreNamedApart() {
+        #expect(
+            DocStatus.extractedPartly(ExtractTally(extracted: 2, skipped: 1)).label
+                == "Partly extracted: 2 of 3 files; 1 skipped.")
+        #expect(
+            DocStatus.extractedPartly(ExtractTally(extracted: 1, failed: 2, keptBroken: true))
+                .label == "Partly extracted: 1 of 3 files; 2 failed (damaged copies kept).")
+    }
+
+    /// Every file placed, and the run still failed.
+    @Test func everyFilePlacedButFailedSaysSo() {
+        #expect(
+            DocStatus.extractedPartly(ExtractTally(extracted: 3)).label
+                == "Extracted all 3 files, but the extraction ended with an error.")
     }
 }

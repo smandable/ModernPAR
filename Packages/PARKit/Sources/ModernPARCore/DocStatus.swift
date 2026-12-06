@@ -40,7 +40,8 @@ public enum DocStatus: Sendable, Equatable {
     case extracting
     case extractedSuccessfully  // (green)
     case extractionFailed
-    /// The extraction failed after placing some of its files: the rows say which.
+    /// The extraction failed after placing some of its files (or all of them): the rows say
+    /// which.
     case extractedPartly(ExtractTally)
     // Create (ROADMAP Phase 6; the original's create progress states).
     case creating
@@ -87,11 +88,47 @@ public enum DocStatus: Sendable, Equatable {
 public struct ExtractTally: Sendable, Hashable {
     /// Rows extracted and placed.
     public let extracted: Int
-    /// Every row the archive listed.
-    public let total: Int
+    /// Rows that could not be extracted (damage, a file that could not be created).
+    public let failed: Int
+    /// Rows left out on purpose (links, unsupported entries, duplicate names).
+    public let skipped: Int
+    /// Rows the run never reached.
+    public let notReached: Int
+    /// Whether the run kept what it could of each failed file ("Keep incorrectly expanded
+    /// files"): the failed rows then have a damaged copy on disk.
+    public let keptBroken: Bool
 
-    public init(extracted: Int, total: Int) {
+    /// Every row the archive listed.
+    public var total: Int { extracted + failed + skipped + notReached }
+
+    public init(
+        extracted: Int, failed: Int = 0, skipped: Int = 0, notReached: Int = 0,
+        keptBroken: Bool = false
+    ) {
         self.extracted = extracted
-        self.total = total
+        self.failed = failed
+        self.skipped = skipped
+        self.notReached = notReached
+        self.keptBroken = keptBroken
+    }
+
+    /// The status line: what was extracted, then what happened to the rest, naming only the
+    /// counts that are not zero.
+    public var statusLine: String {
+        let files = total == 1 ? "file" : "files"
+        let head =
+            extracted == total
+            ? "Extracted all \(total) \(files), but the extraction ended with an error"
+            : "Partly extracted: \(extracted) of \(total) \(files)"
+        var rest: [String] = []
+        if failed > 0 {
+            rest.append(
+                keptBroken
+                    ? "\(failed) failed (damaged \(failed == 1 ? "copy" : "copies") kept)"
+                    : "\(failed) failed")
+        }
+        if skipped > 0 { rest.append("\(skipped) skipped") }
+        if notReached > 0 { rest.append("\(notReached) not reached") }
+        return rest.isEmpty ? head + "." : head + "; " + rest.joined(separator: ", ") + "."
     }
 }

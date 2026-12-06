@@ -159,7 +159,7 @@ struct RunFailureStatusTests {
             .logLine(message),
             .finished(.failure(.engine(code: 12, message: message))),
         ])
-        let tally = ExtractTally(extracted: 1, total: 3)
+        let tally = ExtractTally(extracted: 1, failed: 1, notReached: 1)
         #expect(session.docStatus == .extractedPartly(tally))
         #expect(session.docStatus.isFailureEndState)
         #expect(!session.docStatus.isGreenEndState)
@@ -186,7 +186,49 @@ struct RunFailureStatusTests {
             .logLine(message),
             .finished(.failure(.engine(code: 12, message: message))),
         ])
-        #expect(session.docStatus == .extractedPartly(ExtractTally(extracted: 2, total: 3)))
+        #expect(session.docStatus == .extractedPartly(ExtractTally(extracted: 2, failed: 1)))
+    }
+
+    /// Skipped entries (links, unsupported entries) are counted apart from failed ones, and
+    /// with "Keep incorrectly expanded files" on a failed file's damaged copy is kept.
+    @Test func skippedAndKeptBrokenRowsAreCountedApart() {
+        let session = OperationSession()
+        defer { session.cancel() }
+        var options = ExtractOptions()
+        options.keepBrokenFiles = true
+        session.startExtract(
+            SessionRoute(mode: .extractArchive), using: SilentEngine(), options: options,
+            password: NoPassword(), conflicts: CancelConflicts())
+        let rows = ["a.txt", "link", "c.txt", "d.txt"].map { FileEntry(name: $0) }
+        session.apply([
+            .filesDiscovered(rows),
+            .fileStatusChanged(id: rows[0].id, status: .ok),
+            .fileStatusChanged(id: rows[1].id, status: .notInSet),
+            .fileStatusChanged(id: rows[2].id, status: .unrecoverableCorrupt),
+            .fileStatusChanged(id: rows[3].id, status: .ok),
+            .extractionPlaced(URL(fileURLWithPath: "/tmp/placed-output")),
+            .finished(.failure(.engine(code: 12, message: "damaged"))),
+        ])
+        #expect(
+            session.docStatus
+                == .extractedPartly(
+                    ExtractTally(extracted: 2, failed: 1, skipped: 1, keptBroken: true)))
+    }
+
+    /// Every row extracted and placed, and the run still failed: not a bare failure.
+    @Test func aRunThatPlacedEveryRowButFailedSaysSo() {
+        let session = extracting()
+        defer { session.cancel() }
+        let rows = ["a.txt", "b.txt"].map { FileEntry(name: $0) }
+        session.apply([
+            .filesDiscovered(rows),
+            .fileStatusChanged(id: rows[0].id, status: .ok),
+            .fileStatusChanged(id: rows[1].id, status: .ok),
+            .extractionPlaced(URL(fileURLWithPath: "/tmp/placed-output")),
+            .finished(.failure(.engine(code: 12, message: "trailing data is damaged"))),
+        ])
+        #expect(session.docStatus == .extractedPartly(ExtractTally(extracted: 2)))
+        #expect(session.docStatus.isFailureEndState)
     }
 
     /// Nothing extracted, or nothing placed: a plain failure.

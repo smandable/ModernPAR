@@ -137,6 +137,9 @@ public final class OperationSession {
     /// effects, so a green end does not arm the post-process chain (which extracts and can
     /// move volumes to the Trash).
     private var runIsVerifyOnly = false
+    /// The running extraction keeps what it can of a damaged file ("Keep incorrectly
+    /// expanded files").
+    private var runKeepsBrokenFiles = false
 
     /// What the file list holds: an archive's entries once the window opened or chained into
     /// an archive (the extractors list entries with their own status meanings), the files a
@@ -400,6 +403,7 @@ public final class OperationSession {
         stopRun()
         reset(keepingDocument: true, keepingLog: preservingHistory)
         runKind = .extract
+        runKeepsBrokenFiles = options.keepBrokenFiles
         lastExtractionFullyDelivered = false
         if let data = route.anchorBookmark, let resolved = try? ScopedAccess.resolve(data) {
             // Record what we're extracting for the title bar / re-runs; the extractor manages
@@ -1047,14 +1051,26 @@ public final class OperationSession {
         }
     }
 
-    /// For an extraction that failed after placing some of its files: how many rows were
-    /// extracted, out of how many. Nil when nothing was placed, or the rows do not show part
-    /// of the archive delivered.
+    /// For an extraction that failed after placing some or all of its files: what became of
+    /// each row. Nil when nothing was placed, or no row was extracted.
     private func partialDelivery() -> ExtractTally? {
         guard runKind == .extract, placedURL != nil else { return nil }
-        let extracted = rows.reduce(0) { $0 + ($1.status == .ok ? 1 : 0) }
-        guard extracted > 0, extracted < rows.count else { return nil }
-        return ExtractTally(extracted: extracted, total: rows.count)
+        var extracted = 0
+        var failed = 0
+        var skipped = 0
+        var notReached = 0
+        for row in rows {
+            switch row.status {
+            case .ok: extracted += 1
+            case .notInSet: skipped += 1
+            case .unrecoverableCorrupt, .unrecoverableMissing: failed += 1
+            default: notReached += 1
+            }
+        }
+        guard extracted > 0 else { return nil }
+        return ExtractTally(
+            extracted: extracted, failed: failed, skipped: skipped, notReached: notReached,
+            keptBroken: runKeepsBrokenFiles)
     }
 
     private func recordRunEnd(wasCancelled: Bool, triggersPostProcess: Bool, willRetry: Bool) {
