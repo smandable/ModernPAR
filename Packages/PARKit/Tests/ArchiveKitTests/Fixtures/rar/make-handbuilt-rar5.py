@@ -213,6 +213,13 @@ FIXTURES = {
         file_entry(("d" * 200 + "/") * 6 + "g.txt", "deep too\n"),
         file_entry("last.txt", "last\n"),
     ],
+    # The link chain UnRAR's own path checks guard against: each link points
+    # up, and a file is written beneath both.
+    "link-chain.rar": [
+        link_entry("dir/lnk1", ".."),
+        link_entry("dir/lnk1/lnk2", ".."),
+        file_entry("dir/lnk1/lnk2/poc.txt", "poc\n"),
+    ],
     # A link to "." and a file written beneath the link's name.
     "link-paths.rar": [
         link_entry("lnk", "."),

@@ -115,6 +115,30 @@ struct RARLinkTests {
 
     /// A hard link, file copy or symlink whose target name, looked up on this disk, would
     /// reach a renamed twin is not made; one whose target is exactly the entry it names is.
+    /// Links that each point up, with a file beneath both: everything stays inside the output
+    /// (each entry is written to its own planned place, never through a link).
+    @Test func aChainOfLinksCannotLeadOutOfTheOutput() async throws {
+        let (events, folder) = try await extract("link-chain.rar")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        guard case .finished(.success) = events.last else {
+            Issue.record("did not succeed: \(events.suffix(3))")
+            return
+        }
+        // (A full delivery: the archive itself is gone, as asked.)
+        let names = try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+        #expect(names == ["dir"], "got \(names)")
+        // One top-level item, so it is placed as it is.
+        let out = folder.appendingPathComponent("dir")
+        let written = (FileManager.default.subpaths(atPath: out.path) ?? []).filter {
+            $0.hasSuffix("poc.txt")
+        }
+        #expect(written.count == 1, "got \(written)")
+        for path in written {
+            let resolved = out.appendingPathComponent(path).resolvingSymlinksInPath().path
+            #expect(resolved.hasPrefix(out.resolvingSymlinksInPath().path + "/"), "\(resolved)")
+        }
+    }
+
     @Test func aLinkIsMadeOnlyWhenItsTargetReachesTheEntryItNames() async throws {
         let (events, folder) = try await extract("link-to-twin.rar")
         defer { try? FileManager.default.removeItem(at: folder) }
