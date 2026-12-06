@@ -78,9 +78,9 @@ All notable changes to ModernPAR are documented here. The format follows
 - The PAR2 engine is now par2cmdline-turbo 1.5.0. Sets made by earlier versions verify and
   repair exactly as before, and repairs are byte-identical.
 - A PAR2 set is refused, before anything is read or written, when its file names lead
-  outside its own folder (through symbolic links, `..` parts, or two names for one file),
-  when its recovery files disagree about which files belong to it, or when a file name is
-  one macOS can't store. The window says why.
+  outside its own folder (through symbolic links, `..` parts, or two names that reach one
+  file through a link), or when its recovery files disagree about which files belong to
+  it. The window says why.
 
 ### Fixed
 - The Help window no longer opens every time you double-click a .par2/.rar in Finder or drop
