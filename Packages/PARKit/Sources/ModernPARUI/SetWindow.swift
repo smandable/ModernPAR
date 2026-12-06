@@ -24,6 +24,10 @@ public struct SetWindow: View {
     /// ticket is still waiting behind another window's run). Set synchronously at claim
     /// time, so the window stops looking pristine before the next delivery arrives.
     @State private var claimedURL: URL?
+    /// The last `postProcessReady` generation whose post-processing decision has finished.
+    /// The decision can show a destination panel, modally, and the queue must not settle
+    /// while it is up (see `QueueSettlement`).
+    @State private var postProcessDecided = 0
     /// This window's identity in `AppModel.openingSets` when its route has none.
     @State private var fallbackOpenerID = UUID()
     /// Table selection — powers Edit ▸ Copy (file names) and Select All Non-OK.
@@ -268,31 +272,40 @@ public struct SetWindow: View {
                 startExtraction(retryAfterFailure: true)
             }
             .onChange(of: session.postProcessReady) { _, generation in
-                // A verify/repair just ended green: chain into the first matching rule — the
-                // hands-off MacPAR/SABnzbd pipeline. AutoDeletePnn has already run inside the
-                // session if this was a restore. (ROADMAP Phase 5; Phase 7 prefs)
-                guard generation > 0 else { return }
-                guard model.settings.autoPostProcess else {
-                    completionNotifier.postProcessResolved(
-                        session, chainedIntoExtraction: false, settings: model.settings)
-                    return
-                }
-                let outcome = PostProcessor.apply(session: session, model: model, manual: false)
-                // A chained extraction's own notification stands for the whole pipeline.
-                completionNotifier.postProcessResolved(
-                    session, chainedIntoExtraction: outcome == .chained, settings: model.settings)
-                if model.settings.autoCloseAfterPostProcess {
-                    switch outcome {
-                    case .opened: dismiss()
-                    case .chained: closeWhenExtracted = true
-                    case .none: break
-                    }
-                }
+                postProcessReady(generation)
             }
             .onChange(of: session.runEnded) { _, _ in
                 completionNotifier.runEnded(session, settings: model.settings)
                 settleAfterRun()
             }
+    }
+
+    /// A verify/repair just ended green: chain into the first matching rule — the hands-off
+    /// MacPAR/SABnzbd pipeline. AutoDeletePnn has already run inside the session if this was
+    /// a restore. (ROADMAP Phase 5; Phase 7 prefs)
+    private func postProcessReady(_ generation: Int) {
+        guard generation > 0 else { return }
+        // Decided once this returns, destination panel and all: the queue may settle now.
+        defer {
+            postProcessDecided = generation
+            settleAfterRun()
+        }
+        guard model.settings.autoPostProcess else {
+            completionNotifier.postProcessResolved(
+                session, chainedIntoExtraction: false, settings: model.settings)
+            return
+        }
+        let outcome = PostProcessor.apply(session: session, model: model, manual: false)
+        // A chained extraction's own notification stands for the whole pipeline.
+        completionNotifier.postProcessResolved(
+            session, chainedIntoExtraction: outcome == .chained, settings: model.settings)
+        if model.settings.autoCloseAfterPostProcess {
+            switch outcome {
+            case .opened: dismiss()
+            case .chained: closeWhenExtracted = true
+            case .none: break
+            }
+        }
     }
 
     /// Settles the multi-open ticket and the open claim one runloop tick after a run ended: a
@@ -301,7 +314,12 @@ public struct SetWindow: View {
     private func settleAfterRun() {
         let ticket = queueTicket
         Task { @MainActor in
-            guard !session.isBusy, !session.awaitingFolderGrant else { return }
+            guard
+                QueueSettlement.mayRelease(
+                    isBusy: session.isBusy, awaitingFolderGrant: session.awaitingFolderGrant,
+                    postProcessReady: session.postProcessReady,
+                    postProcessDecided: postProcessDecided)
+            else { return }
             model.openingSets.release(owner: openerID)
             if let ticket { model.openQueue.settle(ticket) }
         }
@@ -822,6 +840,19 @@ public struct SetWindow: View {
         case .extractArchive: return "Extract Archive"
         case .verifyRepair, .none: return "ModernPAR"
         }
+    }
+}
+
+/// When a window's place in the one-by-one queue (and its open claim) may be given up after
+/// a run ended. Not while it runs or waits for a folder grant, and not while the post-process
+/// decision for a green verify is still being made: that decision can show the destination
+/// panel modally, and a check scheduled by the run's end runs during a modal session. Settled
+/// early, the next window would start its run before this one's extraction.
+enum QueueSettlement {
+    static func mayRelease(
+        isBusy: Bool, awaitingFolderGrant: Bool, postProcessReady: Int, postProcessDecided: Int
+    ) -> Bool {
+        !isBusy && !awaitingFolderGrant && postProcessDecided >= postProcessReady
     }
 }
 
