@@ -54,6 +54,23 @@ enum EngineRunSupport {
         /// Set when the set is malformed in a way the in-process engine cannot survive; the
         /// caller must fail the run instead of starting the engine (see `rejectionReason`).
         var rejection: String? = nil
+        /// The set as read for this run carries the empty-file checksum defect: it may be
+        /// verified, never repaired (see `repairs(_:roster:continuation:)`).
+        var emptyFileDefect: Par2EmptyFileDefect? = nil
+    }
+
+    /// Whether this run repairs: never against a set with the empty-file checksum defect,
+    /// whatever the route asked for. The session checks the set it read when the window
+    /// opened; this is the set the engine is about to read, and every caller goes through it.
+    static func repairs(
+        _ requested: Bool, roster: Roster, continuation: AsyncStream<EngineEvent>.Continuation
+    ) -> Bool {
+        guard requested, let defect = roster.emptyFileDefect else { return requested }
+        continuation.yield(.logLine(defect.explanation))
+        continuation.yield(.logLine(defect.detail))
+        continuation.yield(
+            .logLine("Repair was not started: it would overwrite files that are intact."))
+        return false
     }
 
     /// Why the engine must not be handed this set, if it must not be.
@@ -114,7 +131,7 @@ enum EngineRunSupport {
             duplicateBlockCounts: duplicateBlockCounts(for: set),
             nonRecoveryIDs: Set(set.nonRecoveryFileIDs.map(\.uuid))
                 .subtracting(set.recoveryFileIDs.map(\.uuid)),
-            targetNames: names)
+            targetNames: names, emptyFileDefect: set.emptyFileDefect)
     }
 
     /// Why the set's own path can't be handed to the engine, if it can't. The engine prints
