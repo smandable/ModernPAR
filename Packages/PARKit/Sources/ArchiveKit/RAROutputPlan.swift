@@ -147,11 +147,15 @@ enum RAROutputPlan {
 
         var kind: Kind
         /// nil when the header does not say (a RAR 1.5–4.x symlink keeps it in its data, and
-        /// a target too long to be read whole is not passed on).
+        /// a target that cannot be read whole is not passed on).
         var target: String?
+        /// The header gives a target, but not one that can be passed on whole (too long, or
+        /// a NUL or bytes that are not UTF-8 inside it): UnRAR may read it further than any
+        /// name the plan could check, so the link is never made.
+        var targetCut = false
 
         /// From the shim's UNRARSHIM_REDIRECT_* kind; nil for a plain entry.
-        init?(kind: Int32, target: String?) {
+        init?(kind: Int32, target: String?, targetCut: Bool = false) {
             switch kind {
             case 1: self.kind = .symlink
             case 2, 3: self.kind = .windowsSymlink
@@ -160,6 +164,7 @@ enum RAROutputPlan {
             default: return nil
             }
             self.target = target
+            self.targetCut = targetCut
         }
 
         init(_ kind: Kind, target: String?) {
@@ -340,8 +345,8 @@ enum RAROutputPlan {
             case .symlink, .windowsSymlink:
                 plan.symlinkFolders[index] = folder
                 guard var target = link.target else {
-                    // Checked once written.
-                    problem = nil
+                    // A RAR 1.5–4.x target is checked once written.
+                    problem = link.targetCut ? "a link whose target cannot be read whole" : nil
                     break
                 }
                 if link.kind == .windowsSymlink {

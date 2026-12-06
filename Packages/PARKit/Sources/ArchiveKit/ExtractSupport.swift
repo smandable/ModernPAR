@@ -158,6 +158,10 @@ struct RAREntry: Sendable {
     /// names when the header says so whole (nil for RAR 1.5–4.x symlinks).
     var redirectKind: Int32 = 0
     var redirectTarget: String? = nil
+    /// The header gives the link a target that cannot be passed on whole (too long, or not
+    /// reading back as the stored bytes): UnRAR may link somewhere else than any name the
+    /// plan could check.
+    var redirectTargetCut = false
 }
 
 /// Collects the list pass results (entry callback) and abort facts. Engine callbacks arrive

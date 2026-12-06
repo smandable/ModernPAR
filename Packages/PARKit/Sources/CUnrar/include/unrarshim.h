@@ -107,9 +107,14 @@ typedef struct {
     // names: a symlink's text, or the archive name of the file a hard link or
     // file copy reaches. NULL when the entry is no link, or when the target is
     // not known from the header (RAR 1.5-4.x symlinks keep it in their data)
-    // or not known whole.
+    // or not known whole. redirect_target_cut is 1 when the header does give
+    // a target but it cannot be passed on whole: too long for the buffer, or
+    // not reading back as the bytes the archive stores (a NUL inside it, or
+    // bytes that are not UTF-8), so UnRAR may link somewhere other than the
+    // name passed on. Such a link must be withheld.
     int redirect_type;
     const char *redirect_target_utf8;
+    int redirect_target_cut;
 } UnrarShimEntry;
 
 // All callbacks are optional (may be NULL) and are invoked synchronously on

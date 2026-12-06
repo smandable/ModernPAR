@@ -119,6 +119,10 @@ each one as a check.
 - `link-escape-target.rar` — the chain of `dir-link-escape.rar` without
   the folder mark, then a hard link and a file copy to `d/l2/somefile`,
   which would be a file beside the archive.
+- `link-nul.rar` — `x`, `y` (mode 0600), then a hard link `hard`, a file copy
+  `copy` and a symlink `soft`, each with the stored target `x`, an overlong
+  NUL (`C0 80`), `/../y`: UnRAR reads the NUL into the target and goes on to
+  `y`, while its library hands over only `x`. None of the three may be made.
 - `combining-slash.rar` — `t.txt`, then `d/<U+0301>x`, `d/./<U+0301>x` (one
   place on disk) and a symlink `d/<U+0301>l` → `t.txt`: a `/` followed by a
   combining mark still divides the name, so the twins are kept apart and the

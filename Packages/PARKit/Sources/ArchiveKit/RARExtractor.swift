@@ -194,8 +194,9 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                         : decodePlan.relativePaths[index]
                             ?? RAROutputPlan.enginePath(for: entry.name),
                     isDirectory: entry.isDirectory,
-                    link: RAROutputPlan.Link(kind: entry.redirectKind, target: entry.redirectTarget)
-                )
+                    link: RAROutputPlan.Link(
+                        kind: entry.redirectKind, target: entry.redirectTarget,
+                        targetCut: entry.redirectTargetCut))
             }, rules: nameRules(destFolder))
         var withheld = outputPlan.withheld
         var placeless: Set<Int> = []
@@ -505,7 +506,8 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                     unpVersion: Int(entry.unp_version),
                     rawNameBytes: rawNameBytes,
                     redirectKind: entry.redirect_type,
-                    redirectTarget: entry.redirect_target_utf8.map { String(cString: $0) }))
+                    redirectTarget: entry.redirect_target_utf8.map { String(cString: $0) },
+                    redirectTargetCut: entry.redirect_target_cut != 0))
         }
         callbacks.volume_missing = { context, name in
             guard let context, let name else { return }

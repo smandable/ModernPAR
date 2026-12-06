@@ -255,6 +255,33 @@ struct RARLinkTests {
                 "Skipped \"d/\u{301}l\" (a link whose target is not an entry of this archive)."))
     }
 
+    /// A link whose target the engine reads further than it hands it over (an overlong NUL
+    /// inside it) is never made: the plan cannot know where it leads.
+    @Test func aLinkTargetThatDoesNotReadBackWholeIsWithheld() async throws {
+        let (events, folder) = try await extract("link-nul.rar")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        guard case .finished(.success(let summary)) = events.last else {
+            Issue.record("did not succeed: \(events.suffix(3))")
+            return
+        }
+        #expect(!summary.payloadFullyDelivered)
+        let out = folder.appendingPathComponent("link-nul")
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: out.path).sorted()
+                == ["after.txt", "x", "y"])
+        var info = stat()
+        #expect(lstat(out.appendingPathComponent("y").path, &info) == 0)
+        #expect(info.st_mode & 0o7777 == 0o600)
+        #expect(info.st_nlink == 1)
+        let lines = logLines(events)
+        for name in ["hard", "copy", "soft"] {
+            #expect(
+                lines.contains("Skipped \"\(name)\" (a link whose target cannot be read whole)."),
+                "\(lines)")
+        }
+        #expect(rowStatuses(events) == [.ok, .ok, .notInSet, .notInSet, .notInSet, .ok])
+    }
+
     /// The same inside the output: an entry beneath a link marked as a folder never lands on
     /// the earlier entry the link points at.
     @Test func aLinkMarkedAsAFolderNeverCarriesAnEntryOntoAnother() async throws {

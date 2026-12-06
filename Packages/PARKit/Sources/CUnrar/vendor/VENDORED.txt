@@ -106,6 +106,22 @@ the corrupt one was silently dropped):
      as the engine-side guarantee. Reproduced by
      ArchiveKitTests RARLinkTests.theEngineNeverWritesThroughALinkInStaging
      (a symlink placed in staging, then an entry redirected beneath it).
+  8. arcread.cpp ReadHeader50 FHEXTRA_REDIR (right after UtfToWide fills
+     hd->RedirName): one block-scoped call to
+     ModernPARCaptureRawRedirectName(UtfName.data(), UtfName.size()), the
+     hook being declared `extern` inside the same block and defined in
+     ../UnrarShim.cpp. UtfToWide accepts an overlong C0 80 as a NUL and puts
+     it inside RedirName, and stops early at bytes that are not UTF-8, while
+     RARReadHeaderEx copies RedirName to the caller only up to its first NUL.
+     A hard link or file copy stored as "x<C0 80>/../y" therefore reached the
+     caller as "x" while UnRAR itself linked (and chmodded) or copied "y". The
+     shim compares the target it got, encoded back to UTF-8, with the stored
+     bytes, and reports any target that does not match byte for byte as cut
+     (UnrarShimEntry.redirect_target_cut); ArchiveKit then withholds the link.
+     Reproduced by ArchiveKitTests
+     RARLinkTests.aLinkTargetThatDoesNotReadBackWholeIsWithheld
+     (ArchiveKitTests/Fixtures/rar/link-nul.rar: a hard link, a file copy and
+     a symlink with that target).
 Related (shim-side, not a vendor patch): UnrarShim.cpp calls ErrHandler.Clean()
 before each header read because the engine's global error state is sticky and
 both call tails convert it into per-call return codes; and treats per-call

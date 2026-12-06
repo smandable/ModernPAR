@@ -69,11 +69,17 @@ namespace {
 std::string RawEntryName;
 bool RawEntryNameCaptured = false;
 bool EntryNameHadUnicode = true;
+// The link target bytes as the archive stores them (vendor LOCAL PATCH #8),
+// for RAR 5 headers with a file system redirection record.
+std::string RawRedirectName;
+bool RawRedirectNameCaptured = false;
 
 void ResetRawEntryName() {
     RawEntryName.clear();
     RawEntryNameCaptured = false;
     EntryNameHadUnicode = true;  // RAR5 / non-file headers never call the hook
+    RawRedirectName.clear();
+    RawRedirectNameCaptured = false;
 }
 }  // namespace
 
@@ -82,6 +88,12 @@ void ModernPARCaptureRawEntryName(const char *Bytes, size_t Size, bool HadUnicod
     RawEntryName.assign(Bytes, Size);
     RawEntryNameCaptured = true;
     EntryNameHadUnicode = HadUnicode;
+}
+
+// Referenced by the patch site in vendor/unrar/arcread.cpp (declared there).
+void ModernPARCaptureRawRedirectName(const char *Bytes, size_t Size) {
+    RawRedirectName.assign(Bytes, Size);
+    RawRedirectNameCaptured = true;
 }
 
 namespace {
@@ -345,11 +357,24 @@ UnrarShimResult unrarshim_list(const char *archive_path_utf8,
                 entry.redirect_type = static_cast<int>(header.RedirType);
                 std::string redirectUtf8;
                 const size_t redirectLength = wcslen(redirectName.data());
-                const bool redirectKnown = header.RedirType != FSREDIR_NONE &&
-                                           redirectLength > 0 &&
-                                           redirectLength < redirectName.size() - 1;
+                bool redirectKnown = header.RedirType != FSREDIR_NONE &&
+                                     redirectLength > 0 &&
+                                     redirectLength < redirectName.size() - 1;
                 if (redirectKnown) WideToUtf(std::wstring(redirectName.data()), redirectUtf8);
+                // The target UnRAR works with is the whole decoded record; what
+                // came through is only up to its first NUL. Unless the two read
+                // back as the very bytes the archive stores, the caller is told
+                // the target is not known whole.
+                if (redirectKnown && RawRedirectNameCaptured &&
+                    redirectUtf8 != RawRedirectName) {
+                    redirectKnown = false;
+                }
                 entry.redirect_target_utf8 = redirectKnown ? redirectUtf8.c_str() : nullptr;
+                entry.redirect_target_cut =
+                    header.RedirType != FSREDIR_NONE && !redirectKnown &&
+                            (RawRedirectNameCaptured || redirectLength > 0)
+                        ? 1
+                        : 0;
                 ctx.cb.entry(ctx.cb.context, &entry);
             }
             int pc = RARProcessFileW(arc.handle, RAR_SKIP, nullptr, nullptr);

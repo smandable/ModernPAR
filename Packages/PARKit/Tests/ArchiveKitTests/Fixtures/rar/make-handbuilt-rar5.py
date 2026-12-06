@@ -92,7 +92,7 @@ def link_entry(name, target, kind=UNIX_SYMLINK, copied=b"", directory=False):
     copy carries the size of the file it copies and no data; UnRAR checks it
     against the CRC32 of that (empty) data. `directory` also sets the entry's
     directory flag, which RAR 5 keeps apart from the redirection record."""
-    encoded = target.encode("utf-8")
+    encoded = target.encode("utf-8") if isinstance(target, str) else target
     record = vint(0x05) + vint(kind) + vint(0) + vint(len(encoded)) + encoded
     extra = vint(len(record)) + record
     mode = LINK_MODE if kind in (UNIX_SYMLINK, WINDOWS_SYMLINK, JUNCTION) else FILE_MODE
@@ -299,6 +299,17 @@ FIXTURES = {
     # A "/" followed by a combining mark is still a "/" to UnRAR and the disk:
     # "d/./\u0301x" lands where "d/\u0301x" does, and the symlink
     # "d/\u0301l" is in the folder "d".
+    # A link target holding an overlong NUL (C0 80): UnRAR's decoder makes it a
+    # real NUL, so the DLL hands over only "x" while UnRAR itself reads the rest
+    # and links, copies or points to "y".
+    "link-nul.rar": [
+        file_entry("x", "x data\n"),
+        file_entry("y", "y data\n", mode=0o100600),
+        link_entry("hard", b"x\xc0\x80/../y", kind=HARD_LINK),
+        link_entry("copy", b"x\xc0\x80/../y", kind=FILE_COPY, copied=b"y data\n"),
+        link_entry("soft", b"x\xc0\x80/../y"),
+        file_entry("after.txt", "after\n"),
+    ],
     "combining-slash.rar": [
         file_entry("t.txt", "top\n"),
         file_entry("d/\u0301x", "first\n"),
