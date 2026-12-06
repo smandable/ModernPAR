@@ -57,14 +57,25 @@ struct HostileMemberPathTests {
     }
 
     private func repair(_ tree: Tree) async throws -> [EngineEvent] {
+        try await run(tree, repairs: true)
+    }
+
+    private func run(_ tree: Tree, repairs: Bool) async throws -> [EngineEvent] {
         let route = SessionRoute(
             mode: .verifyRepair, folderBookmark: try? ScopedAccess.bookmark(for: tree.root),
             anchorBookmark: try ScopedAccess.bookmark(for: tree.anchor))
         var events: [EngineEvent] = []
-        for await event in EmbeddedEngine(repairsAutomatically: true).run(route) {
+        for await event in EmbeddedEngine(repairsAutomatically: repairs).run(route) {
             events.append(event)
         }
         return events
+    }
+
+    private func statuses(_ events: [EngineEvent]) -> [DocStatus] {
+        events.compactMap {
+            if case .docStatusChanged(let status) = $0 { return status }
+            return nil
+        }
     }
 
     private func refusal(_ events: [EngineEvent]) -> String? {
@@ -131,6 +142,55 @@ struct HostileMemberPathTests {
         #expect(refusal(events)?.contains("same file") == true)
         // Before the guard the repair moved A.bin aside as a.bin.1 and then failed.
         #expect(try Data(contentsOf: kept) == before)
+    }
+
+    /// Two hard links to one file (a folder deduplicated with `jdupes -L` or `rdfind`) are two
+    /// honest members: the set verifies, and when the shared content is damaged a repair
+    /// restores each name as a file of its own, keeping the damaged original beside each.
+    @Test func hardLinkedIdenticalMembersVerifyAndRepair() async throws {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("hardlink-\(UUID().uuidString)")
+        let root = base.appendingPathComponent("root")
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: base) }
+        let a = root.appendingPathComponent("a.bin")
+        let b = root.appendingPathComponent("b.bin")
+        let c = root.appendingPathComponent("c.bin")
+        let shared = pattern(20_000, seed: 7)
+        try shared.write(to: a)
+        try FileManager.default.linkItem(at: a, to: b)
+        try pattern(20_000, seed: 8).write(to: c)
+        let anchor = root.appendingPathComponent("set.par2")
+        let created: Bool = await withCheckedContinuation { continuation in
+            EngineRunSupport.serialQueue.async {
+                let ok =
+                    (try? Par2Create.createSet(
+                        parFile: anchor, files: [a, b, c], blockSize: 4096,
+                        recoveryBlockCount: 12)) != nil
+                continuation.resume(returning: ok)
+            }
+        }
+        try #require(created)
+        let tree = Tree(base: base)
+
+        let verify = try await run(tree, repairs: false)
+        #expect(refusal(verify) == nil)
+        #expect(statuses(verify).last == .allFilesOK)
+
+        // Damage the shared content in place: both names see it.
+        var bytes = try Data(contentsOf: a)
+        for index in 5_000..<9_000 { bytes[index] ^= 0x5A }
+        let handle = try FileHandle(forWritingTo: a)
+        try handle.write(contentsOf: bytes)
+        try handle.close()
+        #expect(try Data(contentsOf: b) == bytes)
+
+        let repair = try await run(tree, repairs: true)
+        #expect(statuses(repair).last == .restoredSuccessfully)
+        #expect(try Data(contentsOf: a) == shared)
+        #expect(try Data(contentsOf: b) == shared)
+        #expect(try Data(contentsOf: a.appendingPathExtension("1")) == bytes)
+        #expect(try Data(contentsOf: b.appendingPathExtension("1")) == bytes)
     }
 
     /// The engine's own guards: a leading `/` and every `../` are rewritten, so the repair
