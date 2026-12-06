@@ -85,7 +85,7 @@ public enum Acknowledgements {
 
 /// Help ▸ Acknowledgements: every bundled component with its full license text, headed by
 /// the GPL corresponding-source offer. The UnRAR attribution paragraph also stays in
-/// Settings ▸ Unrar, where the original kept it.
+/// Settings ▸ Extraction, where the original kept it (its Unrar pane).
 public struct AcknowledgementsView: View {
     public init() {}
 

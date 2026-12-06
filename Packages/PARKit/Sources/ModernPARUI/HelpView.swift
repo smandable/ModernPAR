@@ -71,9 +71,9 @@ public struct HelpView: View {
                     self-extracting RAR .exe archives. Password-protected and \
                     encrypted-header RAR and zip archives prompt once per archive; \
                     encrypted 7z archives cannot be extracted (ModernPAR says so and \
-                    leaves the archive untouched). The Unrar preferences control where output lands, what happens \
-                    on name conflicts, and whether the archive segments are kept after a \
-                    successful extraction. With "Move PAR files to the Trash after a \
+                    leaves the archive untouched). Settings ▸ Extraction controls where \
+                    output lands and what happens on name conflicts for every archive, and \
+                    whether a RAR set's volumes are kept after a successful extraction. With "Move PAR files to the Trash after a \
                     successful repair or extraction" on (Settings ▸ Basic), a set's PAR \
                     files also go to the Trash once a damaged set is repaired, or once a \
                     set whose files are all correct (or were repaired) has its whole archive extracted \
@@ -132,7 +132,7 @@ public struct HelpView: View {
                     """
                     ModernPAR ▸ Settings (⌘,) mirrors the original's six panes: Basic \
                     (automatic repair, par-file cleanup, unattended operation), Par 1 and \
-                    Par 2 creation defaults, Unrar (destination, conflicts, segments, \
+                    Par 2 creation defaults, Extraction (destination, conflicts, segments, \
                     legacy file-name encodings), Post-processing rules, and Other \
                     (one-by-one vs simultaneous processing, and CPU cores). "Limit PAR2 \
                     processing to N of the CPU cores" caps the cores a PAR2 repair or \

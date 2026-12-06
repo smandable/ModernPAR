@@ -82,7 +82,7 @@ struct AcknowledgementsTests {
     }
 
     /// The UnRAR license's mandatory paragraph must appear VERBATIM in every place the
-    /// license obliges or the docs claim: the bundled license text, Settings ▸ Unrar, and
+    /// license obliges or the docs claim: the bundled license text, Settings ▸ Extraction, and
     /// the source comments of the resulting package (unrarshim.h — "included … in source
     /// code comments"). Compared word-for-word: the sources wrap lines (and prefix comment
     /// markers) differently, which the license allows; the words may not change.
@@ -109,7 +109,7 @@ struct AcknowledgementsTests {
             in: #require(String(data: bundled("UnRAR"), encoding: .utf8)),
             label: "UnRAR.txt")
         let fromSettings = try paragraph(
-            in: SettingsView.unrarAcknowledgement, label: "Settings ▸ Unrar text")
+            in: SettingsView.unrarAcknowledgement, label: "Settings ▸ Extraction text")
         let shimHeader = Self.repoRoot.appendingPathComponent(
             "Packages/PARKit/Sources/CUnrar/include/unrarshim.h")
         let fromShim = try paragraph(
