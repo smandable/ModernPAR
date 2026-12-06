@@ -8,6 +8,8 @@ import Testing
 /// names the failure it pins. (See Fixtures/rar/README.md for the fixture recipes.)
 struct ReviewRegressionTests {
 
+    private let trash = ScratchTrash()
+
     static let fixtureDir = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .appendingPathComponent("Fixtures/rar")
@@ -33,7 +35,7 @@ struct ReviewRegressionTests {
             folderBookmark: try? ScopedAccess.bookmark(for: folder),
             anchorBookmark: try ScopedAccess.bookmark(
                 for: folder.appendingPathComponent(anchor)))
-        let stream = RARExtractor().extract(
+        let stream = RARExtractor(trash: trash.trash).extract(
             route, options: ExtractOptions(),
             password: CountingPasswordProvider(password),
             conflicts: AutoConflictResolver(conflicts))

@@ -52,7 +52,8 @@ enum LibArchiveEngine {
         _ archive: SessionRoute,
         options: ExtractOptions,
         password: any PasswordProvider,
-        conflicts: any ConflictResolver
+        conflicts: any ConflictResolver,
+        trash: ExtractTrash
     ) -> AsyncStream<EngineEvent> {
         AsyncStream { continuation in
             let token = ExtractCancelToken(gate: options.commitGate)
@@ -62,7 +63,8 @@ enum LibArchiveEngine {
                 defer { EngineDrainRegistry.shared.leave() }
                 execute(
                     format: format, route: archive, options: options, password: password,
-                    conflicts: conflicts, token: token, continuation: continuation)
+                    conflicts: conflicts, trash: trash, token: token,
+                    continuation: continuation)
                 continuation.finish()
             }
         }
@@ -104,6 +106,7 @@ enum LibArchiveEngine {
         options: ExtractOptions,
         password: any PasswordProvider,
         conflicts: any ConflictResolver,
+        trash: ExtractTrash,
         token: ExtractCancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) {
@@ -301,6 +304,7 @@ enum LibArchiveEngine {
                 staging: staging, destFolder: destFolder, fallbackName: archiveBase,
                 isReservedTarget: { reserved.contains($0.standardizedFileURL.path.lowercased()) },
                 conflicts: ConflictBroker(resolver: conflicts, token: token),
+                trash: trash,
                 commit: { token.commit() },
                 continuation: continuation)
             {

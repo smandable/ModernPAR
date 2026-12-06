@@ -17,7 +17,12 @@ import ModernPARCore
 ///     Staging means a cancelled or failed run never leaves half-written output mixed into the
 ///     user's folder, and "keep both" is a simple rename.
 public final class RARExtractor: ArchiveExtractor, Sendable {
-    public init() {}
+    private let trash: ExtractTrash
+
+    /// `trash` moves replaced output and disposed volumes to the Trash (tests pass their own).
+    public init(trash: ExtractTrash = .system) {
+        self.trash = trash
+    }
 
     /// All RAR runs serialize here — see the type comment.
     private static let queue = DispatchQueue(
@@ -29,7 +34,8 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         password: any PasswordProvider,
         conflicts: any ConflictResolver
     ) -> AsyncStream<EngineEvent> {
-        AsyncStream { continuation in
+        let trash = trash
+        return AsyncStream { continuation in
             let token = ExtractCancelToken(gate: options.commitGate)
             continuation.onTermination = { _ in token.cancel() }
             Self.queue.async {
@@ -39,7 +45,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 defer { EngineDrainRegistry.shared.leave() }
                 Self.execute(
                     route: archive, options: options, password: password,
-                    conflicts: conflicts,
+                    conflicts: conflicts, trash: trash,
                     token: token, continuation: continuation)
                 continuation.finish()
             }
@@ -53,6 +59,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         options: ExtractOptions,
         password: any PasswordProvider,
         conflicts: any ConflictResolver,
+        trash: ExtractTrash,
         token: ExtractCancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) {
@@ -237,6 +244,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 staging: staging, destFolder: destFolder, fallbackName: archiveBase,
                 isReservedTarget: { RARVolumes.belongsToSet($0, firstVolume: firstVolume) },
                 conflicts: ConflictBroker(resolver: conflicts, token: token),
+                trash: trash,
                 commit: { token.commit() },
                 continuation: continuation)
             {
@@ -263,7 +271,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                         disposeSegments(
                             options.segmentDisposal, firstVolume: firstVolume,
                             visitedVolumes: bridge.visitedVolumes, placedOutput: url,
-                            continuation: continuation)
+                            trash: trash, continuation: continuation)
                     } else if options.segmentDisposal != .leave {
                         continuation.yield(
                             .logLine(
@@ -298,7 +306,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                         disposeSegments(
                             options.segmentDisposal, firstVolume: firstVolume,
                             visitedVolumes: bridge.visitedVolumes, placedOutput: nil,
-                            continuation: continuation)
+                            trash: trash, continuation: continuation)
                     } else if options.segmentDisposal != .leave {
                         continuation.yield(
                             .logLine(
@@ -344,6 +352,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         firstVolume: URL,
         visitedVolumes: [String],
         placedOutput: URL?,
+        trash: ExtractTrash,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) {
         guard disposal != .leave else { return }
@@ -370,7 +379,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 case .leave:
                     return
                 case .moveToTrash:
-                    try manager.trashItem(at: url, resultingItemURL: nil)
+                    try trash(url)
                 case .deletePermanently:
                     try manager.removeItem(at: url)
                 }

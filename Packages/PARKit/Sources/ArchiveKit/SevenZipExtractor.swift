@@ -6,7 +6,12 @@ import ModernPARCore
 /// files and `name.7z.001` splits. Encrypted 7z archives are refused up front: libarchive
 /// cannot decrypt them. (v1.3)
 public final class SevenZipExtractor: ArchiveExtractor, Sendable {
-    public init() {}
+    private let trash: ExtractTrash
+
+    /// `trash` moves an output that Overwrite replaces to the Trash (tests pass their own).
+    public init(trash: ExtractTrash = .system) {
+        self.trash = trash
+    }
 
     private static let queue = DispatchQueue(
         label: "org.modernpar.7z-engine", qos: .userInitiated)
@@ -19,7 +24,7 @@ public final class SevenZipExtractor: ArchiveExtractor, Sendable {
     ) -> AsyncStream<EngineEvent> {
         LibArchiveEngine.extract(
             format: .sevenZip, on: Self.queue, archive, options: options, password: password,
-            conflicts: conflicts)
+            conflicts: conflicts, trash: trash)
     }
 }
 

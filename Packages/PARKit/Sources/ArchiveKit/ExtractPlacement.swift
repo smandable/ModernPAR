@@ -2,6 +2,27 @@ import Foundation
 import ModernPARCore
 import os
 
+/// How an extractor moves something to the Trash: an existing output that Overwrite
+/// replaces, and RAR volumes disposed of after a full extraction. The app uses `.system`;
+/// tests pass one that moves into a temporary folder, so a test run never fills the real
+/// Trash.
+public struct ExtractTrash: Sendable {
+    private let move: @Sendable (URL) throws -> Void
+
+    public init(_ move: @escaping @Sendable (URL) throws -> Void) {
+        self.move = move
+    }
+
+    /// The user's Trash, through `FileManager.trashItem`.
+    public static let system = ExtractTrash { url in
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+    }
+
+    func callAsFunction(_ url: URL) throws {
+        try move(url)
+    }
+}
+
 /// Staging + placement machinery shared by every extractor (RAR, zip): output is extracted
 /// into a fresh hidden staging folder inside the destination, then moved into place — a
 /// single top-level item lands directly (no enclosing folder); multiple items land in a
@@ -85,6 +106,7 @@ public enum ExtractPlacement {
         fallbackName: String,
         isReservedTarget: (URL) -> Bool,
         conflicts: ConflictBroker,
+        trash: ExtractTrash,
         commit: () -> Bool,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) -> Placement {
@@ -140,7 +162,7 @@ public enum ExtractPlacement {
 
         if replacesExisting {
             do {
-                try trashOrRemove(target)
+                try trashOrRemove(target, trash: trash)
             } catch {
                 return .failed(
                     "Could not replace \(target.lastPathComponent): \(error.localizedDescription)")
@@ -159,9 +181,9 @@ public enum ExtractPlacement {
 
     /// Prefer the Trash (recoverable) for "overwrite"; fall back to deletion where the Trash
     /// is unavailable (some network volumes).
-    private static func trashOrRemove(_ url: URL) throws {
+    private static func trashOrRemove(_ url: URL, trash: ExtractTrash) throws {
         do {
-            try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+            try trash(url)
         } catch {
             try FileManager.default.removeItem(at: url)
         }

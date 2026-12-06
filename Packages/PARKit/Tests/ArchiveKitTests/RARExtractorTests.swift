@@ -10,6 +10,8 @@ import Testing
 /// from the rarfile corpus (see Fixtures/rar/README.md); the password everywhere is "password".
 struct RARExtractorTests {
 
+    private let trash = ScratchTrash()
+
     static let fixtureDir = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .appendingPathComponent("Fixtures/rar")
@@ -56,7 +58,7 @@ struct RARExtractorTests {
         } else {
             folder = try stage(staged ?? [archive])
         }
-        let extractor = RARExtractor()
+        let extractor = RARExtractor(trash: trash.trash)
         let events = await collect(
             extractor.extract(
                 try route(anchor: folder.appendingPathComponent(archive), folder: folder),
@@ -459,6 +461,7 @@ struct RARExtractorTests {
         #expect(samePath(placed(second), folder.appendingPathComponent("rar5-crc")))
         #expect(
             contents(of: folder.appendingPathComponent("rar5-crc")) == ["stest1.txt", "stest2.txt"])
+        #expect(trash.trashedNames == ["rar5-crc"], "the replaced output goes to the Trash")
     }
 
     @Test func cancelConflictPolicyLeavesTheExistingOutputUntouched() async throws {
