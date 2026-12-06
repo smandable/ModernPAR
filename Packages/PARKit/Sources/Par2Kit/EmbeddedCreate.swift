@@ -10,9 +10,15 @@ extension EmbeddedEngine: Par2Creator {
     public func create(_ request: CreateRequest) -> AsyncStream<EngineEvent> {
         let limit = threadLimit
         let observer = shimCallObserver
+        let lineObserver = createLineObserver
         return AsyncStream { continuation in
             let token = CancelToken()
             continuation.onTermination = { _ in token.cancel() }
+            var onLine: (@Sendable (String) -> Void)? = nil
+            if let lineObserver {
+                onLine = { line in lineObserver(line, token) }
+            }
+            let seeLine = onLine
             EngineRunSupport.serialQueue.async {
                 EngineDrainRegistry.shared.enter()
                 defer { EngineDrainRegistry.shared.leave() }
@@ -20,7 +26,8 @@ extension EmbeddedEngine: Par2Creator {
                 Self.runCreate(
                     request: request, threads: limit.threadCount, observer: observer,
                     token: token,
-                    continuation: continuation)
+                    continuation: continuation,
+                    onLine: seeLine)
                 continuation.finish()
             }
         }
@@ -31,7 +38,8 @@ extension EmbeddedEngine: Par2Creator {
         threads: UInt32,
         observer: (@Sendable (ShimCall) -> Void)?,
         token: CancelToken,
-        continuation: AsyncStream<EngineEvent>.Continuation
+        continuation: AsyncStream<EngineEvent>.Continuation,
+        onLine: (@Sendable (String) -> Void)?
     ) {
         // Hold the folder grant for the whole run — the recovery files are written into it.
         var stops: [URL] = []
@@ -123,7 +131,7 @@ extension EmbeddedEngine: Par2Creator {
         let preexisting = existingOutputNames(for: request)
 
         EngineRunSupport.noteThreadLimit(threads, run: .create, continuation: continuation)
-        let bridge = CreateBridge(continuation: continuation)
+        let bridge = CreateBridge(continuation: continuation, onLine: onLine)
         observer?(ShimCall(operation: .create, threads: threads))
         let result = shimCreate(
             request: request, files: files, blockSize: blockSize,
@@ -132,7 +140,14 @@ extension EmbeddedEngine: Par2Creator {
             recoveryFiles: UInt32(fileCount ?? 0), threads: threads,
             token: token, bridge: bridge)
 
-        if result == PAR2SHIM_CANCELLED || token.isCancelled {
+        // The engine prints "Done" only once every recovery file is written and closed. Its
+        // last cancel points come after that (that line itself, and the shim's final flush),
+        // so a Cancel pressed while it wrote the last packets comes back as a cancel over a
+        // complete set. Past that point Cancel undoes nothing, as with a late Cancel in
+        // extraction: the set is kept and reported as created.
+        let complete =
+            result == PAR2SHIM_SUCCESS || (result == PAR2SHIM_CANCELLED && bridge.sawDone)
+        if !complete && (result == PAR2SHIM_CANCELLED || token.isCancelled) {
             // par2create writes the index + recovery volumes progressively and does NOT unlink
             // them when its should_cancel poll throws — a cancelled create would otherwise
             // litter the user's folder with a partial set. Reclaim them under the held scope.
@@ -140,7 +155,7 @@ extension EmbeddedEngine: Par2Creator {
             continuation.yield(.finished(.failure(.cancelled)))
             return
         }
-        guard result == PAR2SHIM_SUCCESS else {
+        guard complete else {
             cleanupPartialOutput(request: request, keeping: preexisting)
             continuation.yield(.docStatusChanged(.createFailed))
             continuation.yield(.overallProgress(fraction: 1))
@@ -281,15 +296,34 @@ extension EmbeddedEngine: Par2Creator {
 final class CreateBridge: @unchecked Sendable {
     private let lock = NSLock()
     private let continuation: AsyncStream<EngineEvent>.Continuation
+    private let onLine: (@Sendable (String) -> Void)?
     private var lastPermille = -1
+    private var done = false
 
-    init(continuation: AsyncStream<EngineEvent>.Continuation) {
+    init(
+        continuation: AsyncStream<EngineEvent>.Continuation,
+        onLine: (@Sendable (String) -> Void)? = nil
+    ) {
         self.continuation = continuation
+        self.onLine = onLine
+    }
+
+    /// The engine said "Done": it prints that only after writing and closing every file.
+    var sawDone: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return done
     }
 
     func handle(_ line: String, isError: Bool) {
         let trimmed = line.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
+        if !isError, trimmed == "Done" {
+            lock.lock()
+            done = true
+            lock.unlock()
+        }
+        defer { onLine?(trimmed) }
         if let fraction = Self.processingFraction(trimmed) {
             // Yield inside the lock so the lastPermille update and the emit are atomic — keeps
             // progress monotonic if the engine ever reports it from more than one thread.

@@ -409,6 +409,67 @@ struct EmbeddedCreateTests {
         }
     }
 
+    /// Creates a set over two files, pressing Cancel as the engine prints `cancelOn`.
+    private func createCancelled(at cancelOn: String) async throws -> (
+        dir: URL, parFile: URL, events: [EngineEvent]
+    ) {
+        let (dir, urls) = try makeFolder([("alpha.bin", 2 << 20), ("beta.bin", 1 << 20)])
+        let parFile = dir.appendingPathComponent("late.par2")
+        let engine = EmbeddedEngine(
+            repairsAutomatically: true, threadLimit: EngineThreadLimit(threadCount: 0),
+            shimCallObserver: nil,
+            createLineObserver: { line, token in if line == cancelOn { token.cancel() } })
+        let events = await collect(
+            engine.create(
+                try request(
+                    parFile: parFile, files: urls,
+                    options: CreateOptions(redundancyPercent: 10))))
+        return (dir, parFile, events)
+    }
+
+    @Test func aCancelWhileTheLastPacketsAreWrittenKeepsTheFinishedSet() async throws {
+        // Cancel is pressed after the engine's last check before it writes the verification
+        // packets; it is noticed only when the engine says "Done", with every file written
+        // and closed. The set is complete: it is kept and reported as created.
+        let run = try await createCancelled(at: "Writing verification packets")
+        defer { try? FileManager.default.removeItem(at: run.dir) }
+
+        #expect(logLines(run.events).contains("Done"))
+        guard case .success = finalResult(run.events) else {
+            Issue.record("expected success, got \(String(describing: finalResult(run.events)))")
+            return
+        }
+        #expect(
+            run.events.contains {
+                if case .docStatusChanged(.createdSuccessfully) = $0 { true } else { false }
+            })
+        #expect(placed(run.events) == run.parFile)
+        let route = SessionRoute(
+            mode: .verifyRepair,
+            folderBookmark: try? ScopedAccess.bookmark(for: run.dir),
+            anchorBookmark: try ScopedAccess.bookmark(for: run.parFile))
+        let verify = await collect(EmbeddedEngine().run(route))
+        #expect(
+            verify.contains {
+                if case .docStatusChanged(.allFilesOK) = $0 { true } else { false }
+            })
+    }
+
+    @Test func aCancelBeforeTheLastPacketsAreWrittenRemovesThePartialSet() async throws {
+        // Cancel is noticed as the engine starts writing the verification packets: the set is
+        // not finished, so nothing of it stays.
+        let run = try await createCancelled(at: "Writing recovery packets")
+        defer { try? FileManager.default.removeItem(at: run.dir) }
+
+        #expect(!logLines(run.events).contains("Done"))
+        guard case .failure(.cancelled) = finalResult(run.events) else {
+            Issue.record("expected cancelled, got \(String(describing: finalResult(run.events)))")
+            return
+        }
+        let left = try FileManager.default.contentsOfDirectory(atPath: run.dir.path)
+        #expect(left.sorted() == ["alpha.bin", "beta.bin"])
+    }
+
     // Finding (LOW): par2create does NOT unlink its partial output on cancel, so the create
     // path cleans it up. Drive that cleanup deterministically over a synthetic partial set.
     @Test func cleanupRemovesPartialOutputButNotSources() throws {
