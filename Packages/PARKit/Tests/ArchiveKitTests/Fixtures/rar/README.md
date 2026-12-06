@@ -123,6 +123,11 @@ each one as a check.
   `copy` and a symlink `soft`, each with the stored target `x`, an overlong
   NUL (`C0 80`), `/../y`: UnRAR reads the NUL into the target and goes on to
   `y`, while its library hands over only `x`. None of the three may be made.
+- `link-through-top.rar` — one top-level folder `d`: `d/x`, symlinks
+  `d/sub/l` → `../../d/x` and `d/m` → `../d/x`, which climb to the top of the
+  output and come back down into `d`, and `d/sub/ok` → `../x`. Placed as
+  `d 2` beside a user's own `d`, the first two would lead into the user's
+  folder; only `ok` may be made.
 - `combining-slash.rar` — `t.txt`, then `d/<U+0301>x`, `d/./<U+0301>x` (one
   place on disk) and a symlink `d/<U+0301>l` → `t.txt`: a `/` followed by a
   combining mark still divides the name, so the twins are kept apart and the

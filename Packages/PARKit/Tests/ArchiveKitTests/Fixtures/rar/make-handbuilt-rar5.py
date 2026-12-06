@@ -310,6 +310,15 @@ FIXTURES = {
         link_entry("soft", b"x\xc0\x80/../y"),
         file_entry("after.txt", "after\n"),
     ],
+    # One top-level folder `d`, with symlinks that climb to the top of the
+    # output and come back down into `d` (placed as "d 2" beside a user's own
+    # `d`, they would lead into the user's folder), and one that stays in `d`.
+    "link-through-top.rar": [
+        file_entry("d/x", "inner\n"),
+        link_entry("d/sub/l", "../../d/x"),
+        link_entry("d/m", "../d/x"),
+        link_entry("d/sub/ok", "../x"),
+    ],
     "combining-slash.rar": [
         file_entry("t.txt", "top\n"),
         file_entry("d/\u0301x", "first\n"),

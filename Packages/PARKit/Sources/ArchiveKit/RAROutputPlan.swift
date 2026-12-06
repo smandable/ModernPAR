@@ -22,7 +22,9 @@ import ModernPARCore
 /// other flags its header carries, and nothing is ever planned beneath a link's name: an entry
 /// whose path leads through a link is withheld. A link is made only when its target, read the
 /// way UnRAR reads it for that kind of link, leads one part at a time through planned folders
-/// (no link on the way, never above the top) to an entry whose full archive name it gives
+/// (no link on the way, never above the top, never up to it and back down into the link's
+/// own top-level item) to an entry
+/// whose full archive name it gives
 /// byte for byte — or, for a symlink, to a folder the archive names with that one spelling.
 /// Anything else (a target that reaches nothing, another twin, a renamed folder, or outside)
 /// is withheld. A symlink whose target the header does not give (RAR 1.5–4.x keeps it in its
@@ -64,6 +66,7 @@ enum RAROutputPlan {
         fileprivate func walk(_ text: String, from start: Chain) -> Reach {
             var original = start.original
             var output = start.output
+            var atTop = false
             let parts = PathText.parts(text).filter { $0 != "." }
             if parts.isEmpty { return folderReach(original, output) }
             for (position, part) in parts.enumerated() {
@@ -73,11 +76,26 @@ enum RAROutputPlan {
                     original.removeLast()
                     output.removeLast()
                     if isLast { return folderReach(original, output) }
+                    atTop = original.isEmpty
                     continue
                 }
                 let name = original + [part]
                 guard let slot = slots[key((output + [part]).joined(separator: "/"))]
                 else { return .nothing }
+                if atTop {
+                    atTop = false
+                    // Back at the top, the target names a top-level item by its archive name.
+                    // Coming down into the link's own item, that name may not be the one the
+                    // item is placed under: an output that is that one item goes into the
+                    // destination as it is, as "d 2" beside the user's own `d`, say. Another
+                    // top-level item is fine: both are then in the output, which is placed
+                    // as one folder holding them, so they keep their names.
+                    if case .folder(let path, _) = slot, let own = start.output.first,
+                        key(path) == key(own)
+                    {
+                        return .throughTop
+                    }
+                }
                 switch slot {
                 case .entry(let index, let entryName, let isLink):
                     if isLink { return .throughLink }
@@ -118,6 +136,9 @@ enum RAROutputPlan {
         case throughLink
         /// Above the top, or the top itself, or the top of the disk.
         case outside
+        /// Up to the top and down again into the link's own top-level item, whose archive
+        /// name the placed output may not keep.
+        case throughTop
         /// An item that holds another name there (a twin, a renamed folder, a folder named
         /// in more than one spelling).
         case anotherName
@@ -378,6 +399,7 @@ enum RAROutputPlan {
         case .nothing: return "a link whose target is not an entry of this archive"
         case .throughLink: return "a link whose target leads through another link"
         case .outside: return "a link whose target is outside the destination"
+        case .throughTop: return "a link whose target leads through the top of the output"
         }
     }
 

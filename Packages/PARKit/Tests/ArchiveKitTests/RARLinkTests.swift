@@ -16,7 +16,8 @@ struct RARLinkTests {
         .appendingPathComponent("Fixtures/rar")
 
     private func extract(
-        _ archive: String, prepare: (URL) throws -> Void = { _ in }
+        _ archive: String, conflicts: ConflictPolicy = .cancel,
+        prepare: (URL) throws -> Void = { _ in }
     ) async throws -> (events: [EngineEvent], folder: URL) {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("rar-links-\(UUID().uuidString)")
@@ -31,7 +32,7 @@ struct RARLinkTests {
             anchorBookmark: try ScopedAccess.bookmark(for: anchor))
         let stream = RARExtractor(trash: .unavailable, nameRules: { _ in .caseBlind }).extract(
             route, options: ExtractOptions(segmentDisposal: .deletePermanently),
-            password: CountingPasswordProvider(nil), conflicts: AutoConflictResolver(.cancel))
+            password: CountingPasswordProvider(nil), conflicts: AutoConflictResolver(conflicts))
         var events: [EngineEvent] = []
         for await event in stream { events.append(event) }
         return (events, folder)
@@ -280,6 +281,42 @@ struct RARLinkTests {
                 "\(lines)")
         }
         #expect(rowStatuses(events) == [.ok, .ok, .notInSet, .notInSet, .notInSet, .ok])
+    }
+
+    /// A symlink whose target climbs to the top of the output and comes back down names the
+    /// top-level item by its archive name, which the output may not keep: placed as "d 2"
+    /// beside the user's own `d`, it would lead into the user's folder. Such a link is not
+    /// made; one that stays inside its top-level item is.
+    @Test func aSymlinkThroughTheTopOfTheOutputIsNotMade() async throws {
+        let (events, folder) = try await extract("link-through-top.rar", conflicts: .keepBoth) {
+            folder in
+            let own = folder.appendingPathComponent("d")
+            try FileManager.default.createDirectory(at: own, withIntermediateDirectories: true)
+            try "mine\n".write(
+                to: own.appendingPathComponent("x"), atomically: false, encoding: .utf8)
+        }
+        defer { try? FileManager.default.removeItem(at: folder) }
+        guard case .finished(.success(let summary)) = events.last else {
+            Issue.record("did not succeed: \(events.suffix(3))")
+            return
+        }
+        #expect(!summary.payloadFullyDelivered)
+        let out = folder.appendingPathComponent("d 2")
+        #expect(
+            try String(contentsOf: out.appendingPathComponent("x"), encoding: .utf8) == "inner\n")
+        #expect(linkTarget(out.appendingPathComponent("sub/ok")) == "../x")
+        #expect(linkTarget(out.appendingPathComponent("sub/l")) == nil)
+        #expect(linkTarget(out.appendingPathComponent("m")) == nil)
+        let lines = logLines(events)
+        for name in ["d/sub/l", "d/m"] {
+            #expect(
+                lines.contains(
+                    "Skipped \"\(name)\" (a link whose target leads through the top of the output)."
+                ), "\(lines)")
+        }
+        #expect(
+            try String(contentsOf: folder.appendingPathComponent("d/x"), encoding: .utf8)
+                == "mine\n")
     }
 
     /// The same inside the output: an entry beneath a link marked as a folder never lands on
@@ -553,6 +590,14 @@ struct RARLinkTests {
         func dirLink(_ path: String, _ target: String) -> RAROutputPlan.Entry {
             .init(path: path, isDirectory: true, link: .init(.symlink, target: target))
         }
+        // Up to the top and back down into the link's own top-level item: withheld, since
+        // that item may be placed under another name. Into another top-level item: made.
+        #expect(withheld([file("d/x"), link("d/sub/l", .symlink, "../../d/x")]) == [1])
+        #expect(withheld([file("d/x"), link("d/sub/l", .symlink, "../../D/x")]) == [1])
+        #expect(withheld([file("d/x"), link("d/l", .symlink, "../d/sub/../x")]) == [1])
+        #expect(withheld([file("d/x"), link("d/sub/l", .symlink, "../x")]).isEmpty)
+        #expect(withheld([file("e/x"), link("d/l", .symlink, "../e/x")]).isEmpty)
+        #expect(withheld([file("e/x"), link("d/l", .symlink, "../e/../d/l2"), file("d/l2")]) == [1])
         // A symlink resolves from its own folder, through folders by name.
         #expect(withheld([file("d/a"), file("d/A"), link("d/s", .symlink, "A")]) == [2])
         #expect(withheld([file("d/a"), file("d/A"), link("d/s", .symlink, "a")]).isEmpty)
