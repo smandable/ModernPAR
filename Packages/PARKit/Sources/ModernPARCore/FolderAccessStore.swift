@@ -51,10 +51,21 @@ public final class OpenFilesRouter {
         /// Files to stage in a PAR2 create window ("Create PAR2 Set" service). One delivery
         /// is one selection.
         public let create: ([URL]) -> Void
+        /// Opens a planned folder open (`FolderOpenSequencer`) through this window: its
+        /// plain items, its sets (asking first when the plan says to), and — on the last
+        /// turn of a burst that opened sets — closes the window if it is still pristine.
+        /// Returns whether the plan's sets were opened.
+        public let openPlan: (FolderOpenPlan, FolderOpenSequencer.Turn) -> Bool
 
-        public init(open: @escaping ([URL]) -> Void, create: @escaping ([URL]) -> Void) {
+        public init(
+            open: @escaping ([URL]) -> Void, create: @escaping ([URL]) -> Void,
+            openPlan: @escaping (FolderOpenPlan, FolderOpenSequencer.Turn) -> Bool = { _, _ in
+                false
+            }
+        ) {
             self.open = open
             self.create = create
+            self.openPlan = openPlan
         }
     }
 
@@ -66,6 +77,7 @@ public final class OpenFilesRouter {
     private var live: [(token: Token, claimant: Claimant)] = []
     private var pendingOpens: [URL] = []
     private var pendingCreates: [[URL]] = []
+    private var claimantWaiters: [CheckedContinuation<Void, Never>] = []
 
     public init() {}
 
@@ -76,6 +88,9 @@ public final class OpenFilesRouter {
     public func register(_ claimant: Claimant) -> Token {
         let token = Token()
         live.append((token, claimant))
+        let waiters = claimantWaiters
+        claimantWaiters = []
+        for waiter in waiters { waiter.resume() }
         if !pendingOpens.isEmpty {
             let urls = pendingOpens
             pendingOpens = []
@@ -85,6 +100,16 @@ public final class OpenFilesRouter {
         pendingCreates = []
         for urls in creates { claimant.create(urls) }
         return token
+    }
+
+    /// The window that receives requests now — read when the work is applied, not when it
+    /// was asked for, so a window that closed in between is never used. With none live,
+    /// waits for the next window to register.
+    public func currentClaimant() async -> Claimant {
+        while true {
+            if let current = live.last?.claimant { return current }
+            await withCheckedContinuation { claimantWaiters.append($0) }
+        }
     }
 
     /// Removes exactly this registration (a no-op if it is already gone); the previously
