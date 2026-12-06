@@ -215,7 +215,6 @@ extension ParSet {
                         FileEntry(
                             id: id.uuid,
                             name: "Unknown file ⟨\(String(id.description.prefix(8)))…⟩",
-                            sizeBytes: 0,
                             status: .possibleError))
                 }
             }

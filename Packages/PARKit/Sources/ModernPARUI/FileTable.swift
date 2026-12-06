@@ -204,9 +204,10 @@ public struct FileTable: View {
         .customizationID("name")
 
         TableColumn("Size", sortUsing: FileEntryComparator(.size, kind: kind)) { row in
-            Text(row.sizeBytes.formatted(.byteCount(style: .file)))
+            Text(row.sizeText)
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
+                .accessibilityLabel(row.sizeIsKnown ? row.sizeText : "Size not known")
         }
         // Narrow, with a maximum, so the window's width goes to Name.
         .width(min: 70, ideal: 80, max: 120)

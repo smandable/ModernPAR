@@ -8,7 +8,11 @@ import Foundation
 public struct FileEntry: Identifiable, Equatable, Sendable {
     public let id: UUID
     public var name: String
+    /// 0 when the size is not known; `sizeIsKnown` tells that apart from an empty file.
     public var sizeBytes: UInt64
+    /// False for a row whose size nobody has seen: a checksum list's entry before the check
+    /// looks it up, or one the check could not find. The Size column shows a dash for it.
+    public var sizeIsKnown: Bool
     public var status: FileStatus
     /// Recovery blocks still needed to repair this file (the "Blocks needed" column). Set from
     /// the engine's verify verdict for damaged/missing files; 0 means none — every other
@@ -23,14 +27,15 @@ public struct FileEntry: Identifiable, Equatable, Sendable {
     public init(
         id: UUID = UUID(),
         name: String,
-        sizeBytes: UInt64 = 0,
+        sizeBytes: UInt64? = nil,
         status: FileStatus = .pending,
         blocksNeeded: Int = 0,
         diskName: String? = nil
     ) {
         self.id = id
         self.name = name
-        self.sizeBytes = sizeBytes
+        self.sizeBytes = sizeBytes ?? 0
+        self.sizeIsKnown = sizeBytes != nil
         self.status = status
         self.blocksNeeded = blocksNeeded
         self.diskName = diskName
@@ -38,4 +43,10 @@ public struct FileEntry: Identifiable, Equatable, Sendable {
 
     /// The name of the file this row stands for in the set's folder.
     public var nameOnDisk: String { diskName ?? name }
+
+    /// The Size column's text: the size, or a dash when it is not known (an empty file
+    /// still shows its size).
+    public var sizeText: String {
+        sizeIsKnown ? sizeBytes.formatted(.byteCount(style: .file)) : "—"
+    }
 }
