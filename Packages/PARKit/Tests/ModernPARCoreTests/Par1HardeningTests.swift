@@ -558,24 +558,71 @@ struct Par1HardeningTests {
         #expect(try Data(contentsOf: urls[23]) == Data([23, 0x01]))
     }
 
-    /// When no choice can work the search ends in "cannot restore" rather than grinding
-    /// through every combination. 7³ = 24³ in this field, so any two volumes whose numbers
-    /// differ by a multiple of 3 give two proportional rows for files 7 and 24: with 85 such
-    /// volumes (3,570 pairs) none solves, and the search stops at its cap.
-    @Test func anUnsolvableChoiceEndsTheBoundedSearch() {
+    /// Missing files 7 and 24 with volumes all ≡ 1 (mod 3): 7³ = 24³ in GF(2⁸), so every pair
+    /// of these volumes is singular for them. Volume 2 pairs with any of them.
+    static let singularVolumes = Array(stride(from: 1, through: 253, by: 3))
+
+    /// The search for a solvable volume choice stops at its bound, and says so: the only
+    /// solvable pair here is the 85th choice in order.
+    @Test func theVolumeSearchStopsAtItsBound() {
         let missing = [7, 24]
+        let volumes = Self.singularVolumes + [2]
+        #expect(volumes.count == 86)
+        #expect(
+            Par1RS.solvableVolumes(missing: missing, available: volumes, maxChoices: 84)
+                == .stoppedAtCap(tried: 84))
+        #expect(
+            Par1RS.solvableVolumes(missing: missing, available: volumes, maxChoices: 85)
+                == .found([1, 2]))
+        // All 3,570 pairs of the singular volumes, tried to the end.
+        #expect(
+            Par1RS.solvableVolumes(
+                missing: missing, available: Self.singularVolumes, maxChoices: 10_000)
+                == .exhausted(tried: 3570))
+        // The default bound stops well short of that.
+        #expect(
+            Par1RS.solvableVolumes(missing: missing, available: Self.singularVolumes)
+                == .stoppedAtCap(tried: Par1RS.maxVolumeChoices))
+        // The decoder agrees.
         let intact = (1...24).filter { !missing.contains($0) }
-        let volumes = Array(stride(from: 1, through: 253, by: 3))
-        #expect(volumes.count == 85)
+        var search: Par1RS.VolumeSearch?
         #expect(
             Par1RS.Decoder(
-                missing: missing, intact: intact, availableVolumes: volumes, fileCount: 24)
-                == nil)
-        // One volume from another residue class makes it solvable again.
+                missing: missing, intact: intact, availableVolumes: volumes, fileCount: 24,
+                maxChoices: 84, search: &search) == nil)
+        #expect(search == .stoppedAtCap(tried: 84))
         #expect(
             Par1RS.Decoder(
-                missing: missing, intact: intact, availableVolumes: volumes + [2], fileCount: 24)
-                != nil)
+                missing: missing, intact: intact, availableVolumes: volumes, fileCount: 24,
+                maxChoices: 85, search: &search) != nil)
+        #expect(search == .found([1, 2]))
+    }
+
+    /// A run whose search stopped at its bound says how many combinations it tried, rather
+    /// than calling the damage unsolvable.
+    @Test func aRunWhoseVolumeSearchStoppedSaysSo() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // 24 two-byte files; numbers 7 and 24 are missing.
+        let files = (1...24).map { entry(String(format: "f%02d.bin", $0), Data([UInt8($0), 1])) }
+        for (index, file) in files.enumerated() where ![6, 23].contains(index) {
+            try Data([UInt8(index + 1), 1]).write(to: folder.appendingPathComponent(file.name))
+        }
+        try Par1Builder.archive(files: files).write(to: folder.appendingPathComponent("set.par"))
+        for volume in Self.singularVolumes {
+            try Par1Builder.archive(files: files, volumeNumber: UInt64(volume), comment: "x")
+                .write(
+                    to: folder.appendingPathComponent(
+                        String(format: "set.v%03d.p%02d", volume, volume % 100)))
+        }
+
+        let events = try await run(anchor: "set.par", in: folder, autoRepair: false)
+        #expect(finalStatus(events) == .cannotRestore)
+        #expect(
+            logs(events).contains {
+                $0.contains("tried \(Par1RS.maxVolumeChoices) combinations")
+                    && $0.contains("stopped there")
+            })
     }
 
     // MARK: - Logging and odd files

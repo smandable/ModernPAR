@@ -189,6 +189,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
 
         let recoverable: Bool
         var decoder: Par1RS.Decoder?
+        var search: Par1RS.VolumeSearch?
         if badInSet.isEmpty {
             recoverable = true
         } else if !set.namesTrusted {
@@ -208,7 +209,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
             decoder = Par1RS.Decoder(
                 missing: missingPositions, intact: intactPositions,
                 availableVolumes: set.volumes.map(\.number).sorted(),
-                fileCount: inSet.count)
+                fileCount: inSet.count, search: &search)
             recoverable = decoder != nil
         } else {
             recoverable = false
@@ -249,6 +250,13 @@ public final class Par1Engine: PAR2Engine, Sendable {
                 continuation.yield(
                     .logLine(
                         "Cannot restore: \(badInSet.count) file(s) need recovery but only \(set.volumes.count) parity volume(s) are available."
+                    ))
+            } else if case .stoppedAtCap(let tried) = search {
+                // Every choice tried was singular, and trying them all could take hours.
+                continuation.yield(.docStatusChanged(.cannotRestore))
+                continuation.yield(
+                    .logLine(
+                        "Cannot restore: ModernPAR tried \(tried) combinations of the parity volumes and none of them can rebuild these files (a PAR1 format limitation). It stopped there; an untried combination might work, but there are too many to try them all."
                     ))
             } else {
                 // Enough volumes, but the spec's Vandermonde submatrix is singular for this
