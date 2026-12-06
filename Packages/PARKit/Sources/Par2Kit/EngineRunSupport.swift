@@ -138,30 +138,39 @@ enum EngineRunSupport {
     /// and before opening, renaming or creating any of them (vendor patch 18), and this vets
     /// exactly those: the same containment checks, plus agreement with the roster's names,
     /// since rows painted from one set can't follow a run over another.
+    ///
+    /// `paths` are the engine's bytes (nil for a null pointer). A name that is not UTF-8 — old
+    /// Windows creators write the ANSI code page, so `caf\xE9.mkv` — is compared under the
+    /// native parser's own decoding (`engineName(decoding:)`), and is ALSO walked byte for byte
+    /// (`rawPathProblem`), because the decoded spelling is a different file on disk: a volume
+    /// that stores such a name (HFS+, FAT) keeps it as `caf%E9.mkv`, which no check on
+    /// "café.mkv" ever reaches.
     static func engineTargetProblem(
-        anchor: URL, basePath: String?, paths: [String?], expected: [String]
+        anchor: URL, basePath: [UInt8]?, paths: [[UInt8]?], expected: [String]
     ) -> String? {
         let anchorPath = anchor.path
         guard let slash = anchorPath.lastIndex(of: "/") else {
             return "the set's folder could not be worked out"
         }
-        let folder = String(anchorPath[...slash])
+        let folder = Array(anchorPath[...slash].utf8)
         guard basePath == folder else {
             return "the PAR2 engine resolved the set's folder differently from the app"
         }
         var names: [String] = []
+        var raw: [(relative: [UInt8], name: String)] = []
         for path in paths {
-            guard let path else {
-                return "this .par2 is unsafe: it names a file whose name is not valid UTF-8"
-            }
-            guard path.utf8.starts(with: folder.utf8) else {
+            guard let path, path.starts(with: folder) else {
                 return "this .par2 is unsafe: the PAR2 engine would use a file outside the "
                     + "set’s folder"
             }
-            names.append(String(decoding: path.utf8.dropFirst(folder.utf8.count), as: UTF8.self))
+            let relative = Array(path.dropFirst(folder.count))
+            let name = engineName(decoding: relative)
+            names.append(name)
+            if String(bytes: relative, encoding: .utf8) == nil { raw.append((relative, name)) }
         }
         if let problem = SetMemberPaths.containmentProblem(
             names: names, root: anchor.deletingLastPathComponent())
+            ?? rawPathProblem(raw, among: paths.compactMap { $0 }, folder: folder)
         {
             return problem
         }
@@ -170,6 +179,85 @@ enum EngineRunSupport {
                 + "belong to the set"
         }
         return nil
+    }
+
+    /// A target name the engine holds, as the native parser spells the same description name:
+    /// UTF-8, or else ISO Latin-1 (`Par2Parser.decodeFileDescription`). The engine's par2→local
+    /// translation only rewrites ASCII bytes, so decoding its path equals translating the
+    /// parser's decoded name.
+    static func engineName(decoding bytes: [UInt8]) -> String {
+        String(bytes: bytes, encoding: .utf8) ?? String(bytes: bytes, encoding: .isoLatin1)
+            ?? String(decoding: bytes, as: UTF8.self)
+    }
+
+    /// For target names that are not UTF-8, what the containment checks on their decoded
+    /// spelling cannot see, checked on the engine's own bytes with POSIX calls: a symbolic link
+    /// on the way to (or at) the path that leads out of the folder or dangles, and another
+    /// target that is the same file (`caf\xE9.mkv` and `caf%E9.mkv` are one name on HFS+).
+    /// On APFS such a path can't exist (EILSEQ), so this finds nothing there.
+    static func rawPathProblem(
+        _ raw: [(relative: [UInt8], name: String)], among paths: [[UInt8]], folder: [UInt8]
+    ) -> String? {
+        guard !raw.isEmpty else { return nil }
+        guard let rootReal = realPath(folder) else {
+            return "the set's folder could not be worked out"
+        }
+        for entry in raw {
+            let parts = entry.relative.split(separator: UInt8(ascii: "/"))
+            var walked = folder
+            for (index, part) in parts.enumerated() {
+                if index > 0 { walked.append(UInt8(ascii: "/")) }
+                walked.append(contentsOf: part)
+                guard let mode = lstatMode(walked) else { break }
+                guard mode & S_IFMT == S_IFLNK else { continue }
+                let isLast = index == parts.count - 1
+                guard let real = realPath(walked),
+                    isInside(real, rootReal, allowingRoot: !isLast)
+                else {
+                    return "this .par2 is unsafe: “\(entry.name)” leads through a symbolic "
+                        + "link out of the set’s folder"
+                }
+            }
+            guard let mine = fileIdentity(folder + entry.relative) else { continue }
+            for other in paths where other != folder + entry.relative {
+                if fileIdentity(other) == mine {
+                    return "this .par2 is unsafe: it names “\(entry.name)” and “"
+                        + engineName(decoding: Array(other.dropFirst(folder.count)))
+                        + "”, which are the same file on this disk"
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func withCPath<T>(_ path: [UInt8], _ body: (UnsafePointer<CChar>) -> T) -> T {
+        (path + [0]).withUnsafeBufferPointer { bytes in
+            bytes.baseAddress!.withMemoryRebound(to: CChar.self, capacity: bytes.count, body)
+        }
+    }
+
+    private static func lstatMode(_ path: [UInt8]) -> mode_t? {
+        var info = stat()
+        return withCPath(path) { lstat($0, &info) } == 0 ? info.st_mode : nil
+    }
+
+    private static func fileIdentity(_ path: [UInt8]) -> [UInt64]? {
+        var info = stat()
+        guard withCPath(path, { lstat($0, &info) }) == 0 else { return nil }
+        return [UInt64(bitPattern: Int64(info.st_dev)), info.st_ino]
+    }
+
+    private static func realPath(_ path: [UInt8]) -> [UInt8]? {
+        guard let resolved = withCPath(path, { realpath($0, nil) }) else { return nil }
+        defer { free(resolved) }
+        return Array(UnsafeRawBufferPointer(start: resolved, count: strlen(resolved)))
+    }
+
+    /// Byte-wise: `path` is `root` itself (when allowed) or below it.
+    private static func isInside(_ path: [UInt8], _ root: [UInt8], allowingRoot: Bool) -> Bool {
+        if path == root { return allowingRoot }
+        let prefix = root.last == UInt8(ascii: "/") ? root : root + [UInt8(ascii: "/")]
+        return path.starts(with: prefix)
     }
 
     /// Source blocks per recovery-set file. Non-recovery files are left out on purpose: no

@@ -360,15 +360,112 @@ struct EngineTargetVetTests {
     @Test func theVetRefusesPathsItCannotPlaceInTheSetsFolder() throws {
         let anchor = URL(fileURLWithPath: "/nonexistent-vet-root/set/set.par2")
         let base = "/nonexistent-vet-root/set/"
-        func problem(_ basePath: String?, _ paths: [String?], _ expected: [String]) -> String? {
+        func problem(_ basePath: String, _ paths: [String?], _ expected: [String]) -> String? {
             EngineRunSupport.engineTargetProblem(
-                anchor: anchor, basePath: basePath, paths: paths, expected: expected)
+                anchor: anchor, basePath: Array(basePath.utf8),
+                paths: paths.map { $0.map { Array($0.utf8) } }, expected: expected)
         }
         #expect(problem(base, [base + "a.bin", base + "s/b.bin"], ["s/b.bin", "a.bin"]) == nil)
         #expect(problem("/elsewhere/", ["/elsewhere/a.bin"], ["a.bin"]) != nil)
-        #expect(problem(base, [nil], ["a.bin"])?.contains("UTF-8") == true)
+        #expect(problem(base, [nil], ["a.bin"]) != nil)
         #expect(problem(base, ["/nonexistent-vet-root/a.bin"], ["a.bin"]) != nil)
         #expect(problem(base, [base + "a.bin"], ["b.bin"])?.contains("disagree") == true)
         #expect(problem(base, [base + "a.bin"], ["a.bin", "b.bin"])?.contains("disagree") == true)
     }
+
+    // MARK: - Names that are not UTF-8
+
+    /// The ANSI-code-page spelling of "café.mkv" that QuickPar-era creators write.
+    private let latin1Name: [UInt8] = Array("caf".utf8) + [0xE9] + Array(".mkv".utf8)
+
+    @Test func aMemberNamedInLatin1VerifiesAsItDidBefore() async throws {
+        // The set names `caf\xE9.mkv`; the file sits on disk as "café.mkv" (APFS can't store
+        // the raw byte). Before the vet: the engine reports its target missing (its raw name
+        // can't exist), the ASCII member verifies, and verify ends "Repair is possible." with
+        // one file still missing; the café row is left as it was painted. Nothing is unsafe in
+        // that, so the vet must not refuse it.
+        let dir = try scratch("latin1-member")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = dir.appendingPathComponent("a.bin")
+        let cafe = dir.appendingPathComponent("caf\u{E9}.mkv")
+        try random(40_000).write(to: a)
+        try random(30_000).write(to: cafe)
+        let par = dir.appendingPathComponent("set.par2")
+        try Par2Create.createSet(
+            parFile: par, files: [a, cafe], blockSize: 4096, recoveryBlockCount: 8)
+        try Par2Surgery.rewrite(folder: dir) { packet in
+            guard packet.type == Par2Surgery.fileDescType,
+                Par2Surgery.fileDesc(packet.body).name.hasPrefix("caf")
+            else { return [packet] }
+            return [
+                Par2Surgery.Packet(
+                    type: packet.type, body: renamed(packet.body, to: Data(latin1Name)))
+            ]
+        }
+        let set = try Par2Parser.loadSet(anchor: par)
+        let aID = try #require(set.descriptions.values.first { $0.asciiName == "a.bin" }).fileID
+        let cafeID = try #require(
+            set.descriptions.values.first { $0.asciiName == "caf\u{E9}.mkv" }
+        ).fileID
+
+        let events = try await run(anchor: par, repairs: false)
+        #expect(refusal(events) == nil)
+        guard case .finished(.success(let summary))? = events.last else {
+            Issue.record("expected a finished verify, got \(String(describing: events.last))")
+            return
+        }
+        #expect(summary.stillMissing == 1)
+        let statuses = events.compactMap { event -> DocStatus? in
+            if case .docStatusChanged(let status) = event { return status } else { return nil }
+        }
+        #expect(statuses.last == .repairNeeded)
+        let rows = events.compactMap { event -> (UUID, FileStatus)? in
+            if case .fileStatusChanged(let id, let status) = event { return (id, status) }
+            return nil
+        }
+        #expect(rows.contains { $0.0 == aID.uuid && $0.1 == .ok })
+        #expect(!rows.contains { $0.0 == cafeID.uuid })
+        #expect(logLines(events).contains("Repair is possible."))
+        #expect(try contents(dir).contains("caf\u{E9}.mkv"))
+    }
+
+    @Test func aLatin1NameIsComparedAsTheParserSpellsIt() throws {
+        let dir = try scratch("latin1-vet")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let anchor = dir.appendingPathComponent("set.par2")
+        let base = Array((dir.path + "/").utf8)
+        #expect(EngineRunSupport.engineName(decoding: latin1Name) == "caf\u{E9}.mkv")
+        #expect(
+            EngineRunSupport.engineTargetProblem(
+                anchor: anchor, basePath: base, paths: [base + latin1Name],
+                expected: ["caf\u{E9}.mkv"]) == nil)
+    }
+
+    @Test func aPathThatIsNotUTF8IsWalkedByteForByte() throws {
+        // What the walk sees on a volume that stores raw bytes (HFS+, FAT): there a raw-byte
+        // symbolic link exists under that name and the decoded spelling finds nothing. APFS
+        // can't hold one, so the walk is exercised here on the engine's bytes directly.
+        let root = try scratch("raw-walk")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("set")
+        let outside = root.appendingPathComponent("outside")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
+        try FileManager.default.createSymbolicLink(
+            at: folder.appendingPathComponent("lnk"), withDestinationURL: outside)
+        try random(10).write(to: folder.appendingPathComponent("one.bin"))
+        try FileManager.default.linkItem(
+            at: folder.appendingPathComponent("one.bin"),
+            to: folder.appendingPathComponent("two.bin"))
+        let base = Array((folder.path + "/").utf8)
+        func problem(_ relative: String, among others: [String] = []) -> String? {
+            EngineRunSupport.rawPathProblem(
+                [(Array(relative.utf8), relative)],
+                among: ([relative] + others).map { base + Array($0.utf8) }, folder: base)
+        }
+        #expect(problem("lnk/x.bin")?.contains("symbolic link") == true)
+        #expect(problem("one.bin", among: ["two.bin"])?.contains("same file") == true)
+        #expect(problem("plain/x.bin", among: ["one.bin"]) == nil)
+    }
+
 }
