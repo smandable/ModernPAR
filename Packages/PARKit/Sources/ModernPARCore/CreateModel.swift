@@ -324,7 +324,10 @@ public final class CreateModel {
         var known = Set(items.map(\.url.path))
         var anchors = Set(items.map(\.anchor))
         anchorsHashed += anchors.count
-        var currentRoot = anchors.isEmpty ? nil : Self.validRoot(for: anchors)
+        // The earlier anchors' common folder, by path alone: they passed the check when they
+        // were added, and a check now could fail on a disk that went away since — which must
+        // not leave the next folder checked against nothing but itself.
+        var currentRoot = Self.commonFolder(of: anchors)
         var newItems: [Item] = []
         var addedPaths: Set<String> = []
         for group in collected.groups {
@@ -349,7 +352,7 @@ public final class CreateModel {
                     rootChecks += 1
                     let candidates: Set<String> =
                         currentRoot.map { [$0, group.anchor] } ?? [group.anchor]
-                    guard let widened = Self.validRoot(for: candidates) else {
+                    guard let widened = Self.validRoot(for: candidates, volume: volumeOf) else {
                         newNotes.append(
                             "All files must be inside one common folder on the same disk — the recovery files are written there. “\(CreateRequest.displayName(of: group.source))” shares no such folder with the other files and was skipped."
                         )
@@ -377,9 +380,13 @@ public final class CreateModel {
     @ObservationIgnored private(set) var anchorsHashed = 0
     @ObservationIgnored private(set) var rootChecks = 0
 
-    /// The deepest folder holding every anchor, when it is a usable root: two or more levels
-    /// below `/` and on the same volume as every anchor.
-    nonisolated static func validRoot(for anchors: Set<String>) -> String? {
+    /// Which disk a path is on, for the root rule (a test can stand in for the disk).
+    @ObservationIgnored var volumeOf: (String) -> (any NSObjectProtocol)? = {
+        CreateModel.volumeID($0)
+    }
+
+    /// The deepest folder holding every anchor, by path alone (no disk access); nil for none.
+    nonisolated static func commonFolder(of anchors: Set<String>) -> String? {
         guard let first = anchors.first else { return nil }
         var common = components(first)
         for anchor in anchors.dropFirst() {
@@ -392,12 +399,21 @@ public final class CreateModel {
             }
             common = Array(common.prefix(count))
         }
-        guard common.count >= 2 else { return nil }
-        let root = "/" + common.joined(separator: "/")
-        let rootVolume = volumeID(root)
-        if let rootVolume {
+        return "/" + common.joined(separator: "/")
+    }
+
+    /// The deepest folder holding every anchor, when it is a usable root: two or more levels
+    /// below `/` and on the same volume as every anchor.
+    nonisolated static func validRoot(
+        for anchors: Set<String>,
+        volume: (String) -> (any NSObjectProtocol)? = { CreateModel.volumeID($0) }
+    ) -> String? {
+        guard let root = commonFolder(of: anchors), components(root).count >= 2 else {
+            return nil
+        }
+        if let rootVolume = volume(root) {
             for anchor in anchors {
-                if let volume = volumeID(anchor), !volume.isEqual(rootVolume) { return nil }
+                if let volume = volume(anchor), !volume.isEqual(rootVolume) { return nil }
             }
         }
         return root
@@ -407,7 +423,7 @@ public final class CreateModel {
         path.split(separator: "/").map(String.init)
     }
 
-    private nonisolated static func volumeID(_ path: String) -> (any NSObjectProtocol)? {
+    nonisolated static func volumeID(_ path: String) -> (any NSObjectProtocol)? {
         (try? URL(fileURLWithPath: path, isDirectory: true)
             .resourceValues(forKeys: [.volumeIdentifierKey]))?.volumeIdentifier
     }
@@ -416,7 +432,9 @@ public final class CreateModel {
     /// the list Finder-style by path.
     private func refreshRoot() {
         guard !items.isEmpty,
-            let rootPath = Self.validRoot(for: Set(items.map(\.anchor))) ?? items.first?.anchor
+            let rootPath =
+                Self.validRoot(for: Set(items.map(\.anchor)), volume: volumeOf)
+                ?? items.first?.anchor
         else {
             root = nil
             return

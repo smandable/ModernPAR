@@ -248,6 +248,32 @@ struct CreateSubfolderTests {
         #expect(model.rootChecks == 3)
     }
 
+    /// The files already in the list no longer share a usable folder now — a disk went away
+    /// or changed since they were added. A new folder is still checked against their common
+    /// folder, not against itself alone.
+    @Test func aFolderAddedWhenTheListsRootNoLongerChecksIsStillHeldToIt() throws {
+        let tree = try makeTree(["a/one.bin": 4, "b/two.bin": 4])
+        defer { try? FileManager.default.removeItem(at: tree) }
+        let elsewhere = URL(fileURLWithPath: "/tmp").appendingPathComponent(
+            "subfolders-\(UUID().uuidString).bin")
+        try Data([1]).write(to: elsewhere)
+        defer { try? FileManager.default.removeItem(at: elsewhere) }
+        let model = CreateModel()
+        model.add([tree.appendingPathComponent("a"), tree.appendingPathComponent("b")])
+        #expect(model.items.count == 2)
+
+        // Every path now reports a disk of its own, so the list's own root no longer checks.
+        model.volumeOf = { $0 as NSString }
+        #expect(
+            CreateModel.validRoot(for: Set(model.items.map(\.anchor)), volume: model.volumeOf)
+                == nil)
+
+        let added = model.add([elsewhere])
+        #expect(added.isEmpty)
+        #expect(model.items.count == 2)
+        #expect(model.lastRejection?.contains("one common folder") == true)
+    }
+
     @Test func backgroundAddsLandInTheOrderAsked() async throws {
         // A PAR1 window takes files from one folder: whichever add lands first wins. The first
         // add is a big folder (a slow walk), the second a single file elsewhere (a fast one).
