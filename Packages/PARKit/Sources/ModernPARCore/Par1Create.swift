@@ -313,8 +313,15 @@ private final class Par1ArtifactWriter {
         } catch {
             throw EngineError.launchFailed("File already exists: \(finalURL.lastPathComponent)")
         }
-        try append(header)
-        try append(fileList)
+        // From here the file is this run's: a failure before the caller can list it as
+        // created removes it here.
+        do {
+            try append(header)
+            try append(fileList)
+        } catch {
+            try? FileManager.default.removeItem(at: finalURL)
+            throw error
+        }
         // The control hash covers everything from the set hash (0x20) onward.
         hasher.update(data: header[header.index(header.startIndex, offsetBy: 0x20)...])
         hasher.update(data: fileList)
