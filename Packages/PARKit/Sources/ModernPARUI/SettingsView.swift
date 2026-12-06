@@ -118,14 +118,12 @@ public struct SettingsView: View {
                     validationText("The redundancy percentage must be a number between 1 and 100")
                 }
             }
-            Section("Block Size") {
-                // The section heading names the choice; the label stays for VoiceOver.
-                Picker("Block size", selection: settings.par2BlockSizeAutomatic) {
+            Section {
+                Picker("Block size:", selection: settings.par2BlockSizeAutomatic) {
                     Text("Automatic").tag(true)
                     Text("Manual (KB)").tag(false)
                 }
                 .pickerStyle(.radioGroup)
-                .labelsHidden()
                 if !model.settings.par2BlockSizeAutomatic {
                     TextField(
                         "Block size (KB):", value: settings.par2BlockSizeKB,
