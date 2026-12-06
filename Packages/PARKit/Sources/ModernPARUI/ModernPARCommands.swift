@@ -89,10 +89,12 @@ public struct ModernPARCommands: Commands {
 
         CommandMenu("Operation") {
             // Always verify-only — the deliberate no-side-effects check, distinct from the
-            // toolbar Verify which follows the auto-repair preference. Disabled for archive
-            // sessions: running the PAR2 engine against a .rar anchor is never meaningful.
+            // toolbar Verify which follows the auto-repair preference: it neither repairs nor
+            // post-processes. Disabled for archive sessions: running the PAR2 engine against
+            // a .rar anchor is never meaningful.
             Button("Verify Only") {
-                activeSession?.requestVerify(using: model.par2Engine, autoRepair: false)
+                activeSession?.requestVerify(
+                    using: model.par2Engine, autoRepair: false, verifyOnly: true)
             }
             .keyboardShortcut("k")
             .disabled(par2CommandsUnavailable)

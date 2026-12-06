@@ -50,7 +50,7 @@ public final class OperationSession {
     /// What to run once the folder grant resolves — verify (the Phase 3 flow) or extract
     /// (Phase 4; extraction writes its output into the granted folder).
     private enum PendingGrantAction {
-        case verify(autoRepair: Bool)
+        case verify(autoRepair: Bool, verifyOnly: Bool)
         case extract(
             extractor: any ArchiveExtractor,
             options: ExtractOptions,
@@ -129,6 +129,10 @@ public final class OperationSession {
     /// verify/repair, and the UI's archive affordances key off extraction.
     private enum RunKind { case verifyRepair, extract, create }
     private var runKind: RunKind = .verifyRepair
+    /// The running verify is Operation ▸ Verify Only: the deliberate check with no side
+    /// effects, so a green end does not arm the post-process chain (which extracts and can
+    /// move volumes to the Trash).
+    private var runIsVerifyOnly = false
 
     /// What the file list holds: an archive's entries once the window opened or chained into
     /// an archive (the extractors list entries with their own status meanings), the files a
@@ -219,9 +223,10 @@ public final class OperationSession {
 
     public init() {}
 
-    public func start(_ route: SessionRoute, engine: any PAR2Engine) {
+    public func start(_ route: SessionRoute, engine: any PAR2Engine, verifyOnly: Bool = false) {
         stopRun()
         reset(keepingDocument: true)
+        runIsVerifyOnly = verifyOnly && route.mode == .verifyRepair
         // Only a verify/repair run may arm the post-process chain — a future create run
         // (Phase 6) ending green over a roster that names the source archive must NOT
         // auto-extract the set the user just protected.
@@ -239,16 +244,19 @@ public final class OperationSession {
 
     /// Runs the engine against whatever `open(_:)` loaded, minting fresh security-scoped
     /// bookmarks for the route. `autoRepair: false` is the awaiting-consent path (restored
-    /// windows; explicit "Verify" runs) — the engine then stops at the verdict.
-    public func startVerify(using engine: any PAR2Engine, autoRepair: Bool = true) {
+    /// windows; explicit "Verify" runs) — the engine then stops at the verdict. `verifyOnly`
+    /// is Operation ▸ Verify Only: it repairs nothing and does not post-process either.
+    public func startVerify(
+        using engine: any PAR2Engine, autoRepair: Bool = true, verifyOnly: Bool = false
+    ) {
         guard let anchorURL else { return }
         // Last line of defence for the empty-file checksum defect: every repair in the app
         // funnels through here, so a flagged set can only ever be read. The UI hides Repair
         // as well, but a stale toolbar, a menu shortcut, or a restored route must not slip
         // past — this set's "damage" is an artifact of its own checksums.
-        let refusedRepair = autoRepair ? emptyFileDefect : nil
+        let refusedRepair = autoRepair && !verifyOnly ? emptyFileDefect : nil
         var route = SessionRoute(
-            mode: .verifyRepair, autoRepair: autoRepair && refusedRepair == nil)
+            mode: .verifyRepair, autoRepair: autoRepair && !verifyOnly && refusedRepair == nil)
         // Retry remembers this session's already-OK PAR1 files and skips re-hashing them —
         // collected BEFORE start() resets the rows. (ROADMAP Phase 8 exit criterion)
         if parSet?.kind == .par1 {
@@ -256,7 +264,7 @@ public final class OperationSession {
             if !sticky.isEmpty { route.assumeVerifiedNames = sticky }
         }
         mintBookmarks(into: &route, anchor: anchorURL)
-        start(route, engine: engine)
+        start(route, engine: engine, verifyOnly: verifyOnly)
         // After start(), which clears the log: the refusal has to survive into the run the
         // user is watching, not be wiped by the run it downgraded.
         if let refusedRepair {
@@ -424,13 +432,15 @@ public final class OperationSession {
 
     /// The grant-aware verify entry point — menus, toolbar, and the open-chain all route
     /// through here so the one-time folder-grant flow can never be bypassed. (ROADMAP Phase 3)
-    public func requestVerify(using engine: any PAR2Engine, autoRepair: Bool) {
+    public func requestVerify(
+        using engine: any PAR2Engine, autoRepair: Bool, verifyOnly: Bool = false
+    ) {
         guard anchorURL != nil, !isBusy else { return }
         if needsFolderGrant {
-            pendingGrantAction = .verify(autoRepair: autoRepair)
+            pendingGrantAction = .verify(autoRepair: autoRepair, verifyOnly: verifyOnly)
             awaitingFolderGrant = true
         } else {
-            startVerify(using: engine, autoRepair: autoRepair)
+            startVerify(using: engine, autoRepair: autoRepair, verifyOnly: verifyOnly)
         }
     }
 
@@ -693,7 +703,7 @@ public final class OperationSession {
             if let engine, runnable {
                 if self.needsFolderGrant {
                     // The UI presents the one-time "grant this folder" powerbox panel.
-                    self.pendingGrantAction = .verify(autoRepair: autoRepair)
+                    self.pendingGrantAction = .verify(autoRepair: autoRepair, verifyOnly: false)
                     self.awaitingFolderGrant = true
                 } else {
                     self.startVerify(using: engine, autoRepair: autoRepair)
@@ -716,8 +726,8 @@ public final class OperationSession {
             startExtractFromAnchor(
                 using: extractor, options: options, password: password, conflicts: conflicts,
                 preservingHistory: history)
-        case .verify(let autoRepair):
-            startVerify(using: engine, autoRepair: autoRepair)
+        case .verify(let autoRepair, let verifyOnly):
+            startVerify(using: engine, autoRepair: autoRepair, verifyOnly: verifyOnly)
         case nil:
             startVerify(using: engine, autoRepair: true)
         }
@@ -1213,7 +1223,9 @@ public final class OperationSession {
                 // A green verify/repair end is the post-processing trigger (ROADMAP Phase 5).
                 // Extraction runs never bump it — a chained extraction must not re-chain.
                 var triggersPostProcess = false
-                if case .success = result, runKind == .verifyRepair, docStatus.isGreenEndState {
+                if case .success = result, runKind == .verifyRepair, !runIsVerifyOnly,
+                    docStatus.isGreenEndState
+                {
                     triggersPostProcess = true
                 }
                 var wasCancelled = false
