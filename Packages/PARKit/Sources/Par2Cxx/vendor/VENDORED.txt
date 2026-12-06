@@ -256,14 +256,19 @@ applied to 1.5.0 without conflicts.
    name of "..", a repair took the parent folder for a damaged member and tried to rename it
    aside. Regression test: EngineContainmentPatchTests.aNameThatIsNotAPlainPathIsRefusedByTheEngine.
 21. src/par2repairer.cpp LoadPacketsFromFile — the scan of one .par2 file stops once candidates
-   whose packet hash did not match have cost 2 × the file's size + 1 MiB of hashing. Each
-   failed candidate resumes the search one byte on, so a file of packet headers that each
-   claim the rest of the file made the engine hash time in the square of the file's size
-   before a run could start (and the cancel flag is only checked when a line is printed).
-   A damaged real file fails a few candidates, each costing at most the file. The app's own
-   parser (ModernPARCore Par2Parser.scan) stops at the same point by the same count, so both
-   see the same packets. Regression test:
-   Par2ParserScanBudgetTests.theEngineStopsScanningWhereTheAppDoes.
+   whose packet hash did not match have cost 8 × the file's size + 64 MiB of hashing, and says
+   so ("Stopped reading "…" early: …"). Each failed candidate resumes the search one byte on,
+   so a file of packet headers that each claim the rest of the file made the engine hash time
+   in the square of the file's size before a run could start. In a damaged real file the
+   packets with damaged bodies fail about once over between them; only a damaged length can
+   claim up to the rest of the file, and the bound leaves room for seven of those. The app's
+   own parser (ModernPARCore Par2Parser.scan) stops at the same point by the same count, so
+   both see the same packets. The scan also flushes its output stream after every 16 MiB it
+   hashes: a flush is where the embedding app's cancel is noticed, and one candidate can hash
+   the whole file without printing a line. The read buffer and the DiskFile are owned by
+   smart pointers so that cancel's unwind frees them. Regression tests:
+   Par2ParserScanBudgetTests (theEngineStopsScanningWhereTheAppDoes,
+   aDamagedRealFileStillYieldsEveryOtherPacket, theEnginesScanHeedsCancelInsideOneLongCandidate).
 
 Success-path behavior is unchanged by all patches.
 

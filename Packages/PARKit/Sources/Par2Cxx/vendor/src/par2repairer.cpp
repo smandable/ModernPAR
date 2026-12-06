@@ -396,12 +396,18 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
     return true;
   }
 
-  if (noiselevel > nlSilent)
+  // MODERNPAR PATCH (see VENDORED.txt): owned until the file is kept, so a cancel thrown from
+  // a flush below frees it (and closes the file) on the way out.
+  std::unique_ptr<DiskFile> diskfileowner(diskfile);
+
+  std::string loadingname; // MODERNPAR PATCH (see VENDORED.txt)
   {
     std::string path;
-    std::string name;
-    DiskFile::SplitFilename(filename, path, name);
-    sout << "Loading \"" << DescriptionPacket::PrintableName(name) << "\"." << std::endl;
+    DiskFile::SplitFilename(filename, path, loadingname);
+  }
+  if (noiselevel > nlSilent)
+  {
+    sout << "Loading \"" << DescriptionPacket::PrintableName(loadingname) << "\"." << std::endl;
   }
 
   // How many useable packets have we found
@@ -419,7 +425,8 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
     // critical packet (i.e. file verification, file description, main,
     // and creator), but not necessarily a whole recovery packet.
     size_t buffersize = (size_t)std::min((u64)1048576, filesize);
-    u8 *buffer = new u8[buffersize];
+    std::unique_ptr<u8[]> bufferowner(new u8[buffersize]); // MODERNPAR PATCH (see VENDORED.txt)
+    u8 *buffer = bufferowner.get();
 
     // Progress indicator
     ProgressMeter<u64> progress(sout, "Loading: ", filesize);
@@ -428,9 +435,12 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
     u64 offset = 0;
 
     // MODERNPAR PATCH (see VENDORED.txt): bytes hashed for candidates whose hash did not
-    // match, and how many of those the scan of one file may spend before it stops.
+    // match, and how many of those the scan of one file may spend before it stops (the same
+    // count as the app's Par2Parser.failedHashBudget); and bytes hashed since the last flush,
+    // which is where a cancel is noticed.
     u64 failedhashbytes = 0;
-    const u64 failedhashbudget = 2 * filesize + 1048576;
+    const u64 failedhashbudget = 8 * filesize + 64 * 1048576;
+    u64 hashedsinceflush = 0;
 
     // Continue as long as there is at least enough for the packet header
     while (offset + sizeof(PACKET_HEADER) <= filesize)
@@ -502,7 +512,13 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
       // file of headers that each claim the rest of the file cost time in the square of its
       // size. Stop where the app's parser stops (Par2Parser.failedHashBudget).
       if (failedhashbytes >= failedhashbudget)
+      {
+        if (noiselevel > nlSilent)
+          sout << "Stopped reading \"" << DescriptionPacket::PrintableName(loadingname)
+               << "\" early: it holds more damaged packet headers than a damaged file would, "
+                  "so packets after that point were not used." << std::endl;
         break;
+      }
 
       // Compute the MD5 Hash of the packet
       MD5Context context;
@@ -521,6 +537,15 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
         context.Update(buffer, want);
 
         current += want;
+
+        // MODERNPAR PATCH (see VENDORED.txt): a flush is where the embedding app's cancel is
+        // noticed, and one candidate can hash the whole file without printing a line.
+        hashedsinceflush += want;
+        if (hashedsinceflush >= 16 * 1048576)
+        {
+          hashedsinceflush = 0;
+          sout.flush();
+        }
       }
 
       // Did the whole packet get processed
@@ -594,8 +619,6 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
     }
     if (noiselevel > nlQuiet)
       progress.Update(offset);
-
-    delete [] buffer;
   }
 
   // We have finished with the file for now
@@ -612,6 +635,7 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
     }
 
     // Remember that the file was processed
+    diskfileowner.release(); // MODERNPAR PATCH (see VENDORED.txt)
     bool success = diskFileMap.Insert(diskfile);
     assert(success);
   }
@@ -619,7 +643,6 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
   {
     if (noiselevel > nlQuiet)
       sout << "No new packets found" << std::endl;
-    delete diskfile;
   }
 
   return true;

@@ -63,10 +63,16 @@ public enum Par2Parser {
     /// How many bytes a scan hashes for candidates that turn out not to be packets before it
     /// gives up on the rest of the file. Each failed candidate resumes the search one byte on,
     /// so a file of packet headers that each claim the rest of the file cost time in the square
-    /// of its size; a damaged real file fails a few candidates, each hashing at most the file.
-    /// The engine's loader stops at the same point (vendor patch 21), so both see the same
-    /// packets.
-    static func failedHashBudget(fileSize: Int) -> Int { 2 * fileSize + (1 << 20) }
+    /// of its size. In a damaged real file, the packets whose bodies are damaged fail at most
+    /// once over between them (each covers only its own bytes); only a damaged length field
+    /// can claim more, up to the rest of the file. Eight times the file leaves room for seven
+    /// such lengths each claiming nearly all of it, on top of every body damaged, and the
+    /// 64 MiB floor keeps a small file from ever stopping early. A crafted 1 GiB file then
+    /// costs about 9 GiB of hashing per scan, where hashing every candidate would cost about
+    /// 2⁵⁹ bytes: in a release build, some 12 seconds here and 23 in the engine's loader
+    /// (which reads 1 MiB at a time), both cancellable. The engine's loader stops at the same point
+    /// (vendor patch 21), so both see the same packets.
+    static func failedHashBudget(fileSize: Int) -> Int { 8 * fileSize + (64 << 20) }
 
     /// Scans raw bytes for valid packets: find the magic, read the self-described length,
     /// recompute MD5 over `[32, length)`, keep the packet if it matches, otherwise resume the
@@ -249,12 +255,14 @@ public enum Par2Parser {
         var setIDsByFile: [(url: URL, setIDs: Set<MD5Digest>)] = []
         var anchorSetID: MD5Digest?
         var corrupt = 0
+        var stoppedEarly: [URL] = []
         var seenPacketMD5s = Set<MD5Digest>()
 
         for (index, url) in urls.enumerated() {
             guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { continue }
             let scan = Self.scan(data)
             if scan.cancelled { throw CancellationError() }
+            if scan.stoppedAtBudget { stoppedEarly.append(url) }
             if index == 0 { anchorSetID = scan.packets.first?.setID }
             setIDsByFile.append((url, Set(scan.packets.map(\.setID))))
             corrupt += scan.corruptCandidates
@@ -371,7 +379,7 @@ public enum Par2Parser {
             }
         }
 
-        return Par2RecoverySet(
+        var set = Par2RecoverySet(
             setID: setID,
             setIDVerified: MD5Digest.hash(mainPacket.body) == setID,
             sliceSize: main.sliceSize,
@@ -385,6 +393,8 @@ public enum Par2Parser {
             sourceFiles: contributing,
             corruptPacketCount: corrupt
         )
+        set.scanStoppedEarly = stoppedEarly
+        return set
     }
 
     // MARK: - Packet body decoding
