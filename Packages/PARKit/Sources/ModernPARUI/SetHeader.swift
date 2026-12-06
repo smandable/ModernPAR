@@ -76,20 +76,26 @@ public struct SetHeader: View {
 /// strip says, so nobody looks for a Repair button.
 public struct ChecksumHeader: View {
     let format: ChecksumFormat
-    let rows: [FileEntry]
+    let fileCount: Int
+    /// Summed once by the session (`rosterBytes`), so a status change does not re-add every
+    /// row here.
+    let totalBytes: UInt64
     /// Lines of the checksum file that are not entries, comments or blank: shown here, so the
     /// reason a check cannot end all correct is on screen without the output pane.
     let linesNotUnderstood: Int
-    public init(format: ChecksumFormat, rows: [FileEntry], linesNotUnderstood: Int = 0) {
+    public init(
+        format: ChecksumFormat, fileCount: Int, totalBytes: UInt64, linesNotUnderstood: Int = 0
+    ) {
         self.format = format
-        self.rows = rows
+        self.fileCount = fileCount
+        self.totalBytes = totalBytes
         self.linesNotUnderstood = linesNotUnderstood
     }
 
     public var body: some View {
         HStack(spacing: 16) {
             fact(format.displayName, systemImage: "number")
-            fact("\(rows.count) file\(rows.count == 1 ? "" : "s")", systemImage: "doc")
+            fact("\(fileCount) file\(fileCount == 1 ? "" : "s")", systemImage: "doc")
             if totalBytes > 0 {
                 let total = totalBytes.formatted(.byteCount(style: .file))
                 fact(total, systemImage: "externaldrive", spoken: "\(total) in total")
@@ -110,13 +116,6 @@ public struct ChecksumHeader: View {
         .padding(.horizontal, 12)
         .frame(height: 30)
         .background(.bar)
-    }
-
-    private var totalBytes: UInt64 {
-        rows.reduce(UInt64(0)) { sum, file in
-            let (next, overflow) = sum.addingReportingOverflow(file.sizeBytes)
-            return overflow ? UInt64.max : next
-        }
     }
 
     private func fact(_ text: String, systemImage: String, spoken: String? = nil) -> some View {

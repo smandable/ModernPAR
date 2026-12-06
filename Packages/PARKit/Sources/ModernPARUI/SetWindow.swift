@@ -61,7 +61,8 @@ public struct SetWindow: View {
                 Divider()
             } else if let format = session.checksumFormat, session.fileListKind == .checksumList {
                 ChecksumHeader(
-                    format: format, rows: session.rows,
+                    format: format, fileCount: session.checksumList?.entries.count ?? 0,
+                    totalBytes: session.rosterBytes,
                     linesNotUnderstood: session.checksumList?.skippedLines ?? 0)
                 Divider()
             }
