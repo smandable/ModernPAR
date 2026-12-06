@@ -496,4 +496,36 @@ struct Par1HardeningTests {
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: backup) == real.path)
         #expect(try Data(contentsOf: real) == damaged)
     }
+
+    /// One protected file that cannot be read is reported as damaged; the rest of the set
+    /// is still checked.
+    @Test func anUnreadableDataFileDoesNotStopTheVerify() async throws {
+        let folder = try stage("five-files")
+        let target = folder.appendingPathComponent("four.dat")
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o644], ofItemAtPath: target.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: target.path)
+
+        let original = try Data(
+            contentsOf: Self.fixtures.appendingPathComponent("five-files/four.dat"))
+
+        let events = try await run(anchor: "fivefiles.par", in: folder, autoRepair: false)
+        #expect(finalStatus(events) == .repairNeeded)
+        #expect(
+            logs(events).contains { $0.contains("four.dat") && $0.contains("could not be read") })
+
+        // A repair rebuilds it, keeping the unreadable original as a backup.
+        let backup = folder.appendingPathComponent("four.dat.1")
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o644], ofItemAtPath: backup.path)
+        }
+        let repaired = try await run(anchor: "fivefiles.par", in: folder, autoRepair: true)
+        #expect(finalStatus(repaired) == .restoredSuccessfully)
+        #expect(try Data(contentsOf: target) == original)
+        #expect(FileManager.default.fileExists(atPath: backup.path))
+    }
 }

@@ -132,10 +132,23 @@ public final class Par1Engine: PAR2Engine, Sendable {
                 outcomes.append(.init(file: file, state: .missing))
                 continue
             }
-            let md5 = try hashFile(at: url, token: token) { chunkBytes in
-                hashedBytes &+= UInt64(chunkBytes)
+            let md5: MD5Digest
+            do {
+                md5 = try hashFile(at: url, token: token) { chunkBytes in
+                    hashedBytes &+= UInt64(chunkBytes)
+                    continuation.yield(
+                        .overallProgress(fraction: Double(hashedBytes) / Double(totalBytes) * 0.5))
+                }
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch {
+                // One file that cannot be read is damaged as far as the set is concerned; the
+                // rest of the set is still checked.
                 continuation.yield(
-                    .overallProgress(fraction: Double(hashedBytes) / Double(totalBytes) * 0.5))
+                    .logLine(
+                        "\"\(file.name)\" could not be read: \(error.localizedDescription)"))
+                outcomes.append(.init(file: file, state: .corrupt))
+                continue
             }
             outcomes.append(
                 .init(file: file, state: md5 == file.fileMD5 ? .ok : .corrupt))
