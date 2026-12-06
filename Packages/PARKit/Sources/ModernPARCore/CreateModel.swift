@@ -510,6 +510,11 @@ public final class CreateModel {
     }
     public var canCreate: Bool { !items.isEmpty && validationErrors.isEmpty && !isCollecting }
 
+    /// The errors the window shows under its options: none while no file has been added,
+    /// where the empty list already says to add some and a red line saying so too reads as
+    /// a mistake made before anything was done.
+    public var shownValidationErrors: [String] { items.isEmpty ? [] : validationErrors }
+
     /// Whether a PAR2 set will leave this staged file out because it is empty — like the par2
     /// CLI (and the original MacPAR deLuxe, which drove it): it holds no data to protect, and
     /// PAR2 readers cannot tell two empty members of one set apart. EmbeddedCreate re-checks

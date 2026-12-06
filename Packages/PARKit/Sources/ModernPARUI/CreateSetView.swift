@@ -216,7 +216,8 @@ struct CreateSetView: View {
         return Form {
             Section {
                 LabeledContent("Output name") {
-                    TextField("name", text: $outputName, prompt: Text(create.defaultParName))
+                    TextField("Output name", text: $outputName, prompt: Text(create.defaultParName))
+                        .labelsHidden()
                         .accessibilityLabel("Output name")
                         .frame(maxWidth: 220)
                         .disabled(session.isBusy)
@@ -256,7 +257,7 @@ struct CreateSetView: View {
         let messages =
             (create.emptyFilesNote.map { [($0, Color.secondary)] } ?? [])
             + (create.lastRejection.map { [($0, Color.orange)] } ?? [])
-            + create.validationErrors.map { ($0, Color.red) }
+            + create.shownValidationErrors.map { ($0, Color.red) }
         if !create.items.isEmpty || !messages.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 if !create.items.isEmpty {
@@ -348,14 +349,21 @@ struct CreateSetView: View {
 
     @ViewBuilder
     private func par2Options(create: Bindable<CreateModel>) -> some View {
-        Stepper(
-            value: create.options.redundancyPercent,
-            in: CreateOptions.redundancyRange
-        ) {
-            LabeledContent("Redundancy", value: "\(self.create.options.redundancyPercent)%")
+        // The value sits at the right beside its stepper, as every other row's does.
+        LabeledContent("Redundancy") {
+            HStack(spacing: 6) {
+                Text("\(self.create.options.redundancyPercent)%")
+                    .monospacedDigit()
+                    .accessibilityHidden(true)
+                Stepper(
+                    "Redundancy", value: create.options.redundancyPercent,
+                    in: CreateOptions.redundancyRange
+                )
+                .labelsHidden()
+                .accessibilityValue("\(self.create.options.redundancyPercent)%")
+            }
+            .disabled(session.isBusy)
         }
-        .accessibilityLabel("Redundancy")
-        .disabled(session.isBusy)
 
         // Each choice keeps its value field in its own row, so a manual block size or a
         // chosen file count doesn't add rows: every option fits the default window.
