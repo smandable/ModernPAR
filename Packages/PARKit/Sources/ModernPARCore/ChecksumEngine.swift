@@ -241,12 +241,17 @@ public final class ChecksumEngine: PAR2Engine, Sendable {
                 status = .possibleError
                 tally.unreadable += 1
                 problem("Could not read \(entry.name): \(reason)")
-            case .file(let path, _, let identity):
-                emit(.fileStatusChanged(id: entry.id, status: .checking))
+            case .file(let path, let size, let identity):
                 let digest: ChecksumFileIO.Digest
                 if let known = digests[path] {
                     digest = known
                 } else {
+                    // Only a file that takes more than one read shows "Checking": for a list
+                    // of small files it would double the events the window folds, and flash
+                    // too briefly to read.
+                    if size > UInt64(chunkSize) {
+                        emit(.fileStatusChanged(id: entry.id, status: .checking))
+                    }
                     filesRead += 1
                     digest = ChecksumFileIO.digest(
                         ofFileAt: path, expecting: identity, format: list.format,
