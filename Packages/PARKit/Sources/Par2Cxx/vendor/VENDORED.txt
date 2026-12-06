@@ -2,6 +2,7 @@ par2cmdline-turbo v1.5.0 (https://github.com/animetosho/par2cmdline-turbo, tag v
 commit 3e60f6fcfed52bf257e79c46deae616cb6135d59, released 2026-08-20; based on par2cmdline 1.3.0)
 Vendored: src/, parpar/gf16/, parpar/hasher/, parpar/src/, COPYING.
 CLI-only and OpenCL files are excluded from the build in Package.swift, not deleted.
+src/modernpar_vet.h is ModernPAR's own file (patch 18), not part of the upstream tree.
 
 LOCAL PATCHES (re-apply ALL of these when bumping the vendored version — every site is
 marked with "MODERNPAR PATCH" in the source):
@@ -187,6 +188,21 @@ applied to 1.5.0 without conflicts.
    app's parser read them in: the app's member-path checks could vet one name while the
    engine used the other. Identical copies (every normal set repeats them) are unaffected.
    Regression test: EnginePatchRegressionTests.aFileDescribedTwoWaysIsRefused.
+18. src/modernpar_vet.h (NEW, ModernPAR's own file) + src/par2repairer.{h,cpp} — a
+   process-wide target-vet hook (`modernpar_target_vet`, null by default, so upstream
+   behavior is unchanged when nothing sets it). Par2Repairer::Process calls the new
+   VetTargetFiles() right after CreateSourceFileList(), before any target is opened, renamed
+   or created (only the .par2 files and extra files have been read by then; CreateSourceFileList
+   also stats each target for the progress total): it passes basepath and every source file's
+   TargetFileName(), exactly as the engine holds them, and a nonzero answer ends the run with
+   eLogicError ("The set's target files were refused."). The shim exposes it as
+   par2shim_repair_vetted / Par2ShimVetTargets / PAR2SHIM_REFUSED, installed only under its
+   one-operation lock. Why: the app's member-path checks ran on the names its own parser read,
+   and the engine can hold other names — it cuts a description name at a NUL byte, takes the
+   set ID from the first packet it loads, and reads only the anchor and `<base>.*.par2` — so a
+   set could pass the checks and still repair through a symbolic link out of the folder or
+   onto another member. Regression tests: EngineTargetVetTests (one per route, all through
+   the real engine).
 
 Success-path behavior is unchanged by all patches.
 

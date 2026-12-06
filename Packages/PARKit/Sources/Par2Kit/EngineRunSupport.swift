@@ -128,6 +128,50 @@ enum EngineRunSupport {
             + "rename the folder (or the .par2 file) and open it again"
     }
 
+    /// Why the engine must not go on with the target paths it reported, if it must not.
+    ///
+    /// The guards in `paintRoster` vet the names the native parser read, but the engine reads
+    /// the set itself and can come out with other names: it cuts a name at a NUL byte (the
+    /// native parser keeps the byte, so `..` followed by NUL reads as a plain name), takes the
+    /// set ID from the first packet it loads, and picks each file's description from its own
+    /// file order. So the engine reports every target path it will use, after loading the set
+    /// and before opening, renaming or creating any of them (vendor patch 18), and this vets
+    /// exactly those: the same containment checks, plus agreement with the roster's names,
+    /// since rows painted from one set can't follow a run over another.
+    static func engineTargetProblem(
+        anchor: URL, basePath: String?, paths: [String?], expected: [String]
+    ) -> String? {
+        let anchorPath = anchor.path
+        guard let slash = anchorPath.lastIndex(of: "/") else {
+            return "the set's folder could not be worked out"
+        }
+        let folder = String(anchorPath[...slash])
+        guard basePath == folder else {
+            return "the PAR2 engine resolved the set's folder differently from the app"
+        }
+        var names: [String] = []
+        for path in paths {
+            guard let path else {
+                return "this .par2 is unsafe: it names a file whose name is not valid UTF-8"
+            }
+            guard path.utf8.starts(with: folder.utf8) else {
+                return "this .par2 is unsafe: the PAR2 engine would use a file outside the "
+                    + "set’s folder"
+            }
+            names.append(String(decoding: path.utf8.dropFirst(folder.utf8.count), as: UTF8.self))
+        }
+        if let problem = SetMemberPaths.containmentProblem(
+            names: names, root: anchor.deletingLastPathComponent())
+        {
+            return problem
+        }
+        guard names.sorted() == expected.sorted() else {
+            return "this .par2 is malformed: its recovery files disagree about which files "
+                + "belong to the set"
+        }
+        return nil
+    }
+
     /// Source blocks per recovery-set file. Non-recovery files are left out on purpose: no
     /// recovery block can rebuild them, so they never get a "Blocks needed" count.
     static func blockCounts(for set: Par2RecoverySet) -> [UUID: Int] {
