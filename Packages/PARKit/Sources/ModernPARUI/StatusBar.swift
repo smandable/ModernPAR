@@ -47,12 +47,13 @@ public struct StatusBar: View {
 
     public var body: some View {
         HStack(spacing: 10) {
-            // Success shows as a check mark beside the text, which stays in the primary colour:
-            // green callout text on the light bar is too faint to read, and a shape does not
-            // rest on colour alone. Hidden from VoiceOver, which hears "Succeeded." instead.
-            if docStatus.isGreenEndState {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+            // The outcome shows as a glyph beside the text, which stays in the primary colour:
+            // coloured callout text on the light bar is too faint to read, and a shape does
+            // not rest on colour alone. Hidden from VoiceOver, which hears "Succeeded." or
+            // "Failed." (or the words "repair is possible") instead.
+            if let glyph = StatusGlyph(docStatus) {
+                Image(systemName: glyph.systemName)
+                    .foregroundStyle(glyph.color)
                     .accessibilityHidden(true)
             }
             Text(statusLine)
@@ -119,10 +120,49 @@ public struct StatusBar: View {
     /// The reason a run failed, once it is over.
     private var shownDetail: String? { isBusy ? nil : detail }
 
-    /// The status, followed by why the run failed when the engine said.
-    private var statusLine: String { DocStatus.line(label, detail: shownDetail) }
+    /// The status, followed by why the run failed when the engine said, or by how far the
+    /// run has got while it runs.
+    private var statusLine: String {
+        DocStatus.line(
+            StatusProgressText.make(label, progress: progress, isBusy: isBusy),
+            detail: shownDetail)
+    }
 
     private func spoken(_ text: String) -> String { DocStatus.line(text, detail: shownDetail) }
+}
+
+/// The glyph beside the status line: a green check mark for success, a red octagon for a
+/// failure, and a yellow triangle where a repair is possible. None for every other state.
+struct StatusGlyph: Equatable {
+    let systemName: String
+    let color: Color
+
+    init?(_ status: DocStatus) {
+        if status.isGreenEndState {
+            self.init(systemName: "checkmark.circle.fill", color: .green)
+        } else if status.isFailureEndState {
+            self.init(systemName: "xmark.octagon.fill", color: .red)
+        } else if status == .repairNeeded {
+            self.init(systemName: "exclamationmark.triangle.fill", color: .yellow)
+        } else {
+            return nil
+        }
+    }
+
+    private init(systemName: String, color: Color) {
+        self.systemName = systemName
+        self.color = color
+    }
+}
+
+/// The running status with how far the run has got: "Verifying the files… 42%". The bar
+/// beside it shows the same; the figure is what a glance can read.
+enum StatusProgressText {
+    static func make(_ label: String, progress: Double, isBusy: Bool) -> String {
+        guard isBusy, progress > 0, progress.isFinite else { return label }
+        let percent = Int((min(progress, 1) * 100).rounded(.down))
+        return "\(label) \(percent)%"
+    }
 }
 
 /// Whether the status bar is still on screen, read by announcements posted a turn later.
