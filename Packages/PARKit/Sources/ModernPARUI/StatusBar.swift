@@ -237,7 +237,7 @@ extension DocStatus {
         case .notValid: return "The PAR file is not valid."
         case .unreliableChecksums:
             return "This set records wrong checksums — make the set again."
-        case .internalError: return "Something went wrong. Show par Output for the details."
+        case .internalError: return "Something went wrong. Show the Log for the details."
         case .extracting: return "Extracting files…"
         case .extractedSuccessfully: return "Extraction finished successfully."
         case .extractionFailed: return "Extraction failed."

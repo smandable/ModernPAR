@@ -49,17 +49,21 @@ struct CreateSetView: View {
         // the options outside their scroll view so it is always in view, and the output pane
         // stays out of the way until a run has written something to it.
         VStack(spacing: 0) {
-            fileList
-                .frame(minHeight: 84, idealHeight: 160)
-            Divider()
-            optionsForm
-                .frame(minHeight: min(120, optionsHeight), idealHeight: optionsHeight)
-                .frame(maxHeight: optionsHeight)
-                .layoutPriority(1)
-            summary
-            if showOutput && !session.log.isEmpty {
-                Divider()
-                ParOutputPane(lines: session.log)
+            // The Log pane sits under a divider the user can drag.
+            VSplitView {
+                VStack(spacing: 0) {
+                    fileList
+                        .frame(minHeight: 84, idealHeight: 160)
+                    Divider()
+                    optionsForm
+                        .frame(minHeight: min(120, optionsHeight), idealHeight: optionsHeight)
+                        .frame(maxHeight: optionsHeight)
+                        .layoutPriority(1)
+                    summary
+                }
+                if showOutput && !session.log.isEmpty {
+                    ParOutputPane(lines: session.log)
+                }
             }
             Divider()
             StatusBar(
@@ -116,9 +120,9 @@ struct CreateSetView: View {
                 Button {
                     showOutput.toggle()
                 } label: {
-                    Label("par Output", systemImage: "text.alignleft")
+                    Label(ParOutputPane.name, systemImage: "text.alignleft")
                 }
-                .help(showOutput ? "Hide par Output" : "Show par Output")
+                .help(LogPaneTitles.toggle(isShown: showOutput))
 
                 if session.placedURL != nil && session.docStatus == .createdSuccessfully {
                     Button {

@@ -48,7 +48,7 @@ struct StatusLineWordingTests {
         #expect(DocStatus.newParFileNeeded.label == "Ready to create.")
         #expect(
             DocStatus.internalError.label
-                == "Something went wrong. Show par Output for the details.")
+                == "Something went wrong. Show the Log for the details.")
     }
 
     @Test func voiceOverHearsTheNewWordsOnce() {

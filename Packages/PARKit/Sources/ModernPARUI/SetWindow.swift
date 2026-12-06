@@ -11,7 +11,7 @@ public struct SetWindow: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
     @State private var session = OperationSession()
-    /// The par output pane visibility follows the last toolbar choice (persisted; visible by
+    /// The Log pane's visibility follows the last toolbar choice (persisted; visible by
     /// default — owner preference, 2026-06-11). Read once per window at creation.
     @State private var showOutput: Bool?
     /// Armed when the automatic post-process chain starts and `AutoCloseDocument` is on —
@@ -99,15 +99,16 @@ public struct SetWindow: View {
                     linkedFile: session.checksumOpenedLink == nil ? nil : session.anchorURL)
                 Divider()
             }
-            FileTable(
-                rows: session.rows, selection: $selection,
-                setFolder: session.fileListKind == .archive
-                    ? nil : session.anchorURL?.deletingLastPathComponent(),
-                kind: session.fileListKind, log: session.note, placeholder: listPlaceholder)
-
-            if isOutputShown {
-                Divider()
-                ParOutputPane(lines: session.log)
+            // The Log pane sits under a divider the user can drag.
+            VSplitView {
+                FileTable(
+                    rows: session.rows, selection: $selection,
+                    setFolder: session.fileListKind == .archive
+                        ? nil : session.anchorURL?.deletingLastPathComponent(),
+                    kind: session.fileListKind, log: session.note, placeholder: listPlaceholder)
+                if isOutputShown {
+                    ParOutputPane(lines: session.log)
+                }
             }
 
             if session.docStatus == .folderAccessNeeded, !session.isBusy {
@@ -351,9 +352,9 @@ public struct SetWindow: View {
                 showOutput = next
                 model.settings.showParOutput = next
             } label: {
-                Label("par Output", systemImage: "text.alignleft")
+                Label(ParOutputPane.name, systemImage: "text.alignleft")
             }
-            .help(isOutputShown ? "Hide par Output" : "Show par Output")
+            .help(LogPaneTitles.toggle(isShown: isOutputShown))
 
             if isArchiveSession {
                 Button {

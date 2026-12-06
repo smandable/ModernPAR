@@ -1165,7 +1165,7 @@ public final class OperationSession {
         case "destination must be chosen before extraction starts":
             return "No folder was chosen for the extracted files. Click Extract and choose one."
         default:
-            return "The extraction could not start. Show par Output for the details."
+            return "The extraction could not start. Show the Log for the details."
         }
     }
 

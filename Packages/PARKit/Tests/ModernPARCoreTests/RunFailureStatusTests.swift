@@ -117,7 +117,7 @@ struct RunFailureStatusTests {
                 == "No folder was chosen for the extracted files. Click Extract and choose one.")
         #expect(
             OperationSession.launchFailureSentence("something internal", extracting: true)
-                == "The extraction could not start. Show par Output for the details.")
+                == "The extraction could not start. Show the Log for the details.")
         #expect(
             OperationSession.launchFailureSentence("output already exists", extracting: false)
                 == "Could not start the operation: output already exists")
