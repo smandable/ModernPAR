@@ -23,32 +23,66 @@ struct LateCreateCancelTests {
         return (dir, files)
     }
 
+    /// Whether the press happened, or the engine stopped waiting for it. The engine holds the
+    /// process's one engine operation while it waits, so a press that never comes must not
+    /// keep it waiting for ever: that would stop every other test's engine work.
+    private final class Press: @unchecked Sendable {
+        enum State { case waiting, pressed, gaveUp }
+        private let lock = NSLock()
+        private var state = State.waiting
+
+        /// waiting → pressed; false once the engine has given up.
+        func claim() -> Bool { move(to: .pressed) }
+        /// waiting → gaveUp; false if the press already happened.
+        func giveUp() -> Bool { move(to: .gaveUp) }
+        var gaveUp: Bool { lock.withLock { state == .gaveUp } }
+        var isWaiting: Bool { lock.withLock { state == .waiting } }
+
+        private func move(to next: State) -> Bool {
+            lock.withLock {
+                guard state == .waiting else { return false }
+                state = next
+                return true
+            }
+        }
+    }
+
     /// Runs a create in `session`, pressing the session's Cancel when the engine prints
-    /// `line`. The engine waits there until the press has been made.
+    /// `line`. The engine waits there until the press has been made, for at most two minutes
+    /// (generous: CI runs every test in one starved process).
     private func create(
         in session: OperationSession, cancellingAt line: String
     ) async throws -> (dir: URL, parFile: URL) {
         let (dir, files) = try makeFolder()
         let parFile = dir.appendingPathComponent("late.par2")
+        let press = Press()
         let engine = EmbeddedEngine(
             repairsAutomatically: true, threadLimit: EngineThreadLimit(threadCount: 0),
             shimCallObserver: nil,
             createLineObserver: { printed, _ in
-                guard printed == line else { return }
+                // The engine can print the line more than once (a progress pass, then the
+                // writing itself). Only the first waits: by a later one the press was made, or
+                // the engine stopped waiting for it.
+                guard printed == line, press.isWaiting else { return }
                 let pressed = DispatchSemaphore(value: 0)
-                @Sendable func press() {
+                @Sendable func tryPress() {
                     MainActor.assumeIsolated {
+                        guard !press.gaveUp else { return }
                         // The window's Cancel, once the window shows the create running.
                         guard session.docStatus == .creating else {
-                            DispatchQueue.main.async { press() }
+                            DispatchQueue.main.async { tryPress() }
                             return
                         }
+                        guard press.claim() else { return }
                         session.cancel()
                         pressed.signal()
                     }
                 }
-                DispatchQueue.main.async { press() }
-                pressed.wait()
+                DispatchQueue.main.async { tryPress() }
+                if pressed.wait(timeout: .now() + 120) == .timedOut, !press.giveUp() {
+                    // Pressed just as the wait ran out: the signal is on its way.
+                    pressed.wait()
+                }
             })
         session.startCreate(
             CreateRequest(
@@ -56,7 +90,13 @@ struct LateCreateCancelTests {
                 options: CreateOptions(redundancyPercent: 10),
                 folderBookmark: try? ScopedAccess.bookmark(for: dir)),
             using: engine)
-        for _ in 0..<2400 where session.isBusy { try await Task.sleep(for: .milliseconds(25)) }
+        // Longer than the engine's two-minute wait for the press, so a press that never came
+        // is reported below rather than left running.
+        for _ in 0..<6000 where session.isBusy { try await Task.sleep(for: .milliseconds(25)) }
+        #expect(
+            !press.gaveUp,
+            "Cancel was never pressed while the engine waited at “\(line)”: the window did not show the create running within two minutes"
+        )
         #expect(!session.isBusy)
         return (dir, parFile)
     }

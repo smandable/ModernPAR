@@ -4,20 +4,27 @@
 # A PTY (script -q) makes test output line-flush: without it the runner block-buffers and a
 # wedged run dies with an empty log, pointing at nothing.
 #
-# CI has twice gone silent about a minute into the tests and stayed silent until the step's
-# 20-minute timeout killed it, with no clue where it stopped. A healthy run takes under four
-# minutes, so if the tests are still running after TEST_WATCHDOG_SECONDS (default 480), this
-# prints the test processes and samples each one's stacks into the log, then stops the run
-# and fails. Otherwise the exit status is the tests' own. The step's timeout-minutes stays as
-# the backstop.
+# CI has gone silent partway into the tests and stayed silent until the step's 20-minute
+# timeout killed it, with no clue where it stopped. The tests are built first, with no time
+# limit of their own (a cold build on CI takes about five minutes). A healthy test run then
+# takes under four minutes, so if the tests are still running after TEST_WATCHDOG_SECONDS
+# (default 480), this prints the test processes and samples each one's stacks into the log,
+# then stops the run and fails with 124. Otherwise the exit status is the build's or the
+# tests' own. The step's timeout-minutes stays as the backstop.
 #
-# Usage: Scripts/test-watchdog.sh [command…]   (default: swift test --package-path Packages/PARKit)
+# Usage: Scripts/test-watchdog.sh [command…]
+#   With no command: swift build --build-tests, then swift test --skip-build, for
+#   Packages/PARKit. With a command (for trying the watchdog out): that command, watched.
 set -uo pipefail
 
 LIMIT="${TEST_WATCHDOG_SECONDS:-480}"
 POLL="${TEST_WATCHDOG_POLL:-5}"
 PATTERN="${TEST_WATCHDOG_PATTERN:-xctest|swiftpm-testing-helper|PackageTests}"
-[ $# -gt 0 ] || set -- swift test --package-path Packages/PARKit
+if [ $# -eq 0 ]; then
+  script -q /dev/null swift build --build-tests --package-path Packages/PARKit </dev/null \
+    || exit $?
+  set -- swift test --skip-build --package-path Packages/PARKit
+fi
 
 script -q /dev/null "$@" </dev/null &
 RUN=$!

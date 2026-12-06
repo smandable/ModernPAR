@@ -172,15 +172,9 @@ struct SubfolderSetTests {
         // The engine's own default: base path = the .par2's folder, absolute file paths.
         let anchor = tree.root.appendingPathComponent("cli.par2")
         let files = paths.map { tree.root.appendingPathComponent($0) }
-        let created: Bool = await withCheckedContinuation { continuation in
-            EngineRunSupport.serialQueue.async {
-                let result = Result {
-                    try Par2Create.createSet(
-                        parFile: anchor, files: files, blockSize: 4096, recoveryBlockCount: 8)
-                }
-                continuation.resume(returning: (try? result.get()) != nil)
-            }
-        }
+        let created =
+            (try? await Par2Create.createSet(
+                parFile: anchor, files: files, blockSize: 4096, recoveryBlockCount: 8)) != nil
         try #require(created)
         let events = try await run(anchor, repair: false)
         #expect(docStatuses(events).last == .allFilesOK)

@@ -15,10 +15,9 @@ struct DamagedVolumeSet {
     let folder: URL
     let parFile: URL
 
-    /// An intact set with enough recovery data for every scenario below. The create blocks on
-    /// the process-wide engine lock: call this off the main actor.
-    static func make(recoveryBlocks: UInt32 = 400) throws -> DamagedVolumeSet {
-        #expect(!Thread.isMainThread, "a blocking create must not hold the main actor")
+    /// An intact set with enough recovery data for every scenario below. The create waits for
+    /// the process-wide engine lock on the engine's own queue, not on the caller's thread.
+    static func make(recoveryBlocks: UInt32 = 400) async throws -> DamagedVolumeSet {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("blocks-needed-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
@@ -31,7 +30,7 @@ struct DamagedVolumeSet {
             volumes.append(url)
         }
         let parFile = folder.appendingPathComponent("movie.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: parFile, files: volumes, blockSize: UInt64(blockSize),
             recoveryBlockCount: recoveryBlocks)
         return DamagedVolumeSet(folder: folder, parFile: parFile)

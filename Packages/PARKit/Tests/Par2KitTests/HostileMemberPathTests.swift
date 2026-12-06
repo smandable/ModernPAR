@@ -42,16 +42,10 @@ struct HostileMemberPathTests {
         try pattern(20_000, seed: 1).write(to: files[0])
         try pattern(20_000, seed: 2).write(to: files[1])
         let anchor = tree.anchor
-        let created: Bool = await withCheckedContinuation { continuation in
-            EngineRunSupport.serialQueue.async {
-                let ok =
-                    (try? Par2Create.createSet(
-                        parFile: anchor, files: files, blockSize: 4096,
-                        recoveryBlockCount: recoveryBlocks))
-                    != nil
-                continuation.resume(returning: ok)
-            }
-        }
+        let created =
+            (try? await Par2Create.createSet(
+                parFile: anchor, files: files, blockSize: 4096,
+                recoveryBlockCount: recoveryBlocks)) != nil
         try #require(created)
         return tree
     }
@@ -161,15 +155,10 @@ struct HostileMemberPathTests {
         try FileManager.default.linkItem(at: a, to: b)
         try pattern(20_000, seed: 8).write(to: c)
         let anchor = root.appendingPathComponent("set.par2")
-        let created: Bool = await withCheckedContinuation { continuation in
-            EngineRunSupport.serialQueue.async {
-                let ok =
-                    (try? Par2Create.createSet(
-                        parFile: anchor, files: [a, b, c], blockSize: 4096,
-                        recoveryBlockCount: 12)) != nil
-                continuation.resume(returning: ok)
-            }
-        }
+        let created =
+            (try? await Par2Create.createSet(
+                parFile: anchor, files: [a, b, c], blockSize: 4096,
+                recoveryBlockCount: 12)) != nil
         try #require(created)
         let tree = Tree(base: base)
 

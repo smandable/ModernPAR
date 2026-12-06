@@ -117,9 +117,11 @@ struct EngineContainmentPatchTests {
 
     /// A set in `<root>/set` over `a.bin` and each of `members` (paths below the set folder),
     /// with an empty `<root>/outside` beside it.
-    private func stage(_ tag: String, members: [String], folderName: String = "set") throws -> (
-        root: URL, folder: URL, outside: URL, par: URL
-    ) {
+    private func stage(_ tag: String, members: [String], folderName: String = "set") async throws
+        -> (
+            root: URL, folder: URL, outside: URL, par: URL
+        )
+    {
         let root = try scratch(tag)
         let folder = root.appendingPathComponent(folderName)
         let outside = root.appendingPathComponent("outside")
@@ -133,7 +135,7 @@ struct EngineContainmentPatchTests {
             files.append(url)
         }
         let par = folder.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: files, blockSize: 4096, recoveryBlockCount: 20)
         return (root, folder, outside, par)
     }
@@ -144,7 +146,7 @@ struct EngineContainmentPatchTests {
     /// out through a link beside the folder.
     @Test(arguments: ["absolute", "relative", "inAndOut", "besideTheFolder"])
     func aRepairNeverWritesThroughALinkedFolder(style: String) async throws {
-        let staged = try stage("link-folder", members: ["link/x.bin"])
+        let staged = try await stage("link-folder", members: ["link/x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let linkURL = staged.folder.appendingPathComponent("link")
         try FileManager.default.removeItem(at: linkURL)
@@ -169,7 +171,7 @@ struct EngineContainmentPatchTests {
         // The folder `sub` is real when the engine works out its targets; it becomes a link out
         // of the set before the engine opens any of them, the way a link swapped in by another
         // program after the app's checks would.
-        let staged = try stage("link-swap", members: ["sub/x.bin"])
+        let staged = try await stage("link-swap", members: ["sub/x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let sub = staged.folder.appendingPathComponent("sub")
         try FileManager.default.removeItem(at: sub.appendingPathComponent("x.bin"))
@@ -189,7 +191,7 @@ struct EngineContainmentPatchTests {
         // x.bin is a link to an intact copy outside the set: read through it, the engine would
         // call the member found and vouch for a file the set's folder doesn't hold. The run is
         // refused before any target is opened, with the reason (not "missing").
-        let staged = try stage("link-target", members: ["x.bin"])
+        let staged = try await stage("link-target", members: ["x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let x = staged.folder.appendingPathComponent("x.bin")
         let copy = staged.outside.appendingPathComponent("x.bin")
@@ -219,7 +221,7 @@ struct EngineContainmentPatchTests {
     @Test func aDamagedMemberIsNotMovedAsideThroughALinkSwappedIn() async throws {
         // `sub` becomes a link out of the folder after the verify, right before the repair moves
         // the damaged x.bin aside: that move must not happen in the outside folder.
-        let staged = try stage("rename-aside", members: ["sub/x.bin"])
+        let staged = try await stage("rename-aside", members: ["sub/x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let sub = staged.folder.appendingPathComponent("sub")
         let damaged = try damage(sub.appendingPathComponent("x.bin"))
@@ -238,7 +240,7 @@ struct EngineContainmentPatchTests {
     @Test func aFoundCopyIsNotMovedThroughALinkSwappedIn() async throws {
         // x.bin is missing and a complete copy sits in the folder; `sub` becomes a link out of
         // the folder right before the repair moves the copy to sub/x.bin.
-        let staged = try stage("rename-onto", members: ["sub/x.bin"])
+        let staged = try await stage("rename-onto", members: ["sub/x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let sub = staged.folder.appendingPathComponent("sub")
         let copy = staged.folder.appendingPathComponent("copy.bin")
@@ -275,10 +277,10 @@ struct EngineContainmentPatchTests {
 
     private static let deepPath = (1...60).map { "d\($0)" }.joined(separator: "/") + "/x.bin"
 
-    @Test func aDeepMemberRepairsWithFewDescriptorsToSpare() throws {
+    @Test func aDeepMemberRepairsWithFewDescriptorsToSpare() async throws {
         // The walk down to a member holds only a few folders open at a time, so a member sixty
         // folders down still verifies and repairs in a process allowed 40 open files.
-        let staged = try stage("deep", members: [Self.deepPath])
+        let staged = try await stage("deep", members: [Self.deepPath])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let member = staged.folder.appendingPathComponent(Self.deepPath)
         let original = try Data(contentsOf: member)
@@ -289,11 +291,11 @@ struct EngineContainmentPatchTests {
         #expect(try Data(contentsOf: member) == original)
     }
 
-    @Test func aLinkInThroughAnAliasOfADeepFolderHoldsFewDescriptors() throws {
+    @Test func aLinkInThroughAnAliasOfADeepFolderHoldsFewDescriptors() async throws {
         // x.bin is an absolute link to an alias, outside the set's folder, of a folder sixty
         // levels down inside it. Finding that the alias leads back in climbs sixty folders;
         // the walk keeps only a few of them open, so it works in a process allowed 40 files.
-        let staged = try stage("deep-alias", members: ["x.bin"])
+        let staged = try await stage("deep-alias", members: ["x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let deep = (1...60).map { "d\($0)" }.joined(separator: "/")
         let folder = staged.folder.appendingPathComponent(deep)
@@ -314,7 +316,7 @@ struct EngineContainmentPatchTests {
         // into the set. The walk cannot tell whether it comes back in, and says why, rather
         // than that it leads out.
         guard getuid() != 0 else { return }  // root reads any folder
-        let staged = try stage("locked-hop", members: ["x.bin"])
+        let staged = try await stage("locked-hop", members: ["x.bin"])
         let locked = staged.outside.appendingPathComponent("locked")
         defer {
             try? FileManager.default.setAttributes(
@@ -339,11 +341,12 @@ struct EngineContainmentPatchTests {
             "\(run.lines)")
     }
 
-    @Test func onAVolumeThatCannotRenameExclusivelyMovingAsideSkipsANameAlreadyThere() throws {
+    @Test func onAVolumeThatCannotRenameExclusivelyMovingAsideSkipsANameAlreadyThere() async throws
+    {
         // The helper's exclusive rename fails as on exFAT, FAT and SMB. Moving the damaged
         // y.bin aside falls back to a plain rename after the no-follow probe, which skips the
         // y.bin.1 already there: the repair completes and y.bin.1 is untouched.
-        let staged = try stage("no-exclusive-rename", members: ["y.bin"])
+        let staged = try await stage("no-exclusive-rename", members: ["y.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let y = staged.folder.appendingPathComponent("y.bin")
         let original = try Data(contentsOf: y)
@@ -372,10 +375,10 @@ struct EngineContainmentPatchTests {
 
     /// A set over a.bin and a.bin.1 with a.bin damaged and a.bin.1's data under copy.bin: the
     /// name a.bin would be moved aside to on disk is free, but the repair fills it later.
-    private func stageAsideOntoAMember() throws -> (
+    private func stageAsideOntoAMember() async throws -> (
         root: URL, folder: URL, par: URL, copy: URL, damaged: Data, original: Data, member: Data
     ) {
-        let staged = try stage("aside-onto-member", members: ["a.bin.1"])
+        let staged = try await stage("aside-onto-member", members: ["a.bin.1"])
         let a = staged.folder.appendingPathComponent("a.bin")
         let original = try Data(contentsOf: a)
         let member = try Data(contentsOf: staged.folder.appendingPathComponent("a.bin.1"))
@@ -387,7 +390,7 @@ struct EngineContainmentPatchTests {
     }
 
     @Test func aDamagedFileIsNeverMovedAsideToANameTheSetFillsLater() async throws {
-        let staged = try stageAsideOntoAMember()
+        let staged = try await stageAsideOntoAMember()
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let run = Run()
 
@@ -400,10 +403,10 @@ struct EngineContainmentPatchTests {
         #expect(try Data(contentsOf: folder.appendingPathComponent("a.bin.2")) == staged.damaged)
     }
 
-    @Test func onAVolumeThatCannotRenameExclusivelyNoSetNameIsUsedToMoveAside() throws {
+    @Test func onAVolumeThatCannotRenameExclusivelyNoSetNameIsUsedToMoveAside() async throws {
         // The same, in the helper with its exclusive rename failing as on exFAT, FAT and SMB:
         // both the move aside and the move into place take the fallback.
-        let staged = try stageAsideOntoAMember()
+        let staged = try await stageAsideOntoAMember()
         defer { try? FileManager.default.removeItem(at: staged.root) }
 
         let process = Process()
@@ -427,11 +430,11 @@ struct EngineContainmentPatchTests {
     }
 
     @Test(arguments: [true, false])
-    func aFoundCopyIsNeverMovedOntoAFileThatAppearedAtItsName(exclusiveRename: Bool) throws {
+    func aFoundCopyIsNeverMovedOntoAFileThatAppearedAtItsName(exclusiveRename: Bool) async throws {
         // x.bin is missing and a complete copy sits in the folder. In the helper, a file is
         // written at x.bin right before the copy is moved there (after every check), on a
         // volume that renames exclusively and on one that cannot. It is never replaced.
-        let staged = try stage("rename-into-place", members: ["x.bin"])
+        let staged = try await stage("rename-into-place", members: ["x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let x = staged.folder.appendingPathComponent("x.bin")
         let copy = staged.folder.appendingPathComponent("copy.bin")
@@ -458,10 +461,10 @@ struct EngineContainmentPatchTests {
         #expect(try Data(contentsOf: copy) == member)
     }
 
-    @Test func runningOutOfDescriptorsRefusesTheRunWithTheReason() throws {
+    @Test func runningOutOfDescriptorsRefusesTheRunWithTheReason() async throws {
         // Allowed 9 open files, the engine can read the recovery files but not walk down to the
         // member: it says why and stops before anything is moved, never calling it missing.
-        let staged = try stage("deep-starved", members: [Self.deepPath])
+        let staged = try await stage("deep-starved", members: [Self.deepPath])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let member = staged.folder.appendingPathComponent(Self.deepPath)
         let damaged = try damage(member)
@@ -478,7 +481,7 @@ struct EngineContainmentPatchTests {
         // x.bin is missing and its data sits outside the folder. The run is given extra.bin, an
         // ordinary file in the folder; as the engine starts on the extra files, extra.bin
         // becomes a link to the outside copy. The engine must not read it there.
-        let staged = try stage("extra-swap", members: ["x.bin"])
+        let staged = try await stage("extra-swap", members: ["x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let copy = staged.outside.appendingPathComponent("copy.bin")
         try FileManager.default.moveItem(
@@ -505,7 +508,7 @@ struct EngineContainmentPatchTests {
         // The repair makes sub/x.bin; before it checks the result, `sub` becomes a link to an
         // outside folder holding another x.bin that cannot be read. Reopening the result fails,
         // so the engine deletes what it made: never the outside file.
-        let staged = try stage("delete", members: ["sub/x.bin"])
+        let staged = try await stage("delete", members: ["sub/x.bin"])
         let target = staged.outside.appendingPathComponent("target")
         let outsideFile = target.appendingPathComponent("x.bin")
         defer {
@@ -540,7 +543,7 @@ struct EngineContainmentPatchTests {
         // As above, but `sub` becomes a link to another folder of the set, `other`, holding
         // its own x.bin that cannot be read. The walk may follow that link (it stays inside),
         // but the file it reaches is not the one the run made, so it is left alone.
-        let staged = try stage("delete-inside", members: ["sub/x.bin"])
+        let staged = try await stage("delete-inside", members: ["sub/x.bin"])
         let other = staged.folder.appendingPathComponent("other")
         let otherFile = other.appendingPathComponent("x.bin")
         defer {
@@ -579,7 +582,7 @@ struct EngineContainmentPatchTests {
     // MARK: - Patch 19: links that stay inside the folder work as before
 
     @Test func aMemberThatIsALinkInsideTheFolderVerifiesAndRepairs() async throws {
-        let staged = try stage("in-link-member", members: ["x.bin"])
+        let staged = try await stage("in-link-member", members: ["x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let x = staged.folder.appendingPathComponent("x.bin")
         let real = staged.folder.appendingPathComponent("data/real.bin")
@@ -603,7 +606,7 @@ struct EngineContainmentPatchTests {
 
     @Test(arguments: [true, false])
     func aMemberInALinkedFolderInsideTheFolderVerifiesAndRepairs(absolute: Bool) async throws {
-        let staged = try stage("in-link-folder", members: ["sub/x.bin"])
+        let staged = try await stage("in-link-folder", members: ["sub/x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let sub = staged.folder.appendingPathComponent("sub")
         let real = staged.folder.appendingPathComponent("store/real")
@@ -630,7 +633,7 @@ struct EngineContainmentPatchTests {
     }
 
     @Test func aCopyFoundInALinkedFolderInsideTheFolderIsMovedIntoPlace() async throws {
-        let staged = try stage("in-link-copy", members: ["x.bin"])
+        let staged = try await stage("in-link-copy", members: ["x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let x = staged.folder.appendingPathComponent("x.bin")
         let store = staged.folder.appendingPathComponent("store")
@@ -650,7 +653,7 @@ struct EngineContainmentPatchTests {
         // x.bin is a link to r.bin, a file in the same folder that is not a member. Through the
         // app (which also hands the engine the folder's other files), the set verifies clean and
         // r.bin keeps its name.
-        let staged = try stage("link-to-sibling", members: ["x.bin"])
+        let staged = try await stage("link-to-sibling", members: ["x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let x = staged.folder.appendingPathComponent("x.bin")
         let r = staged.folder.appendingPathComponent("r.bin")
@@ -680,7 +683,7 @@ struct EngineContainmentPatchTests {
     @Test(arguments: [2, 40])
     func aRepairStillMakesTheFoldersAMissingMemberNeeds(depth: Int) async throws {
         let path = (1...depth).map { "d\($0)" }.joined(separator: "/") + "/x.bin"
-        let staged = try stage("make-folders", members: [path])
+        let staged = try await stage("make-folders", members: [path])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let x = staged.folder.appendingPathComponent(path)
         let original = try Data(contentsOf: x)
@@ -699,7 +702,7 @@ struct EngineContainmentPatchTests {
         // search permission, so sub/x.bin can never be made. The repair must say so before it
         // moves a.bin aside.
         if what == "folderCannotBeSearched" && getuid() == 0 { return }
-        let staged = try stage("folder-on-the-way", members: ["sub/x.bin"])
+        let staged = try await stage("folder-on-the-way", members: ["sub/x.bin"])
         let sub = staged.folder.appendingPathComponent("sub")
         defer {
             chmod(sub.path, 0o755)
@@ -733,7 +736,7 @@ struct EngineContainmentPatchTests {
     }
 
     @Test func aDamagedMemberInASubfolderIsStillRepairedInPlace() async throws {
-        let staged = try stage("repair-in-place", members: ["sub/x.bin"])
+        let staged = try await stage("repair-in-place", members: ["sub/x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let x = staged.folder.appendingPathComponent("sub/x.bin")
         let original = try Data(contentsOf: x)
@@ -749,7 +752,7 @@ struct EngineContainmentPatchTests {
 
     @Test(arguments: ["sub/..", ".", "sub/./b.bin", "sub//b.bin"])
     func aNameThatIsNotAPlainPathIsRefusedByTheEngine(name: String) async throws {
-        let staged = try stage("dot-name", members: ["b.bin"])
+        let staged = try await stage("dot-name", members: ["b.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         try FileManager.default.createDirectory(
             at: staged.folder.appendingPathComponent("sub"), withIntermediateDirectories: true)
@@ -811,7 +814,7 @@ struct EngineContainmentPatchTests {
     func aMemberLinkedInsideTheFolderAnyWayTheAppAcceptsVerifiesAndRepairs(
         spelling: InFolderSpelling
     ) async throws {
-        let staged = try stage(
+        let staged = try await stage(
             "spelled-\(spelling.rawValue)", members: ["x.bin"], folderName: spelling.folderName)
         defer { try? FileManager.default.removeItem(at: staged.root) }
         // Links beside the set's folder, outside it, pointing back in.
@@ -855,7 +858,7 @@ struct EngineContainmentPatchTests {
     @Test func aTargetTheEngineRefusesStopsTheRunBeforeAnythingIsMoved() async throws {
         // y.bin is damaged (a repair would move it aside first); x.bin is a link to nothing.
         // The refusal is known before the run starts, so nothing is moved or created.
-        let staged = try stage("refuse-first", members: ["x.bin", "y.bin"])
+        let staged = try await stage("refuse-first", members: ["x.bin", "y.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let x = staged.folder.appendingPathComponent("x.bin")
         try FileManager.default.removeItem(at: x)
@@ -893,7 +896,7 @@ struct EngineContainmentPatchTests {
             files.append(url)
         }
         let par = folder.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: files, blockSize: 4096, recoveryBlockCount: 20)
         for name in names.dropFirst() {
             try FileManager.default.removeItem(at: folder.appendingPathComponent(name))
@@ -932,7 +935,7 @@ struct EngineUnholdableNameTests {
 
     /// A set over a.bin, x.bin and y.bin whose description names x.bin `name` instead, with
     /// x.bin still there (so its data is found under its old name) and y.bin damaged.
-    private func stage(_ name: Name) throws -> (dir: URL, par: URL, damaged: Data) {
+    private func stage(_ name: Name) async throws -> (dir: URL, par: URL, damaged: Data) {
         let dir = FileManager.default.temporaryDirectory
             .appendingPathComponent("unholdable-\(name.rawValue)-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
@@ -943,7 +946,7 @@ struct EngineUnholdableNameTests {
             files.append(url)
         }
         let par = dir.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: files, blockSize: 4096, recoveryBlockCount: 20)
         try Par2Surgery.rewrite(folder: dir) { packet in
             guard packet.type == Par2Surgery.fileDescType,
@@ -1005,7 +1008,7 @@ struct EngineUnholdableNameTests {
 
     @Test(arguments: Name.allCases)
     func aVerifyCallsItMissingAndFindsItsDataUnderAnotherName(name: Name) async throws {
-        let staged = try stage(name)
+        let staged = try await stage(name)
         defer { try? FileManager.default.removeItem(at: staged.dir) }
         let (result, lines) = await shim(
             staged.par, extra: staged.dir.appendingPathComponent("x.bin"), repair: false)
@@ -1018,7 +1021,7 @@ struct EngineUnholdableNameTests {
 
     @Test(arguments: Name.allCases)
     func aRepairThatWouldHaveToMakeItChangesNothing(name: Name) async throws {
-        let staged = try stage(name)
+        let staged = try await stage(name)
         defer { try? FileManager.default.removeItem(at: staged.dir) }
         let before = try names(staged.dir)
         let (result, lines) = await shim(
@@ -1051,7 +1054,7 @@ struct EngineUnholdableNameTests {
             files.append(url)
         }
         let par = dir.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: files, blockSize: 4096, recoveryBlockCount: 20)
         let x = dir.appendingPathComponent("x.bin")
         var damaged = try Data(contentsOf: x)
@@ -1078,7 +1081,7 @@ struct EngineUnholdableNameTests {
     }
 
     @Test func throughTheAppAVerifyShowsItMissingAndARepairSaysWhy() async throws {
-        let staged = try stage(.tooLong)
+        let staged = try await stage(.tooLong)
         defer { try? FileManager.default.removeItem(at: staged.dir) }
         try FileManager.default.removeItem(at: staged.dir.appendingPathComponent("x.bin"))
 

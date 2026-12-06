@@ -74,19 +74,10 @@ struct CaseDifferingTargetTests {
         let second = dir.appendingPathComponent("Movie.part02.rar")
         try pattern(40960, seed: 8).write(to: second)
         let anchor = dir.appendingPathComponent("set.par2")
-        // createSet blocks; keep it off the cooperative pool (Par2Create's own contract).
-        let created: Bool = await withCheckedContinuation { continuation in
-            EngineRunSupport.serialQueue.async {
-                do {
-                    try Par2Create.createSet(
-                        parFile: anchor, files: [capitalised, second], blockSize: 4096,
-                        recoveryBlockCount: 6)
-                    continuation.resume(returning: true)
-                } catch {
-                    continuation.resume(returning: false)
-                }
-            }
-        }
+        let created =
+            (try? await Par2Create.createSet(
+                parFile: anchor, files: [capitalised, second], blockSize: 4096,
+                recoveryBlockCount: 6)) != nil
         try #require(created)
 
         // Rename to the spelling a downloader or a copy might leave, then damage 5 of 10 blocks.

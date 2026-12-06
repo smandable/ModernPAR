@@ -22,11 +22,11 @@ struct Par2ParserScanBudgetTests {
     }
 
     /// A real set over one file, in `dir`; returns its index file.
-    private func makeSet(in dir: URL) throws -> URL {
+    private func makeSet(in dir: URL) async throws -> URL {
         let file = dir.appendingPathComponent("a.bin")
         try Data((0..<40_000).map { _ in UInt8.random(in: .min ... .max) }).write(to: file)
         let par = dir.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: [file], blockSize: 4096, recoveryBlockCount: 4)
         return par
     }
@@ -58,10 +58,10 @@ struct Par2ParserScanBudgetTests {
     }
 
     /// A real set whose largest volume is over a MiB; returns that volume.
-    private func makeLargeVolume(in dir: URL) throws -> URL {
+    private func makeLargeVolume(in dir: URL) async throws -> URL {
         let file = dir.appendingPathComponent("a.bin")
         try Data((0..<(4 << 20)).map { _ in UInt8.random(in: .min ... .max) }).write(to: file)
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: dir.appendingPathComponent("set.par2"), files: [file],
             blockSize: 256 * 1024, recoveryBlockCount: 8)
         let volumes = try FileManager.default.contentsOfDirectory(
@@ -79,7 +79,7 @@ struct Par2ParserScanBudgetTests {
     @Test func aDamagedRealFileStillYieldsEveryOtherPacket() async throws {
         let dir = try scratch()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let volume = try makeLargeVolume(in: dir)
+        let volume = try await makeLargeVolume(in: dir)
         let intactData = try Data(contentsOf: volume)
         let intact = Par2Parser.scan(intactData)
         #expect(intact.packets.count > 8)
@@ -120,7 +120,7 @@ struct Par2ParserScanBudgetTests {
     @Test func aCancelledOpenStopsReadingTheSet() async throws {
         let dir = try scratch()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let par = try makeSet(in: dir)
+        let par = try await makeSet(in: dir)
         let task = Task {
             withUnsafeCurrentTask { $0?.cancel() }
             return Result { try Par2Parser.loadSet(anchor: par) }
@@ -133,7 +133,7 @@ struct Par2ParserScanBudgetTests {
     @Test func theEngineStopsScanningWhereTheAppDoes() async throws {
         let dir = try scratch()
         defer { try? FileManager.default.removeItem(at: dir) }
-        let par = try makeSet(in: dir)
+        let par = try await makeSet(in: dir)
         let data = crafted(prefix: 128 * 1024, index: try Data(contentsOf: par))
         try data.write(to: par)
 

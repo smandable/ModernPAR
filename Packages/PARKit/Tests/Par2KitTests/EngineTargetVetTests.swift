@@ -89,7 +89,7 @@ struct EngineTargetVetTests {
         try random(40_000).write(to: a)
         try random(20_000).write(to: b)
         let par = folder.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: [a, b], blockSize: 4096, recoveryBlockCount: 20)
         try Par2Surgery.rewrite(folder: folder) { packet in
             guard packet.type == Par2Surgery.fileDescType,
@@ -125,7 +125,7 @@ struct EngineTargetVetTests {
         try random(40_000).write(to: a)
         try random(20_000).write(to: d)
         let par = folder.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: [a, d], blockSize: 4096, recoveryBlockCount: 20)
         try Par2Surgery.rewrite(folder: folder) { packet in
             guard packet.type == Par2Surgery.fileDescType,
@@ -161,7 +161,7 @@ struct EngineTargetVetTests {
         try firstData.write(to: first)
         try random(20_000).write(to: second)
         let par = folder.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: [first, second], blockSize: 4096, recoveryBlockCount: 20)
         let composed = "\u{E9}.bin"
         let decomposed = "e\u{301}.bin"
@@ -218,9 +218,9 @@ struct EngineTargetVetTests {
         try random(20_000).write(to: b)
         try random(20_000).write(to: x)
         let par = folder.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: [a, b], blockSize: 4096, recoveryBlockCount: 4)
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: other.appendingPathComponent("b.par2"), files: [x], blockSize: 4096,
             recoveryBlockCount: 10)
 
@@ -262,9 +262,9 @@ struct EngineTargetVetTests {
         try random(20_000).write(to: b)
         try random(20_000).write(to: c)
         let par = folder.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: [a, b], blockSize: 4096, recoveryBlockCount: 4)
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: other.appendingPathComponent("c.par2"), files: [c], blockSize: 4096,
             recoveryBlockCount: 10)
         let setB = try par2Files(in: other).reduce(into: Data()) {
@@ -311,7 +311,7 @@ struct EngineTargetVetTests {
         try random(40_000).write(to: a)
         try random(20_000).write(to: x)
         let par = folder.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: [a, x], blockSize: 4096, recoveryBlockCount: 20)
 
         var description: Par2Surgery.Packet?
@@ -364,7 +364,7 @@ struct EngineTargetVetTests {
         try random(40_000).write(to: a)
         try random(20_000).write(to: x)
         let par = folder.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: [a, x], blockSize: 4096, recoveryBlockCount: 20)
         var hidden: Par2Surgery.Packet?
         var mainBody: Data?
@@ -435,7 +435,7 @@ struct EngineTargetVetTests {
         try random(40_000).write(to: a)
         try random(20_000).write(to: b)
         let par = dir.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: [a, b], blockSize: 4096, recoveryBlockCount: 8)
         var description: Par2Surgery.Packet?
         var mainBody: Data?
@@ -477,7 +477,7 @@ struct EngineTargetVetTests {
         try random(40_000).write(to: a)
         try random(30_000).write(to: cafe)
         let par = dir.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: [a, cafe], blockSize: 4096, recoveryBlockCount: 8)
         try Par2Surgery.rewrite(folder: dir) { packet in
             guard packet.type == Par2Surgery.fileDescType,

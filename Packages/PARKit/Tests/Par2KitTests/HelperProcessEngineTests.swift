@@ -240,7 +240,7 @@ struct HelperProcessEngineTests {
             (DamagedVolumeSet.applyForeignDamage, DamagedVolumeSet.foreignDamage),
             (DamagedVolumeSet.applyInterruptedRepairShape, DamagedVolumeSet.interruptedRepair),
         ] {
-            let set = try DamagedVolumeSet.make()
+            let set = try await DamagedVolumeSet.make()
             defer { set.remove() }
             try damage(set)()
             let events = await collect(
