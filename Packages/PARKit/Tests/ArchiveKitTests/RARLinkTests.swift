@@ -60,7 +60,8 @@ struct RARLinkTests {
         try "mine\n".write(to: url, atomically: false, encoding: .utf8)
         chmod(url.path, 0o644)
         var times = [
-            timespec(tv_sec: 1_000_000_000, tv_nsec: 0), timespec(tv_sec: 1_000_000_000, tv_nsec: 0),
+            timespec(tv_sec: 1_000_000_000, tv_nsec: 0),
+            timespec(tv_sec: 1_000_000_000, tv_nsec: 0),
         ]
         utimensat(AT_FDCWD, url.path, &times, 0)
         var info = stat()
@@ -226,7 +227,9 @@ struct RARLinkTests {
             logLines(events).contains(
                 "Skipped \"d/./\u{301}v\" (its path leads through a link)."))
         let out = folder.appendingPathComponent(String(archive.dropLast(4)))
-        #expect(try String(contentsOf: out.appendingPathComponent("after.txt"), encoding: .utf8) == "a\n")
+        #expect(
+            try String(contentsOf: out.appendingPathComponent("after.txt"), encoding: .utf8)
+                == "a\n")
         // Neither link is left: one leads to the top of the output, the other through it.
         for path in FileManager.default.subpaths(atPath: folder.path) ?? [] {
             #expect(linkTarget(folder.appendingPathComponent(path)) == nil, "\(path) is a link")
@@ -597,7 +600,8 @@ struct RARLinkTests {
         #expect(withheld([file("d/x"), link("d/l", .symlink, "../d/sub/../x")]) == [1])
         #expect(withheld([file("d/x"), link("d/sub/l", .symlink, "../x")]).isEmpty)
         #expect(withheld([file("e/x"), link("d/l", .symlink, "../e/x")]).isEmpty)
-        #expect(withheld([file("e/x"), link("d/l", .symlink, "../e/../d/l2"), file("d/l2")]) == [1])
+        #expect(
+            withheld([file("e/x"), link("d/l", .symlink, "../e/../d/l2"), file("d/l2")]) == [1])
         // A symlink resolves from its own folder, through folders by name.
         #expect(withheld([file("d/a"), file("d/A"), link("d/s", .symlink, "A")]) == [2])
         #expect(withheld([file("d/a"), file("d/A"), link("d/s", .symlink, "a")]).isEmpty)
