@@ -21,6 +21,9 @@ public struct StatusBar: View {
     /// Why the run failed, in the engine's words, shown after the status once the run is
     /// over (the session's `failureReason`).
     let detail: String?
+    /// What the line says in place of `docStatus` while the window waits (`IdleStatusText`);
+    /// nil to say the status itself.
+    let idleText: String?
     let onCancel: () -> Void
     @State private var announcer = OutcomeAnnouncer()
     @State private var presence = Presence()
@@ -33,6 +36,7 @@ public struct StatusBar: View {
         declinedPrompt: Bool = false,
         outcomeSequence: Int = 0,
         detail: String? = nil,
+        idleText: String? = nil,
         onCancel: @escaping () -> Void
     ) {
         self.docStatus = docStatus
@@ -42,6 +46,7 @@ public struct StatusBar: View {
         self.declinedPrompt = declinedPrompt
         self.outcomeSequence = outcomeSequence
         self.detail = detail
+        self.idleText = idleText
         self.onCancel = onCancel
     }
 
@@ -62,7 +67,7 @@ public struct StatusBar: View {
                 .lineLimit(2)
                 .help(statusLine)
                 .accessibilityLabel("Status")
-                .accessibilityValue(spoken(docStatus.spokenLabel))
+                .accessibilityValue(spoken(idleText ?? docStatus.spokenLabel))
             Spacer()
             if isBusy {
                 ProgressView(value: progress)
@@ -115,7 +120,7 @@ public struct StatusBar: View {
         }
     }
 
-    private var label: String { docStatus.label }
+    private var label: String { idleText ?? docStatus.label }
 
     /// The reason a run failed, once it is over.
     private var shownDetail: String? { isBusy ? nil : detail }
@@ -129,6 +134,27 @@ public struct StatusBar: View {
     }
 
     private func spoken(_ text: String) -> String { DocStatus.line(text, detail: shownDetail) }
+}
+
+/// What the status line says while a window waits, in place of one phrase for three
+/// situations: nothing at all in an empty window, that it waits its turn behind another
+/// window, or that the set it shows has not been checked yet (a restored window waits to be
+/// asked). Nil when the status itself should be said.
+enum IdleStatusText {
+    static let waitingForTurn = "Waiting for another window to finish…"
+    static let notVerified = "Not verified yet. Click Verify to check the files."
+    static let notExtracted = "Not extracted yet. Click Extract to extract the archive."
+
+    static func make(
+        docStatus: DocStatus, isBusy: Bool, isWaitingForTurn: Bool, hasDocument: Bool,
+        isArchive: Bool
+    ) -> String? {
+        guard !isBusy else { return nil }
+        if isWaitingForTurn { return waitingForTurn }
+        guard docStatus == .waitingToStart else { return nil }
+        guard hasDocument else { return "" }
+        return isArchive ? notExtracted : notVerified
+    }
 }
 
 /// The glyph beside the status line: a green check mark for success, a red octagon for a
@@ -223,7 +249,7 @@ struct OutcomeAnnouncer {
 extension DocStatus {
     /// Whether this is how a run ended, worth announcing — not a state the window passes
     /// through (an automatic post-process step that stages an archive without running it
-    /// ends busy at "Waiting to start").
+    /// ends busy at `.waitingToStart`).
     var isRunOutcome: Bool {
         switch self {
         case .waitingToStart, .newParFileNeeded, .checking, .repairing, .extracting, .creating:
@@ -253,7 +279,8 @@ extension DocStatus {
 
     var label: String {
         switch self {
-        case .waitingToStart: return "Waiting to start"
+        // Said only while a run starts: a window that waits says why (`IdleStatusText`).
+        case .waitingToStart: return "Starting…"
         case .folderAccessNeeded: return "Folder access needed — click Grant Folder Access…"
         case .cancelled: return "Canceled."
         case .newParFileNeeded: return "Ready to create."

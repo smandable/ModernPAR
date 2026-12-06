@@ -815,7 +815,7 @@ public final class OperationSession {
     }
 
     /// The user declined the folder grant; stay open in parse-only mode. The status line
-    /// says so (the log pane is hidden by default, and a window stuck on "Waiting to start"
+    /// says so (the log pane is hidden by default, and a window stuck on a waiting status line
     /// with no explanation was the r/macapps report, 2026-07) — the UI reacts to
     /// `.folderAccessNeeded` with a banner and a "Grant Folder Access…" button.
     public func folderGrantDeclined() {

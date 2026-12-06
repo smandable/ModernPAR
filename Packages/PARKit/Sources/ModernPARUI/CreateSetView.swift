@@ -66,9 +66,14 @@ struct CreateSetView: View {
                 }
             }
             Divider()
+            // An empty create window has nothing to report yet.
             StatusBar(
                 docStatus: displayStatus, progress: session.progress,
-                isBusy: session.isBusy, onCancel: { session.cancel() })
+                isBusy: session.isBusy,
+                idleText: IdleStatusText.make(
+                    docStatus: displayStatus, isBusy: session.isBusy, isWaitingForTurn: false,
+                    hasDocument: false, isArchive: false),
+                onCancel: { session.cancel() })
         }
         .frame(minWidth: 560, minHeight: 460)
         .navigationTitle(isPar1 ? MenuTitles.newPar1Set : MenuTitles.newPar2Set)

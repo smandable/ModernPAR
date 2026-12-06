@@ -133,6 +133,7 @@ public struct SetWindow: View {
                 declinedPrompt: session.passwordPromptDeclined,
                 outcomeSequence: session.runEnded,
                 detail: session.failureReason,
+                idleText: idleStatusText,
                 onCancel: {
                     // Cancelling a chained extraction means "keep this window" — a stale
                     // armed flag would close it after a LATER successful extraction.
@@ -142,6 +143,15 @@ public struct SetWindow: View {
             )
         }
         .frame(minWidth: 560, minHeight: 360)
+    }
+
+    /// What the status line says while the window waits (`IdleStatusText`).
+    private var idleStatusText: String? {
+        IdleStatusText.make(
+            docStatus: session.docStatus, isBusy: session.isBusy,
+            isWaitingForTurn: place.isWaitingForTurn,
+            hasDocument: session.anchorURL != nil || session.parSet != nil,
+            isArchive: isArchiveSession)
     }
 
     private func rememberWindowSize(_ size: CGSize) {
@@ -885,7 +895,7 @@ public struct SetWindow: View {
     /// Shown even under unattended operation: the grant is a ONE-TIME capability prompt
     /// (remembered across launches; a parent folder covers everything inside it), not a
     /// per-run dialog, and no automation can proceed without it. Suppressing it left
-    /// unattended users staring at "Waiting to start" with a picker that never came
+    /// unattended users staring at a waiting status line with a picker that never came
     /// (r/macapps report, 2026-07). A decline under unattended mode is still surfaced as a
     /// notification, since the window may not be in front.
     private func runGrantPanel() -> Bool {
