@@ -678,8 +678,9 @@ public struct SetWindow: View {
     }
 
     /// The open body shared by user opens and the queued claimant path (which must keep its
-    /// ticket, settling it only on a failure exit).
+    /// ticket, settling it only on a failure exit). What it opens goes on File ▸ Open Recent.
     private func performOpen(_ url: URL) {
+        model.recents.record(url)
         let isDirectory =
             (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
         if !isDirectory, let extractor = model.extractor(forArchiveAt: url) {
@@ -835,6 +836,7 @@ public struct SetWindow: View {
     /// The fresh-route auto-run body — called directly (simultaneous) or when the multi-open
     /// queue reaches this window's ticket.
     private func startFreshRun(_ url: URL, mode: SessionRoute.Mode, autoRepair: Bool) {
+        model.recents.record(url)
         if mode == .extractArchive {
             guard let extractor = model.extractor(forArchiveAt: url) else {
                 place.release()

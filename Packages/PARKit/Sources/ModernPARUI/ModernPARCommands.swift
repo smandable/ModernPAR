@@ -52,6 +52,10 @@ public struct ModernPARCommands: Commands {
             }
             .keyboardShortcut("o")
 
+            Menu(MenuTitles.openRecent) {
+                RecentItemsMenuContent(recents: model.recents, open: openRecent)
+            }
+
             Button(MenuTitles.extractArchive) {
                 guard let url = OpenArchivePanel.present() else { return }
                 if let emptyWindowOpener {
@@ -199,6 +203,17 @@ public struct ModernPARCommands: Commands {
         }
     }
 
+    /// An Open Recent item: opened as any open is, or, when it is gone, said so and taken
+    /// off the list.
+    private func openRecent(_ item: RecentItem) {
+        switch RecentOpening.resolve(item, in: model.recents) {
+        case .open(let url, let bookmark):
+            open(url, bookmark: bookmark)
+        case .gone(let name):
+            RecentOpening.reportGone(name: name)
+        }
+    }
+
     /// A new create window, which takes the place of an empty, untouched key window.
     private func openNew(_ route: SessionRoute) {
         if let emptyWindowOpener {
@@ -224,6 +239,7 @@ enum MenuTitles {
     static let newPar2Set = "New PAR2 Set"
     static let newPar1Set = "New PAR1 Set"
     static let open = "Open…"
+    static let openRecent = "Open Recent"
     static let extractArchive = "Extract Archive…"
     static let selectFilesWithProblems = "Select Files with Problems"
     static let verifyAndRepair = "Verify and Repair"
