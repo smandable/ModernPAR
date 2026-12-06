@@ -122,6 +122,13 @@ struct RARTwinNameTests {
                 == [1: "X 2/1", 2: "X 2/2", 3: "X 2"])
         // Exact duplicates are kept too: the second gets a number.
         #expect(plan([("d.txt", false), ("d.txt", false)]) == [1: "d 2.txt"])
+        // Each rename is reported once, by the first entry that needs it.
+        let nested = RAROutputPlan.plan([
+            .init(path: "a", isDirectory: false), .init(path: "A/b", isDirectory: false),
+            .init(path: "A/B/c", isDirectory: false),
+        ])
+        #expect(nested.paths == [1: "A 2/b", 2: "A 2/B 2/c"])
+        #expect(nested.notes.mapValues(\.count) == [1: 1, 2: 1])
         // A number a real entry uses is passed over, folders included.
         #expect(
             plan([("b.txt", false), ("B.txt", false), ("B 2.txt/in", false)])

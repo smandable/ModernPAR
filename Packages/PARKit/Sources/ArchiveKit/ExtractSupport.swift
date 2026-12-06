@@ -213,8 +213,8 @@ final class ExtractBridge: @unchecked Sendable {
     /// staging paths) the shim's `destination_override` callback serves. Empty for zip.
     private let rowsByIndex: [Int: ExtractRowRef]
     private let overridePathsByIndex: [Int: String]
-    /// RAR only: a log line to write when an entry starts (a rename it is the first to need).
-    private let notesByIndex: [Int: String]
+    /// RAR only: log lines to write when an entry starts (renames it is the first to need).
+    private let notesByIndex: [Int: [String]]
     /// Encrypted entries in pre-RAR5 formats only — RAR5 verifies passwords up front (check
     /// value), so only legacy formats can masquerade a wrong password as a CRC failure.
     private let legacyEncryptedNames: Set<String>
@@ -247,7 +247,7 @@ final class ExtractBridge: @unchecked Sendable {
         rowsByIndex: [Int: ExtractRowRef] = [:],
         legacyEncryptedIndices: Set<Int> = [],
         overridePathsByIndex: [Int: String] = [:],
-        notesByIndex: [Int: String] = [:]
+        notesByIndex: [Int: [String]] = [:]
     ) {
         self.continuation = continuation
         self.idsByName = idsByName
@@ -275,7 +275,7 @@ final class ExtractBridge: @unchecked Sendable {
     }
 
     func fileStart(_ name: String, index: Int? = nil) {
-        if let index, let note = notesByIndex[index] { continuation.yield(.logLine(note)) }
+        for note in index.flatMap({ notesByIndex[$0] }) ?? [] { continuation.yield(.logLine(note)) }
         if let row = row(index: index, name: name) {
             lock.lock()
             openRows.insert(row.id)

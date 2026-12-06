@@ -19,8 +19,8 @@ enum RAROutputPlan {
         /// Entry index (archive order) → the staging-relative path it is written to instead of
         /// its own. Only entries that move are listed.
         var paths: [Int: String] = [:]
-        /// Entry index → a log line about a rename that entry is the first to need.
-        var notes: [Int: String] = [:]
+        /// Entry index → log lines about the renames that entry is the first to need.
+        var notes: [Int: [String]] = [:]
     }
 
     struct Entry {
@@ -73,7 +73,7 @@ enum RAROutputPlan {
                 var candidate = join(output, part)
                 if kinds[diskKey(candidate)] == .file {
                     let renamed = freeSibling(of: candidate)
-                    plan.notes[index] = note(original, renamed)
+                    plan.notes[index, default: []].append(note(original, renamed))
                     candidate = renamed
                 }
                 kinds[diskKey(candidate)] = .folder
@@ -94,7 +94,7 @@ enum RAROutputPlan {
                 var candidate = join(folder(components.dropLast(), index: index), last)
                 if kinds[diskKey(candidate)] != nil {
                     let renamed = freeSibling(of: candidate)
-                    plan.notes[index] = note(path, renamed)
+                    plan.notes[index, default: []].append(note(path, renamed))
                     candidate = renamed
                 }
                 kinds[diskKey(candidate)] = .file
