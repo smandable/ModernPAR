@@ -515,14 +515,53 @@ struct Par1HardeningTests {
         #expect(
             await create("set.par", files: urls, volumes: 5, in: folder, engine: creator)
                 == .createdSuccessfully)
-        #expect(creator.openFileStats.peakOpenFiles <= Par1FilePool.defaultBudget)
+        #expect((16...128).contains(creator.openFileStats.budget))
+        #expect(creator.openFileStats.peakOpenFiles <= creator.openFileStats.budget)
 
         try Data([0xEE, 0xEE]).write(to: urls[7])
         let repairer = Par1Engine()
         let events = try await run(
             anchor: "set.par", in: folder, autoRepair: true, engine: repairer)
         #expect(finalStatus(events) == .restoredSuccessfully)
-        #expect(repairer.openFileStats.peakOpenFiles <= Par1FilePool.defaultBudget)
+        #expect((16...128).contains(repairer.openFileStats.budget))
+        #expect(repairer.openFileStats.peakOpenFiles <= repairer.openFileStats.budget)
+    }
+
+    /// Within a small budget, the files a pass writes and the parity volumes it reads stay
+    /// open for the whole pass; only files beyond the budget are reopened, once per chunk.
+    @Test func aPassKeepsItsWritersAndVolumesOpen() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // Twenty files of three 1 MiB chunks.
+        let urls = try (0..<20).map { i -> URL in
+            let url = folder.appendingPathComponent(String(format: "f%03d.bin", i))
+            try Data(repeating: UInt8(i), count: 2 << 20 + 1).write(to: url)
+            return url
+        }
+        let creator = Par1CreateEngine(openFileBudget: 8)
+        #expect(
+            await create("set.par", files: urls, volumes: 2, in: folder, engine: creator)
+                == .createdSuccessfully)
+        // A volume: its header and list written before the pass, then one handle for the
+        // whole pass.
+        #expect(creator.openFileStats.fileOpens(named: "set.p01") == 3)
+        #expect(creator.openFileStats.fileOpens(named: "set.p02") == 3)
+        // A source: checked once before the pass; the first stay open for it, the last is
+        // reopened for each of its three chunks.
+        #expect(creator.openFileStats.fileOpens(named: "f000.bin") == 1)
+        #expect(creator.openFileStats.fileOpens(named: "f019.bin") == 1 + 3)
+        #expect(creator.openFileStats.peakOpenFiles <= 8)
+
+        try Data(repeating: 0xEE, count: 2 << 20 + 1).write(to: urls[19])
+        let repairer = Par1Engine(openFileBudget: 8)
+        let events = try await run(
+            anchor: "set.par", in: folder, autoRepair: true, engine: repairer)
+        #expect(finalStatus(events) == .restoredSuccessfully)
+        #expect(repairer.openFileStats.fileOpens(named: "set.p01") <= 2)
+        #expect(repairer.openFileStats.fileOpens(named: "f000.bin") <= 2)
+        #expect(repairer.openFileStats.fileOpens(named: "f018.bin") == 1 + 3)
+        #expect(repairer.openFileStats.peakOpenFiles <= 8)
+        #expect(try Data(contentsOf: urls[19]) == Data(repeating: 19, count: 2 << 20 + 1))
     }
 
     /// A repair whose rebuilt data does not match the roster changes nothing: the damaged
@@ -781,7 +820,7 @@ struct Par1HardeningTests {
         let urls = try makeFiles(3, in: folder)
         let victim = urls[1]
         let engine = Par1CreateEngine(
-            openFileBudget: Par1FilePool.defaultBudget,
+            openFileBudget: nil,
             hooks: Par1TestHooks(afterHashing: {
                 try? (grows ? Data([1, 0x01, 0x02]) : Data([0x77, 0x01])).write(to: victim)
             }))
@@ -804,7 +843,7 @@ struct Par1HardeningTests {
         defer { try? FileManager.default.removeItem(at: folder) }
         let urls = try makeFiles(3, in: folder)
         let engine = Par1CreateEngine(
-            openFileBudget: Par1FilePool.defaultBudget,
+            openFileBudget: nil,
             hooks: Par1TestHooks(beforeFinishingVolume: { url in
                 guard url.pathExtension == "p02" else { return }
                 if let handle = try? FileHandle(forWritingTo: url) {
@@ -831,7 +870,7 @@ struct Par1HardeningTests {
         let before = try contents(of: folder)
 
         let engine = Par1Engine(
-            openFileBudget: Par1FilePool.defaultBudget,
+            openFileBudget: nil,
             hooks: Par1TestHooks(beforeCheckingRebuild: { url in
                 guard let handle = try? FileHandle(forUpdating: url) else { return }
                 defer { try? handle.close() }
@@ -911,7 +950,7 @@ struct Par1HardeningTests {
         }
         // Something takes the name back the moment the damaged file has moved aside.
         let engine = Par1Engine(
-            openFileBudget: Par1FilePool.defaultBudget,
+            openFileBudget: nil,
             hooks: Par1TestHooks(beforePlacingRebuild: { url in
                 try? Data("squatter".utf8).write(to: url)
             }))
@@ -945,7 +984,7 @@ struct Par1HardeningTests {
         let before = try contents(of: folder)
         // The rebuilt file disappears before it can move in.
         let engine = Par1Engine(
-            openFileBudget: Par1FilePool.defaultBudget,
+            openFileBudget: nil,
             hooks: Par1TestHooks(beforePlacingRebuild: { url in
                 let names =
                     (try? FileManager.default.contentsOfDirectory(

@@ -11,17 +11,18 @@ import Foundation
 /// table lookups — no global state — but runs serialize anyway so two windows never hash
 /// the same disk concurrently.
 public final class Par1Engine: PAR2Engine, Sendable {
-    /// How many files one run may hold open at once (`Par1FilePool`).
-    let openFileBudget: Int
+    /// How many files one run may hold open at once (`Par1FilePool`); nil works it out when
+    /// the run starts.
+    let openFileBudget: Int?
     /// The most files a run of this engine held open at once, for the tests.
     let openFileStats = Par1OpenFileStats()
 
     /// Test seams (`Par1TestHooks`); empty in the app.
     let hooks: Par1TestHooks
 
-    public convenience init() { self.init(openFileBudget: Par1FilePool.defaultBudget) }
+    public convenience init() { self.init(openFileBudget: nil) }
 
-    init(openFileBudget: Int, hooks: Par1TestHooks = Par1TestHooks()) {
+    init(openFileBudget: Int?, hooks: Par1TestHooks = Par1TestHooks()) {
         self.openFileBudget = openFileBudget
         self.hooks = hooks
     }
@@ -42,7 +43,8 @@ public final class Par1Engine: PAR2Engine, Sendable {
             Self.queue.async {
                 EngineDrainRegistry.shared.enter()
                 defer { EngineDrainRegistry.shared.leave() }
-                let pool = Par1FilePool(budget: budget, stats: stats)
+                let pool = Par1FilePool(
+                    budget: budget ?? Par1FilePool.budgetForThisRun(), stats: stats)
                 Self.execute(
                     route: route, pool: pool, hooks: hooks, token: token,
                     continuation: continuation)
@@ -498,6 +500,13 @@ public final class Par1Engine: PAR2Engine, Sendable {
                         size: file.fileSize, expectedMD5: file.fileMD5, pool: pool))
             }
 
+            // Kept open for the whole pass, most valuable first: what is written, then the
+            // volumes, then the intact files in order (`Par1FilePool`).
+            try pool.keep(
+                writers.map { ($0.tempURL, .write) }
+                    + volumeReaders.sorted { $0.key < $1.key }.map { ($0.value.url, .read) }
+                    + intactReaders.sorted { $0.key < $1.key }.map { ($0.value.url, .read) })
+
             // ── 2. Rebuild ────────────────────────────────────────────────────────────
             // Everything streams in chunks against the ONE inverted matrix.
             var offset: UInt64 = 0
@@ -876,7 +885,7 @@ enum Par1RepairFailure {
 /// nothing behind — a failed repair never deposits half a file under the real name.
 private final class Par1RecoveryWriter {
     let finalURL: URL
-    private let tempURL: URL
+    let tempURL: URL
     private let size: UInt64
     private let expectedMD5: MD5Digest
     private let pool: Par1FilePool

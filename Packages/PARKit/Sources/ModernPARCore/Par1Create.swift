@@ -9,17 +9,18 @@ import Foundation
 /// are the `Par1RS` Vandermonde rows (byte-identical to the Intel binary for identical
 /// inputs). (ROADMAP Phase 8; docs/research/03 §6)
 public struct Par1CreateEngine: Par2Creator, Sendable {
-    /// How many files one create may hold open at once (`Par1FilePool`).
-    let openFileBudget: Int
+    /// How many files one create may hold open at once (`Par1FilePool`); nil works it out
+    /// when the create starts.
+    let openFileBudget: Int?
     /// The most files a create of this engine held open at once, for the tests.
     let openFileStats = Par1OpenFileStats()
 
     /// Test seams (`Par1TestHooks`); empty in the app.
     let hooks: Par1TestHooks
 
-    public init() { self.init(openFileBudget: Par1FilePool.defaultBudget) }
+    public init() { self.init(openFileBudget: nil) }
 
-    init(openFileBudget: Int, hooks: Par1TestHooks = Par1TestHooks()) {
+    init(openFileBudget: Int?, hooks: Par1TestHooks = Par1TestHooks()) {
         self.openFileBudget = openFileBudget
         self.hooks = hooks
     }
@@ -40,7 +41,8 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
             Self.queue.async {
                 EngineDrainRegistry.shared.enter()
                 defer { EngineDrainRegistry.shared.leave() }
-                let pool = Par1FilePool(budget: budget, stats: stats)
+                let pool = Par1FilePool(
+                    budget: budget ?? Par1FilePool.budgetForThisRun(), stats: stats)
                 Self.execute(
                     request: request, pool: pool, hooks: hooks, token: token,
                     continuation: continuation)
@@ -227,6 +229,10 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
             created.append(targets[v])
         }
 
+        // Kept open for the whole pass: the volumes being written, then the sources in
+        // order (`Par1FilePool`).
+        try pool.keep(writers.map { ($0.url, .write) } + readers.map { ($0.url, .read) })
+
         // Each source's bytes are hashed again as the parity pass reads them.
         var sourceHashes = files.map { _ in Insecure.MD5() }
 
@@ -328,7 +334,7 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
 /// through the run's pool rather than held open. A failed or cancelled create removes it
 /// through the engine's created-files list.
 private final class Par1ArtifactWriter {
-    private let url: URL
+    let url: URL
     private let pool: Par1FilePool
     private var hasher = Insecure.MD5()
     private var written: UInt64 = 0

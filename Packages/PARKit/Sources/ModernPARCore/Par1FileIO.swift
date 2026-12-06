@@ -4,39 +4,72 @@ import os
 
 /// Bounds how many files one PAR1 run holds open at once. A set may protect 255 files and
 /// carry 99 volumes, and every one of them is read (or written) on each pass over the data;
-/// a Mac app starts with a soft limit of 256 descriptors and already holds dozens. The pool
-/// keeps the first `budget - 1` files it is asked for open for the whole run and opens any
-/// further file just for the one read or write, so a run never holds more than `budget`.
-/// Engine-queue only.
+/// a Mac app starts with a soft limit of 256 descriptors and already holds dozens.
+///
+/// Policy: a run tells the pool, before its pass, which files it will use on every chunk,
+/// most valuable first (`keep(_:)`): the files it writes, then the parity volumes, then the
+/// files it reads in a fixed order. The first `budget - 1` of them stay open for the whole
+/// pass; any other file is opened just for its one read or write. A pass reads every file
+/// once per chunk in the same order, so a fixed set is the best any policy can do: rotating
+/// by recency would close each file just before it is needed again and reopen every file on
+/// every chunk. Without a plan, the first files asked for are kept. Engine-queue only.
 final class Par1FilePool {
-    /// What the engines use unless a test asks for less.
-    static let defaultBudget = 32
+    /// What a run gets unless a test asks for a fixed budget: half the descriptors the
+    /// process has free when the run starts, between 16 and 128.
+    static func budgetForThisRun() -> Int {
+        var limit = rlimit()
+        guard getrlimit(RLIMIT_NOFILE, &limit) == 0 else { return 32 }
+        let soft = Int(min(limit.rlim_cur, 4096))
+        var open = 0
+        for fd in 0..<Int32(soft) where fcntl(fd, F_GETFD) != -1 { open += 1 }
+        return min(128, max(16, (soft - open) / 2))
+    }
 
     enum Mode {
         case read
         case write
     }
 
-    private let budget: Int
+    let budget: Int
     private let stats: Par1OpenFileStats?
     private var kept: [String: FileHandle] = [:]
+    /// The files the current pass keeps open, when it said (`keep(_:)`).
+    private var plan: Set<String>?
 
-    init(budget: Int = Par1FilePool.defaultBudget, stats: Par1OpenFileStats? = nil) {
+    init(budget: Int, stats: Par1OpenFileStats? = nil) {
         self.budget = max(1, budget)
         self.stats = stats
+        stats?.record(budget: self.budget)
     }
 
     deinit { closeAll() }
 
+    private static func key(_ url: URL, _ mode: Mode) -> String {
+        (mode == .read ? "r:" : "w:") + url.path
+    }
+
+    /// The files the coming pass uses on every chunk, most valuable first; the first
+    /// `budget - 1` stay open. Kept files that are not among them are closed (write handles
+    /// with their errors reported).
+    func keep(_ files: [(url: URL, mode: Mode)]) throws {
+        let chosen = Set(files.prefix(budget - 1).map { Self.key($0.url, $0.mode) })
+        plan = chosen
+        for (key, handle) in kept where !chosen.contains(key) {
+            kept[key] = nil
+            if key.hasPrefix("w:") { try handle.close() } else { try? handle.close() }
+        }
+    }
+
     /// Runs `body` with an open handle on `url`. Every caller seeks before it reads or
     /// writes: a kept handle is shared across calls, a passing one starts at offset 0.
     func withHandle<T>(_ url: URL, mode: Mode, _ body: (FileHandle) throws -> T) throws -> T {
-        let key = (mode == .read ? "r:" : "w:") + url.path
+        let key = Self.key(url, mode)
         if let handle = kept[key] { return try body(handle) }
         let handle =
             mode == .read
             ? try FileHandle(forReadingFrom: url) : try FileHandle(forWritingTo: url)
-        if kept.count < budget - 1 {
+        stats?.recordOpen(url)
+        if kept.count < budget - 1, plan?.contains(key) ?? true {
             kept[key] = handle
             stats?.record(openCount: kept.count)
             return try body(handle)
@@ -85,6 +118,7 @@ final class Par1FilePool {
     func closeAll() {
         for handle in kept.values { try? handle.close() }
         kept = [:]
+        plan = nil
     }
 }
 
@@ -130,10 +164,14 @@ func par1DigestOnDisk(_ url: URL) throws -> (size: UInt64, md5: MD5Digest) {
     return (size, MD5Digest(bytes: Data(hasher.finalize()))!)
 }
 
-/// The most files any one pool of an engine held open at once (for the tests).
+/// The most files any one pool of an engine held open at once, and how many times its pools
+/// opened a file (for the tests).
 final class Par1OpenFileStats: @unchecked Sendable {
     private let lock = NSLock()
     private var peak = 0
+    private var opens = 0
+    private var opensByName: [String: Int] = [:]
+    private var lastBudget = 0
 
     func record(openCount: Int) {
         lock.lock()
@@ -141,10 +179,43 @@ final class Par1OpenFileStats: @unchecked Sendable {
         lock.unlock()
     }
 
+    func record(budget: Int) {
+        lock.lock()
+        lastBudget = budget
+        lock.unlock()
+    }
+
+    /// The budget of the most recent run's pool.
+    var budget: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return lastBudget
+    }
+
+    func recordOpen(_ url: URL) {
+        lock.lock()
+        opens += 1
+        opensByName[url.lastPathComponent, default: 0] += 1
+        lock.unlock()
+    }
+
+    /// How many times a file with this name was opened.
+    func fileOpens(named name: String) -> Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return opensByName[name] ?? 0
+    }
+
     var peakOpenFiles: Int {
         lock.lock()
         defer { lock.unlock() }
         return peak
+    }
+
+    var fileOpens: Int {
+        lock.lock()
+        defer { lock.unlock() }
+        return opens
     }
 }
 
@@ -152,7 +223,7 @@ final class Par1OpenFileStats: @unchecked Sendable {
 /// beyond — PAR1 pads every in-set file to the largest for the byte-parallel RS math. The
 /// file is opened through the run's pool for each chunk rather than held open.
 final class Par1ChunkReader {
-    private let url: URL
+    let url: URL
     private let pool: Par1FilePool
     private let dataOffset: UInt64
     private let dataSize: UInt64
