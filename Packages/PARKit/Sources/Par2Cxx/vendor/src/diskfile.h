@@ -159,9 +159,15 @@ protected:
   std::string refusal;       // why the last contained walk refused, empty if it did not
   bool quietrefusal = false; // keep the refusal off serr (the caller reports it)
   bool openrefused = false;
-  // The device and inode of the file Create made, so Delete removes only that file.
-  bool created = false;
+  // The device and inode of the file Create made, so Delete removes only that file. Read once
+  // the file has its size and again as Create's descriptor closes: exFAT and FAT give an empty
+  // file a placeholder inode that changes when it gets data.
+  bool created = false;      // Create made this file
+  bool createdknown = false; // and its identity below could be read
+  bool createdempty = false; // it had no data when last read (its inode may be a placeholder)
+  bool createdopen = false;  // `file` is still the descriptor Create opened
   unsigned long long createddev = 0, createdino = 0;
+  void NoteCreated(void);
 #ifndef _WIN32
   int ResolveContained(const std::string &path, bool followfinal, bool create, std::string &leaf);
 #endif

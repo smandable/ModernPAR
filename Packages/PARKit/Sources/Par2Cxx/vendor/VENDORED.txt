@@ -273,10 +273,16 @@ applied to 1.5.0 without conflicts.
    explicit base path with '/', as the CLI does for -B. When CreateTargetFiles fails after
    RenameTargetFiles, Process now removes the empty files it created so far
    (DeleteIncompleteTargetFiles deletes only files this run created, each only while the entry
-   at its name is still the file Create made, by device and inode; otherwise "Cannot delete …:
-   it is no longer the file this run made", so a folder swapped meanwhile for a link to
-   another folder of the set never removes a same-named file there) instead of leaving them
-   standing in for the members. Regression tests: EngineContainmentPatchTests (links in and
+   at its name is still the file Create made; otherwise "Cannot delete …: it is no longer the
+   file this run made", so a folder swapped meanwhile for a link to another folder of the set
+   never removes a same-named file there) instead of leaving them standing in for the members.
+   The identity is the device and inode read through Create's own descriptor once the file has
+   its size (flushed first), and read again as that descriptor closes: exFAT and FAT give an
+   empty file a placeholder inode that changes when the file gets data, and again when its
+   vnode is recycled. A file that was empty when last read is matched by being an empty
+   regular file on the same device, since its inode cannot be trusted; an empty file is all a
+   wrong match could remove. If the identity could not be read, or the entry cannot be
+   examined, Delete refuses ("Cannot delete …: <reason>") rather than remove it unchecked. Regression tests: EngineContainmentPatchTests (links in and
    out of the folder in every spelling, swaps at each step, refusals before anything moves).
 20. src/par2repairer.{h,cpp} PlainTargetNames, called from VetTargetFiles — every target must
    be a plain path below basepath: a target whose name (after the par2-to-local translation) is

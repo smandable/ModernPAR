@@ -1087,14 +1087,6 @@ bool DiskFile::Create(std::string _filename, u64 _filesize)
 
     return false;
   }
-  // MODERNPAR PATCH (see VENDORED.txt): remember which file this is, for Delete.
-  struct stat madest;
-  created = fstat(fd, &madest) == 0;
-  if (created)
-  {
-    createddev = (unsigned long long)madest.st_dev;
-    createdino = (unsigned long long)madest.st_ino;
-  }
 
   file = fdopen(fd, "wb");
   if (file == 0)
@@ -1141,8 +1133,30 @@ bool DiskFile::Create(std::string _filename, u64 _filesize)
 
   offset = filesize;
 
+  // MODERNPAR PATCH (see VENDORED.txt): remember which file this is, for Delete.
+  created = true;
+  createdknown = false;
+  createdopen = true;
+  NoteCreated();
+
   exists = true;
   return true;
+}
+
+// MODERNPAR PATCH (see VENDORED.txt): read the identity of the file Create made, through the
+// descriptor Create opened (written out first, so the file has its size on disk).
+void DiskFile::NoteCreated(void)
+{
+  if (!created || !createdopen || file == 0)
+    return;
+  fflush(file);
+  struct stat st;
+  if (fstat(fileno(file), &st) != 0)
+    return;
+  createdknown = true;
+  createdempty = st.st_size == 0;
+  createddev = (unsigned long long)st.st_dev;
+  createdino = (unsigned long long)st.st_ino;
 }
 
 // Write some data to disk
@@ -1330,6 +1344,8 @@ void DiskFile::Close(void)
 {
   if (file != 0)
   {
+    NoteCreated(); // MODERNPAR PATCH (see VENDORED.txt)
+    createdopen = false;
     fclose(file);
     file = 0;
   }
@@ -1598,13 +1614,27 @@ bool DiskFile::Delete(void)
     int dirfd = ResolveContained(filename, false, false, leaf);
     if (dirfd >= 0)
     {
+      // An empty file keeps no stable inode on exFAT and FAT, so one this run made empty is
+      // matched by being an empty regular file on the same device.
+      std::string why;
       struct stat st;
-      if (created && fstatat(dirfd, leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 &&
-          ((unsigned long long)st.st_dev != createddev || (unsigned long long)st.st_ino != createdino))
+      if (created && !createdknown)
+        why = "what it was could not be read when it was made";
+      else if (created && fstatat(dirfd, leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0)
+      {
+        if (errno != ENOENT)
+          why = std::string("it could not be examined (") + strerror(errno) + ")";
+      }
+      else if (created &&
+               ((unsigned long long)st.st_dev != createddev ||
+                ((unsigned long long)st.st_ino != createdino &&
+                 !(createdempty && S_ISREG(st.st_mode) && st.st_size == 0))))
+        why = "it is no longer the file this run made";
+      if (!why.empty())
       {
         close(dirfd);
         std::lock_guard<std::mutex> lock(*serr_lock);
-        *serr << "Cannot delete " << filename << ": it is no longer the file this run made" << std::endl;
+        *serr << "Cannot delete " << filename << ": " << why << std::endl;
         return false;
       }
       deleted = 0 == unlinkat(dirfd, leaf.c_str(), 0);
