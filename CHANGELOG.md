@@ -45,6 +45,25 @@ All notable changes to ModernPAR are documented here. The format follows
   extracted, skipped or failed. The outcome of every run is announced, along with a
   declined folder grant and a set that can't be opened, and the toolbar, banners, New Set
   windows and post-processing rule list are labelled.
+- Extract 7z archives with ⌘U, by dropping one on a window, from Finder's Open With and the
+  "Verify or Extract" service, or automatically after a clean check: LZMA, LZMA2, BZip2,
+  Deflate and PPMd, solid or not, including `name.7z.001` splits opened from any volume.
+  Encrypted 7z archives are not supported; ModernPAR says so and extracts nothing. Two
+  built-in post-processing rules for `.7z` and `.7z.001` are added once, after any rules of
+  your own, so a rule you already wrote for those files keeps running first.
+- Check SFV and MD5 checksum files. Open an `.sfv` or `.md5` any way you open a PAR set and
+  each listed file is marked OK, bad checksum or missing. It is a check only: these files
+  carry no recovery data. When every file is correct, post-processing runs as after a clean
+  PAR verify, so an `.sfv` beside a RAR set can go straight on to extraction. A line of the
+  checksum file that can't be read keeps the check from passing. ModernPAR is offered under
+  Open With for both types without becoming their default app.
+- PAR2 sets can span subfolders. Add a folder, or files from several subfolders, to a New
+  PAR 2 Set window and each file is stored by its path inside their common folder. Verify
+  and repair handle damaged and missing files in subfolders, including a whole missing
+  subfolder. PAR1 sets stay within one folder.
+- Opening a folder opens every PAR set in it, and in its subfolders unless that is turned off
+  in Settings ▸ Other. Each further set gets its own window, and ModernPAR asks once before
+  one action opens more than 10 windows.
 
 ### Changed
 - "Move PAR files to the Trash after a successful repair or extraction" (Settings ▸ Basic,
@@ -56,6 +75,12 @@ All notable changes to ModernPAR are documented here. The format follows
 - The New PAR 2 Set window shows every option and the set summary at its default size. The
   summary stays in view below the options, and the output pane appears once a run has
   produced output.
+- The PAR2 engine is now par2cmdline-turbo 1.5.0. Sets made by earlier versions verify and
+  repair exactly as before, and repairs are byte-identical.
+- A PAR2 set is refused, before anything is read or written, when its file names lead
+  outside its own folder (through symbolic links, `..` parts, or two names for one file),
+  when its recovery files disagree about which files belong to it, or when a file name is
+  one macOS can't store. The window says why.
 
 ### Fixed
 - The Help window no longer opens every time you double-click a .par2/.rar in Finder or drop
@@ -74,6 +99,22 @@ All notable changes to ModernPAR are documented here. The format follows
   They read "Not extracted yet", and the output log says nothing was extracted.
 - Settings ▸ Par 1 no longer says PAR1 creation is still to come, and the Unrar destination
   heading reads "Where should unrar create the extracted items".
+- Cancelling a verify of a set with more than one file could hang the app.
+- Renamed files were not found when the set sat in a folder whose name contains ".par2".
+- A repair could put a file the set doesn't protect in place of one it does, and an intact
+  file outside the recovery set could be reported missing.
+- "Blocks needed" could show on the wrong file when several files hold runs of empty
+  (all-zero) data.
+- Malformed `.par2` files are handled more safely: repeated file IDs, empty or conflicting
+  file names, sets without block checksums, and names containing line breaks or other
+  control characters.
+- Extracting a zip whose entries differ only in the case of their names no longer replaces
+  one file with another; the later file is saved as "name 2".
+- A zip entry whose name can't be read is now counted as skipped, so the run reads as
+  partial instead of complete.
+- A long extraction's working folder can no longer be cleared by another extraction that
+  starts in the same destination.
+- Adding thousands of files to a New PAR 2 Set window no longer freezes the app.
 
 ## [1.1.0] — 2026-09-15
 
