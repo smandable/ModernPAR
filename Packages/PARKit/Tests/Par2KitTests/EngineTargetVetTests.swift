@@ -370,7 +370,42 @@ struct EngineTargetVetTests {
         #expect(problem(base, [nil], ["a.bin"]) != nil)
         #expect(problem(base, ["/nonexistent-vet-root/a.bin"], ["a.bin"]) != nil)
         #expect(problem(base, [base + "a.bin"], ["b.bin"])?.contains("disagree") == true)
-        #expect(problem(base, [base + "a.bin"], ["a.bin", "b.bin"])?.contains("disagree") == true)
+        #expect(problem(base, [base + "a.bin"], ["a.bin", "b.bin"]) == nil)
+    }
+
+    @Test func aFileOnlyTheAppCanSeeDescribedDoesNotStopTheRun() async throws {
+        // b.bin's description survives only in `backup.par2`, a name the engine never reads
+        // (it reads the anchor and `set.*.par2`). The engine holds one target fewer than the
+        // roster, which is honest, so the run goes ahead with b.bin unknown to the engine.
+        let dir = try scratch("fewer-targets")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = dir.appendingPathComponent("a.bin")
+        let b = dir.appendingPathComponent("b.bin")
+        try random(40_000).write(to: a)
+        try random(20_000).write(to: b)
+        let par = dir.appendingPathComponent("set.par2")
+        try Par2Create.createSet(
+            parFile: par, files: [a, b], blockSize: 4096, recoveryBlockCount: 8)
+        var description: Par2Surgery.Packet?
+        var mainBody: Data?
+        try Par2Surgery.rewrite(folder: dir) { packet in
+            if packet.type == Par2Surgery.mainType { mainBody = packet.body }
+            guard packet.type == Par2Surgery.fileDescType,
+                Par2Surgery.fileDesc(packet.body).name == "b.bin"
+            else { return [packet] }
+            description = packet
+            return []
+        }
+        let setID = MD5Digest.hash(try #require(mainBody)).bytes
+        try Par2Surgery.encode([try #require(description)], setID: setID)
+            .write(to: dir.appendingPathComponent("backup.par2"))
+        let set = try Par2Parser.loadSet(anchor: par)
+        #expect(EngineRunSupport.targetNames(for: set).sorted() == ["a.bin", "b.bin"])
+
+        let events = try await run(anchor: par, repairs: false)
+        #expect(refusal(events) == nil)
+        #expect(logLines(events).contains("Target: \"a.bin\" - found."))
+        #expect(!logLines(events).contains { $0.hasPrefix("Target: \"b.bin\"") })
     }
 
     // MARK: - Names that are not UTF-8
