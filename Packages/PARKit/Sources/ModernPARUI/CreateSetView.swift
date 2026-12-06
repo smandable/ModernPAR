@@ -80,6 +80,7 @@ struct CreateSetView: View {
             }
         }
         .focusedSceneValue(\.activeSession, session)
+        .focusedSceneValue(\.createSetAction, createAction)
         .modifier(CreateSourcesInbox(routeID: routeID, create: create, session: session))
         .dropDestination(for: URL.self) { urls, _ in
             guard !session.isBusy else { return false }
@@ -130,15 +131,16 @@ struct CreateSetView: View {
                     .help("Reveal the created recovery set in Finder")
                 }
 
+                // Operation ▸ Create Set (⌘↩) does the same; ⇧⌘S stays File ▸ New PAR 2 Set.
                 Button {
-                    runCreate()
+                    createAction.perform()
                 } label: {
                     Label("Create", systemImage: "shield.lefthalf.filled")
                 }
-                .keyboardShortcut("s", modifiers: [.command, .shift])
-                .disabled(session.isBusy || !create.canCreate)
+                .disabled(!createAction.isEnabled)
                 .help(
-                    isPar1 ? "Create the PAR1 recovery set" : "Create the PAR2 recovery set (⇧⌘S)")
+                    isPar1
+                        ? "Create the PAR1 recovery set (⌘↩)" : "Create the PAR2 recovery set (⌘↩)")
             }
         }
     }
@@ -497,6 +499,11 @@ struct CreateSetView: View {
         selection.removeAll()
     }
 
+    /// What the toolbar Create button and Operation ▸ Create Set run.
+    private var createAction: CreateSetAction {
+        CreateSetAction(isBusy: session.isBusy, canCreate: create.canCreate, run: runCreate)
+    }
+
     private func runCreate() {
         guard create.canCreate, let folder = create.root,
             let creator = model.creator(for: create.kind)
@@ -563,4 +570,26 @@ enum AddFilesPanel {
         if let folder { panel.directoryURL = folder }
         return panel.runModal() == .OK ? panel.urls : nil
     }
+}
+
+/// The create window's Create command, for the toolbar button and Operation ▸ Create Set
+/// alike: available while the window is idle and its files and options make a valid set.
+public struct CreateSetAction {
+    public let isEnabled: Bool
+    private let run: () -> Void
+
+    init(isBusy: Bool, canCreate: Bool, run: @escaping () -> Void) {
+        isEnabled = !isBusy && canCreate
+        self.run = run
+    }
+
+    /// Starts the create, if it is available.
+    public func perform() {
+        guard isEnabled else { return }
+        run()
+    }
+}
+
+extension FocusedValues {
+    @Entry public var createSetAction: CreateSetAction?
 }
