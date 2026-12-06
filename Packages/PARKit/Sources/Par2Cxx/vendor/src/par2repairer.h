@@ -83,6 +83,7 @@ protected:
   bool VetTargetFiles(void); // MODERNPAR PATCH (see VENDORED.txt)
   bool PlainTargetNames(void); // MODERNPAR PATCH (see VENDORED.txt)
   bool ContainedTargets(void); // MODERNPAR PATCH (see VENDORED.txt)
+  bool UsableTargetNames(void); // MODERNPAR PATCH (see VENDORED.txt)
   void Contain(DiskFile *diskfile); // MODERNPAR PATCH (see VENDORED.txt)
 
   // Determine the total number of DataBlocks for the recoverable source files

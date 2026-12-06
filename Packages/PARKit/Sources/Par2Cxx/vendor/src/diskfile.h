@@ -113,6 +113,9 @@ public:
   // MODERNPAR PATCH (see VENDORED.txt): false (with the reason) when the contained walk refuses
   // `path` for a read; true when it is there or simply absent.
   bool CheckContained(const std::string &path, std::string &reason);
+  // MODERNPAR PATCH (see VENDORED.txt): false (with the reason) when a repair could not make
+  // the missing file `path`: refused by the walk, or a name this volume cannot hold.
+  bool CheckCreatable(const std::string &path, std::string &reason);
 #endif
   // MODERNPAR PATCH (see VENDORED.txt): the last Open failed because the contained walk refused
   // the file (its reason in Refusal()), not because it is not there.

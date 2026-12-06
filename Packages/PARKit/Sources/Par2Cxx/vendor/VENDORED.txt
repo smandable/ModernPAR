@@ -227,7 +227,18 @@ applied to 1.5.0 without conflicts.
    moved or created and refuses the run with the file's name and the reason; a refusal that
    only appears later (the folder changed during the run) fails VerifySourceFiles instead of
    reporting the member missing. An answer a plain path lookup would also give (ENOENT,
-   EACCES, EPERM, ENOTDIR) is not a refusal and prints nothing, as upstream. A link at the
+   EACCES, EPERM, ENOTDIR, and ENAMETOOLONG/EILSEQ/EINVAL for a name the volume cannot hold:
+   over 255 characters anywhere, or not text exFAT takes) is not a refusal and prints nothing,
+   as upstream: the member reads missing and its data can still be found under another name.
+   Before a repair moves anything, UsableTargetNames checks that every recoverable target not
+   already there under its own name can be made (DiskFile::CheckCreatable): a lookup answering
+   one of those three, or, for a name that is not UTF-8 (which APFS looks up as absent and
+   refuses only when it is made), an O_EXCL create that fails with one, refuses the repair
+   (eFileIOError, "…cannot be made in the set's folder: this volume cannot hold its name (…).
+   Nothing was changed."); the probe file is removed at once, only if it is still the one
+   made. Upstream moved the damaged files aside first and then failed the rename or create,
+   leaving them only as "name.1". Not covered: a missing folder whose own name APFS would
+   refuse when made (it fails at create, as upstream). A link at the
    file's own name is followed the same way for reads; Create
    (O_CREAT|O_EXCL|O_NOFOLLOW, missing folders made with mkdirat), Rename and Delete act on
    the entry itself, as before. Moving a damaged file aside probes "name.N" without following

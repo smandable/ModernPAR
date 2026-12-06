@@ -659,3 +659,165 @@ struct EngineContainmentPatchTests {
         #expect(try contents(folder).filter { !$0.hasPrefix("set.") } == ["a.bin", "sub"])
     }
 }
+
+/// A member whose name this volume cannot hold — longer than 255 characters, or bytes that are
+/// not text it takes — reads as missing, as a plain path lookup would answer, and a repair
+/// that would have to make it stops before it moves anything.
+struct EngineUnholdableNameTests {
+
+    enum Name: String, CaseIterable, Sendable {
+        case tooLong, latin1
+
+        var bytes: Data {
+            switch self {
+            case .tooLong: Data(String(repeating: "漢", count: 256).utf8)
+            case .latin1: Data([0x63, 0x61, 0x66, 0xE9, 0x2E, 0x62, 0x69, 0x6E])  // "café.bin"
+            }
+        }
+    }
+
+    private func random(_ count: Int) -> Data {
+        Data((0..<count).map { _ in UInt8.random(in: .min ... .max) })
+    }
+
+    /// A set over a.bin, x.bin and y.bin whose description names x.bin `name` instead, with
+    /// x.bin still there (so its data is found under its old name) and y.bin damaged.
+    private func stage(_ name: Name) throws -> (dir: URL, par: URL, damaged: Data) {
+        let dir = FileManager.default.temporaryDirectory
+            .appendingPathComponent("unholdable-\(name.rawValue)-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var files: [URL] = []
+        for (file, size) in [("a.bin", 40_000), ("x.bin", 20_000), ("y.bin", 20_000)] {
+            let url = dir.appendingPathComponent(file)
+            try random(size).write(to: url)
+            files.append(url)
+        }
+        let par = dir.appendingPathComponent("set.par2")
+        try Par2Create.createSet(
+            parFile: par, files: files, blockSize: 4096, recoveryBlockCount: 20)
+        try Par2Surgery.rewrite(folder: dir) { packet in
+            guard packet.type == Par2Surgery.fileDescType,
+                Par2Surgery.fileDesc(packet.body).name == "x.bin"
+            else { return [packet] }
+            var body = packet.body.prefix(56)
+            body.append(name.bytes)
+            return [Par2Surgery.Packet(type: packet.type, body: Data(body))]
+        }
+        let y = dir.appendingPathComponent("y.bin")
+        var damaged = try Data(contentsOf: y)
+        damaged.replaceSubrange(0..<4096, with: Data(count: 4096))
+        try damaged.write(to: y)
+        return (dir, par, damaged)
+    }
+
+    private func names(_ dir: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
+    }
+
+    private final class Lines: @unchecked Sendable {
+        private let lock = NSLock()
+        private var storage: [String] = []
+        func append(_ line: String) {
+            lock.lock()
+            storage.append(line)
+            lock.unlock()
+        }
+        var all: [String] {
+            lock.lock()
+            defer { lock.unlock() }
+            return storage
+        }
+    }
+
+    private func shim(_ par: URL, extra: URL, repair: Bool) async -> (Par2ShimResult, [String]) {
+        let lines = Lines()
+        let result = await withCheckedContinuation {
+            (done: CheckedContinuation<Par2ShimResult, Never>) in
+            Thread {
+                let context = Unmanaged.passUnretained(lines).toOpaque()
+                let path = strdup(extra.path)
+                defer { free(path) }
+                var extras: [UnsafePointer<CChar>?] = [UnsafePointer(path)]
+                let result = extras.withUnsafeMutableBufferPointer { buffer in
+                    par2shim_repair_vetted(
+                        par.path, nil, buffer.baseAddress, 1, 0, 0, repair ? 1 : 0,
+                        { context, line, _ in
+                            guard let context, let line else { return }
+                            Unmanaged<Lines>.fromOpaque(context).takeUnretainedValue()
+                                .append(String(cString: line))
+                        }, context, nil, nil, nil, nil)
+                }
+                done.resume(returning: result)
+            }.start()
+        }
+        return (result, lines.all)
+    }
+
+    @Test(arguments: Name.allCases)
+    func aVerifyCallsItMissingAndFindsItsDataUnderAnotherName(name: Name) async throws {
+        let staged = try stage(name)
+        defer { try? FileManager.default.removeItem(at: staged.dir) }
+        let (result, lines) = await shim(
+            staged.par, extra: staged.dir.appendingPathComponent("x.bin"), repair: false)
+
+        #expect(result == PAR2SHIM_REPAIR_POSSIBLE, "\(lines)")
+        #expect(lines.contains { $0.hasPrefix("Target: \"") && $0.hasSuffix("\" - missing.") })
+        #expect(lines.contains { $0.hasPrefix("File: \"x.bin\" - is a match for") })
+        #expect(!lines.contains { $0.contains("cannot be used") })
+    }
+
+    @Test(arguments: Name.allCases)
+    func aRepairThatWouldHaveToMakeItChangesNothing(name: Name) async throws {
+        let staged = try stage(name)
+        defer { try? FileManager.default.removeItem(at: staged.dir) }
+        let before = try names(staged.dir)
+        let (result, lines) = await shim(
+            staged.par, extra: staged.dir.appendingPathComponent("x.bin"), repair: true)
+
+        #expect(result == PAR2SHIM_FILE_IO_ERROR, "\(lines)")
+        #expect(
+            lines.contains {
+                $0.contains(
+                    "which cannot be made in the set's folder: this volume cannot hold its name")
+            })
+        // Nothing moved aside, renamed or made: the damaged y.bin is still there as it was.
+        #expect(try names(staged.dir) == before)
+        #expect(try Data(contentsOf: staged.dir.appendingPathComponent("y.bin")) == staged.damaged)
+    }
+
+    @Test func throughTheAppAVerifyShowsItMissingAndARepairSaysWhy() async throws {
+        let staged = try stage(.tooLong)
+        defer { try? FileManager.default.removeItem(at: staged.dir) }
+        try FileManager.default.removeItem(at: staged.dir.appendingPathComponent("x.bin"))
+
+        func run(repair: Bool) async throws -> [EngineEvent] {
+            let route = SessionRoute(
+                mode: .verifyRepair, folderBookmark: try? ScopedAccess.bookmark(for: staged.dir),
+                anchorBookmark: try ScopedAccess.bookmark(for: staged.par), autoRepair: repair)
+            var events: [EngineEvent] = []
+            for await event in EmbeddedEngine(repairsAutomatically: repair).run(route) {
+                events.append(event)
+            }
+            return events
+        }
+
+        let verify = try await run(repair: false)
+        #expect(
+            verify.contains {
+                if case .docStatusChanged(.repairNeeded) = $0 { true } else { false }
+            })
+        #expect(
+            verify.contains {
+                if case .fileStatusChanged(_, .recoverableMissing) = $0 { true } else { false }
+            })
+
+        let before = try names(staged.dir)
+        let repair = try await run(repair: true)
+        guard case .finished(.failure(.engine(_, let message)))? = repair.last else {
+            Issue.record("expected an engine failure, got \(String(describing: repair.last))")
+            return
+        }
+        #expect(message.contains("cannot hold its name (File name too long)"))
+        #expect(try names(staged.dir) == before)
+    }
+}

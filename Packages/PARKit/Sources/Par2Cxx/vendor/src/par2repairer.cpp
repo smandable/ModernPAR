@@ -238,6 +238,11 @@ Result Par2Repairer::Process(
       if (noiselevel > nlSilent)
         sout << '\n';
 
+      // MODERNPAR PATCH (see VENDORED.txt): every file the repair will rename into place or
+      // make must have a name this volume can hold, checked before anything is moved.
+      if (!UsableTargetNames())
+        return eFileIOError;
+
       // Rename any damaged or missnamed target files.
       if (!RenameTargetFiles())
         return eFileIOError;
@@ -1140,6 +1145,37 @@ bool Par2Repairer::ContainedTargets(void)
     {
       const std::string name = target.compare(0, basepath.size(), basepath) == 0 ? target.substr(basepath.size()) : target;
       serr << "The recovery files name a file \"" << DescriptionPacket::PrintableName(name) << "\", which cannot be used: " << reason << "." << std::endl;
+      return false;
+    }
+  }
+#endif
+  return true;
+}
+
+// MODERNPAR PATCH (see VENDORED.txt): before a repair moves anything, every recoverable target
+// that is not already there under its own name (it will be renamed into place or made) must
+// be makeable: a name the volume cannot hold refuses the repair here, with the reason, where
+// it used to fail only after damaged files had been moved aside.
+bool Par2Repairer::UsableTargetNames(void)
+{
+#ifndef _WIN32
+  if (containfd < 0)
+    return true;
+  u32 filenumber = 0;
+  for (std::vector<Par2RepairerSourceFile*>::const_iterator sf = sourcefiles.begin();
+       sf != sourcefiles.end() && filenumber < mainpacket->RecoverableFileCount(); ++sf, ++filenumber)
+  {
+    if (*sf == 0 || (*sf)->GetTargetExists())
+      continue;
+    const std::string target = (*sf)->TargetFileName();
+    DiskFile probe(sout, serr, output_lock);
+    Contain(&probe);
+    std::string reason;
+    if (!probe.CheckCreatable(target, reason))
+    {
+      const std::string name = target.compare(0, basepath.size(), basepath) == 0 ? target.substr(basepath.size()) : target;
+      serr << "The recovery files name a file \"" << DescriptionPacket::PrintableName(name)
+           << "\", which cannot be made in the set's folder: " << reason << ". Nothing was changed." << std::endl;
       return false;
     }
   }

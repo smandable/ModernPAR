@@ -562,7 +562,13 @@ int DiskFile::ResolveContained(const std::string &path, bool followfinal, bool c
     errno = error;
     return -1;
   };
-  auto plainerror = [](int error) { return error == ENOENT || error == EACCES || error == EPERM || error == ENOTDIR; };
+  // What a plain path lookup would simply not find: no such entry, no permission, not a folder,
+  // and a name the volume cannot hold (too long, or not text it accepts).
+  auto plainerror = [](int error)
+  {
+    return error == ENOENT || error == EACCES || error == EPERM || error == ENOTDIR ||
+           error == ENAMETOOLONG || error == EILSEQ || error == EINVAL;
+  };
   auto split = [](const std::string &text, std::deque<std::string> &into, bool front)
   {
     std::vector<std::string> parts;
@@ -850,6 +856,95 @@ bool DiskFile::CheckContained(const std::string &path, std::string &reason)
     return true;
   reason = refusal;
   return false;
+}
+
+// MODERNPAR PATCH (see VENDORED.txt): whether a repair could make `path` (missing now) beneath
+// the set's folder: false, with the reason, for a refusal and for a name this volume cannot
+// hold. Looking a name up says so for one that is too long, or that exFAT will not take; APFS
+// looks up a name that is not UTF-8 as absent and refuses it only when it is made, so such a
+// name is made here with O_EXCL and removed again (only if it is still the file made).
+bool DiskFile::CheckCreatable(const std::string &path, std::string &reason)
+{
+  auto unholdable = [](int error) { return error == ENAMETOOLONG || error == EILSEQ || error == EINVAL; };
+  auto validutf8 = [](const std::string &text)
+  {
+    const unsigned char *s = (const unsigned char *)text.data();
+    const size_t n = text.size();
+    size_t i = 0;
+    while (i < n)
+    {
+      const unsigned char c = s[i];
+      size_t extra;
+      unsigned int cp;
+      if (c < 0x80) { extra = 0; cp = c; }
+      else if ((c & 0xE0) == 0xC0) { extra = 1; cp = c & 0x1F; }
+      else if ((c & 0xF0) == 0xE0) { extra = 2; cp = c & 0x0F; }
+      else if ((c & 0xF8) == 0xF0) { extra = 3; cp = c & 0x07; }
+      else return false;
+      if (extra >= n - i)
+        return extra == 0;
+      for (size_t k = 1; k <= extra; k++)
+      {
+        if ((s[i + k] & 0xC0) != 0x80)
+          return false;
+        cp = (cp << 6) | (s[i + k] & 0x3F);
+      }
+      if ((extra == 1 && cp < 0x80) || (extra == 2 && cp < 0x800) || (extra == 3 && (cp < 0x10000 || cp > 0x10FFFF)) ||
+          (cp >= 0xD800 && cp <= 0xDFFF))
+        return false;
+      i += extra + 1;
+    }
+    return true;
+  };
+
+  std::string leaf;
+  quietrefusal = true;
+  int dirfd = ResolveContained(path, false, false, leaf);
+  int error = errno;
+  quietrefusal = false;
+  if (dirfd < 0)
+  {
+    if (!refusal.empty())
+    {
+      reason = refusal;
+      return false;
+    }
+    if (unholdable(error))
+    {
+      reason = std::string("this volume cannot hold the name of a folder on the way (") + strerror(error) + ")";
+      return false;
+    }
+    return true; // a folder on the way is missing: the repair makes it
+  }
+  struct stat st;
+  bool ok = true;
+  if (fstatat(dirfd, leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) != 0)
+  {
+    error = errno;
+    if (unholdable(error))
+      ok = false;
+    else if (error == ENOENT && !validutf8(leaf))
+    {
+      int fd = openat(dirfd, leaf.c_str(), O_CREAT | O_EXCL | O_WRONLY | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR);
+      if (fd < 0)
+      {
+        error = errno;
+        ok = !unholdable(error);
+      }
+      else
+      {
+        struct stat made, now;
+        if (fstat(fd, &made) == 0 && fstatat(dirfd, leaf.c_str(), &now, AT_SYMLINK_NOFOLLOW) == 0 &&
+            made.st_dev == now.st_dev && made.st_ino == now.st_ino)
+          unlinkat(dirfd, leaf.c_str(), 0);
+        close(fd);
+      }
+    }
+  }
+  close(dirfd);
+  if (!ok)
+    reason = std::string("this volume cannot hold its name (") + strerror(error) + ")";
+  return ok;
 }
 
 bool DiskFile::CreateParentDirectory(std::string _pathname)
