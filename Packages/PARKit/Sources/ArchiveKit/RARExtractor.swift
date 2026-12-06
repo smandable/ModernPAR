@@ -196,7 +196,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 ), continuation: continuation)
             return
         }
-        defer { try? FileManager.default.removeItem(at: staging) }
+        defer { ExtractPlacement.discardStaging(staging) }
 
         let bridge = ExtractBridge(
             continuation: continuation, idsByName: [:], legacyEncryptedNames: [],
