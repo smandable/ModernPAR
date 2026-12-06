@@ -80,6 +80,16 @@ LC_ALL=en_US.UTF-8 bsdtar --format zip -cf rename-clash.zip \
 `b.txt` ("b lower"), `B.txt` ("B upper") and a real folder `B 2.txt/`
 holding `inner.txt`: the twins become `A 3.txt` and `B 3.txt`.
 
+## Hand-built with `make-handbuilt-zip.py` (Python 3 standard library)
+
+`python3 -I make-handbuilt-zip.py <folder>` writes this (deterministic; stored
+entries made "on Unix", so each carries its Unix mode):
+
+- `combining-slash.zip` — `ok.txt`, `../<U+0301>x`, a symlink `abs` →
+  `/<U+0301>x`, a folder `sub/`, a symlink `l` → `sub`, then `l/<U+0301>y`. A
+  `/` followed by a combining mark is still a `/`: the second entry climbs out,
+  the link is absolute, and the last entry leads through `l`.
+
 ## From the libarchive test corpus (BSD-2-Clause)
 
 `aes128.zip` / `aes256.zip` are `test_read_format_zip_winzip_aes{128,256}.zip`

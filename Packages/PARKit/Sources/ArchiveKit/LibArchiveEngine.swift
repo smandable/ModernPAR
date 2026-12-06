@@ -455,7 +455,7 @@ enum LibArchiveEngine {
                 if isEncrypted { listing.unnamedEncrypted += 1 }
                 continue
             }
-            let isDirectory = entryIsDirectory(entry) || rawName.hasSuffix("/")
+            let isDirectory = entryIsDirectory(entry) || PathText.hasSuffix(rawName, "/")
             if isRootEntry(rawName, isDirectory: isDirectory) { continue }
             guard let safeName = safeRelativePath(rawName) else {
                 listing.hostile.append(rawName)
@@ -566,7 +566,7 @@ enum LibArchiveEngine {
                 if let stop = passOver() { return stop }
                 continue
             }
-            let isDirectory = entryIsDirectory(entry) || rawName.hasSuffix("/")
+            let isDirectory = entryIsDirectory(entry) || PathText.hasSuffix(rawName, "/")
             guard !isRootEntry(rawName, isDirectory: isDirectory),
                 let safeName = safeRelativePath(rawName)
             else {
@@ -763,9 +763,9 @@ enum LibArchiveEngine {
             let raw = archive_entry_symlink(entry)
         else { return nil }
         let target = String(cString: raw)
-        if target.hasPrefix("/") { return target }
+        if PathText.hasPrefix(target, "/") { return target }
         var depth = 0
-        for part in target.split(separator: "/", omittingEmptySubsequences: true) {
+        for part in PathText.parts(target) {
             if part == ".." {
                 depth -= 1
                 if depth < 0 { return target }
@@ -800,10 +800,10 @@ enum LibArchiveEngine {
     /// The first parent folder of `relativePath` that already exists in staging as a file or
     /// link, as a relative path; nil when every parent is a folder or not made yet.
     private static func fileInTheWay(of relativePath: String, under root: URL) -> String? {
-        let parents = relativePath.split(separator: "/").dropLast()
+        let parents = PathText.parts(relativePath).dropLast()
         var url = root
         for (depth, part) in parents.enumerated() {
-            url.appendPathComponent(String(part))
+            url.appendPathComponent(part)
             switch occupancy(url.path) {
             case .free: return nil
             case .directory: continue
@@ -826,8 +826,8 @@ enum LibArchiveEngine {
         var names = Set<String>()
         for entry in entries {
             var path = ""
-            for part in entry.name.split(separator: "/") {
-                path = path.isEmpty ? String(part) : path + "/" + part
+            for part in PathText.parts(entry.name) {
+                path = path.isEmpty ? part : path + "/" + part
                 names.insert(diskKey(path))
             }
         }
@@ -883,25 +883,22 @@ enum LibArchiveEngine {
     /// "path escapes the destination" note.
     static func isRootEntry(_ raw: String, isDirectory: Bool) -> Bool {
         guard isDirectory else { return false }
-        let normalized = raw.replacingOccurrences(of: "\\", with: "/")
-        return normalized.split(separator: "/", omittingEmptySubsequences: true)
-            .allSatisfy { $0 == "." }
+        return PathText.parts(PathText.slashed(raw)).allSatisfy { $0 == "." }
     }
 
     /// Normalizes an entry path to a safe staging-relative path; nil = hostile (traversal /
     /// absolute / empty), and the entry is skipped.
     static func safeRelativePath(_ raw: String) -> String? {
         // Windows-built zips may use backslash separators.
-        let normalized = raw.replacingOccurrences(of: "\\", with: "/")
         var components: [String] = []
-        for part in normalized.split(separator: "/", omittingEmptySubsequences: true) {
+        for part in PathText.parts(PathText.slashed(raw)) {
             if part == "." { continue }
             if part == ".." { return nil }
-            components.append(String(part))
+            components.append(part)
         }
         // A top-level component using the staging prefix would be placed beside real output
         // and then reaped by a later run's stale-staging sweep — refuse it.
-        if let first = components.first, first.hasPrefix(ExtractPlacement.stagingPrefix) {
+        if let first = components.first, PathText.hasPrefix(first, ExtractPlacement.stagingPrefix) {
             return nil
         }
         // An absolute path ("/tmp/x") loses its leading slash here, which re-roots it into

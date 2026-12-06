@@ -206,6 +206,13 @@ FIXTURES = {
         [("a.txt", b"a\n"), ("b.txt", b"b\n")], num_files=99_999_999),
     # Unix modes: a named pipe, a folder nobody may open holding a file with no
     # permissions, and an ordinary file.
+    # A "/" followed by a combining mark is still a "/" to libarchive and the
+    # disk: "../\u0301x" climbs out, "/\u0301x" is absolute, and "l/\u0301y"
+    # is beneath the symlink "l".
+    "combining-slash.7z": lambda: build(
+        [("ok.txt", b"ok\n"), ("../\u0301x", b"escaped\n"), ("abs", "/\u0301x".encode()),
+         ("sub", None), ("l", b"sub"), ("l/\u0301y", b"through link\n")],
+        solid=False, modes={"abs": 0o120777, "l": 0o120777}),
     "special-modes.7z": lambda: build(
         [("ok.txt", b"ok\n"), ("pipe", b""), ("locked", None), ("locked/f.txt", b"x\n")],
         modes={"ok.txt": 0o100644, "pipe": 0o010644, "locked": 0o040000,

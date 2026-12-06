@@ -305,6 +305,10 @@ struct ZipExtractorTests {
         #expect(ZipExtractor.safeRelativePath("/tmp/x.txt") == "tmp/x.txt")  // re-rooted
         #expect(ZipExtractor.safeRelativePath("a\\b\\c.txt") == "a/b/c.txt")  // Windows zips
         #expect(ZipExtractor.safeRelativePath("../escape.txt") == nil)
+        #expect(ZipExtractor.safeRelativePath("../\u{301}x") == nil)
+        #expect(ZipExtractor.safeRelativePath("a\\..\\..\\\u{301}x") == nil)
+        #expect(ZipExtractor.safeRelativePath("a\\\u{301}b") == "a/\u{301}b")
+        #expect(ZipExtractor.safeRelativePath(".ModernPAR-extract-\u{301}x/a") == nil)
         #expect(ZipExtractor.safeRelativePath("a/../../escape.txt") == nil)
         #expect(ZipExtractor.safeRelativePath("..") == nil)
         #expect(ZipExtractor.safeRelativePath("") == nil)

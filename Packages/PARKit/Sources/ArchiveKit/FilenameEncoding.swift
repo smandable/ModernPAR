@@ -105,8 +105,10 @@ enum LegacyFilenameDecoder {
         var dirRenames: [(original: String, renamed: String)] = []
         func applyDirRenames(_ path: String) -> String {
             var result = path
-            for rename in dirRenames where result.hasPrefix(rename.original + "/") {
-                result = rename.renamed + result.dropFirst(rename.original.count)
+            for rename in dirRenames {
+                if let rest = PathText.removingPrefix(rename.original + "/", from: result) {
+                    result = rename.renamed + "/" + rest
+                }
             }
             return result
         }
@@ -161,7 +163,7 @@ enum LegacyFilenameDecoder {
                     break
                 }
                 // RAR 1.5-4.x stores '\' as the path separator; preview it naturally.
-                if preview == nil { preview = decoded.replacingOccurrences(of: "\\", with: "/") }
+                if preview == nil { preview = PathText.slashed(decoded) }
             }
             guard decodesAll, let preview else { continue }
             result.append(
