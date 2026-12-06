@@ -280,6 +280,23 @@ struct ChecksumEngineTests {
         #expect(run.log.contains("Read 1 file (1 byte)."))
     }
 
+    @Test func onlyAFileTakingMoreThanOneReadShowsChecking() throws {
+        let scratch = try Scratch()
+        defer { scratch.cleanUp() }
+        let small = Data(repeating: 1, count: 64)
+        let big = Data(repeating: 2, count: 64 * 3)
+        try scratch.write("small.bin", small)
+        try scratch.write("big.bin", big)
+        let run = try check(
+            "small.bin \(Self.crc(small))\nbig.bin \(Self.crc(big))\n", format: .sfv,
+            in: scratch, chunkSize: 64)
+        let checking = run.events.compactMap {
+            if case .fileStatusChanged(let id, .checking) = $0 { id } else { nil }
+        }
+        #expect(checking == run.roster.filter { $0.name == "big.bin" }.map(\.id))
+        #expect(run.statuses == ["small.bin": .ok, "big.bin": .ok])
+    }
+
     // MARK: - Cancel
 
     @Test func cancelStopsPartWayThroughAFile() throws {
