@@ -190,6 +190,34 @@ struct RARTwinNameTests {
                 == [0: "x/y 2", 2: "x/Y 3"])
     }
 
+    /// On a case-sensitive disk only the Unicode form makes two names one.
+    @Test func aCaseSensitiveDiskKeepsCaseTwinsUnderTheirOwnNames() {
+        func moves(_ entries: [(String, Bool)]) -> [Int: String] {
+            moved(
+                RAROutputPlan.plan(
+                    entries.map { RAROutputPlan.Entry(path: $0.0, isDirectory: $0.1) },
+                    caseSensitive: true),
+                entries.map(\.0))
+        }
+        #expect(moves([("Makefile", false), ("makefile", false)]).isEmpty)
+        #expect(moves([("x", false), ("X/1", false)]).isEmpty)
+        #expect(moves([(Self.nfc, false), (Self.nfd, false)]) == [1: "cafe\u{301} 2.txt"])
+        let notes = RAROutputPlan.plan(
+            [.init(path: Self.nfc, isDirectory: false), .init(path: Self.nfd, isDirectory: false)],
+            caseSensitive: true
+        ).notes
+        #expect(
+            notes[1]?.first?.hasSuffix(
+                "(names that differ only in Unicode form are the same name on this disk).") == true)
+        // A link to a case twin reaches it there.
+        let linked = RAROutputPlan.plan(
+            [
+                .init(path: "a", isDirectory: false), .init(path: "A", isDirectory: false),
+                .init(path: "s", isDirectory: false, link: .init(.symlink, target: "A")),
+            ], caseSensitive: true)
+        #expect(linked.withheld.isEmpty)
+    }
+
     @Test func enginePathsFollowUnRARsOwnRewriting() {
         #expect(RAROutputPlan.enginePath(for: "a/b.txt") == "a/b.txt")
         #expect(RAROutputPlan.enginePath(for: "./a") == "a")

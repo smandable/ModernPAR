@@ -78,13 +78,23 @@ enum RAROutputPlan {
         case file(String)
     }
 
-    static func plan(_ entries: [Entry]) -> Plan {
+    /// `caseSensitive`: the destination's disk tells names that differ only in letter case
+    /// apart (a case-sensitive volume); the Unicode form never tells two names apart on a Mac
+    /// disk. When that cannot be read, the plan takes the disk to be case-blind, which at
+    /// worst renames a twin it did not have to.
+    static func plan(_ entries: [Entry], caseSensitive: Bool = false) -> Plan {
+        func diskKey(_ path: some StringProtocol) -> String {
+            Self.diskKey(path, caseSensitive: caseSensitive)
+        }
+        func note(_ original: String, _ renamed: String) -> String {
+            Self.note(original, renamed, caseSensitive: caseSensitive)
+        }
         var plan = Plan()
         // Output paths already used, by disk key.
         var kinds: [String: Kind] = [:]
         // A folder as the archive names it (disk key) → where it really goes.
         var folders: [String: String] = [:]
-        let reserved = namesInArchive(entries.compactMap(\.path))
+        let reserved = namesInArchive(entries.compactMap(\.path), caseSensitive: caseSensitive)
 
         func join(_ parent: String, _ name: some StringProtocol) -> String {
             parent.isEmpty ? String(name) : parent + "/" + name
@@ -283,26 +293,27 @@ enum RAROutputPlan {
         return parts.joined(separator: "/")
     }
 
-    /// How the disk compares two relative paths: letter case does not count, and Swift's
-    /// `String` equality and hashing already ignore the Unicode form.
-    private static func diskKey(_ path: some StringProtocol) -> String {
-        path.folding(options: .caseInsensitive, locale: nil)
+    /// How the disk compares two relative paths: Swift's `String` equality and hashing already
+    /// ignore the Unicode form, as every Mac disk does; letter case counts only on a
+    /// case-sensitive one.
+    private static func diskKey(_ path: some StringProtocol, caseSensitive: Bool) -> String {
+        caseSensitive ? String(path) : path.folding(options: .caseInsensitive, locale: nil)
     }
 
     /// Every path an entry uses, its parent folders included.
-    private static func namesInArchive(_ paths: [String]) -> Set<String> {
+    private static func namesInArchive(_ paths: [String], caseSensitive: Bool) -> Set<String> {
         var names = Set<String>()
         for path in paths {
             var prefix = ""
             for part in path.split(separator: "/") where part != "." {
                 prefix = prefix.isEmpty ? String(part) : prefix + "/" + part
-                names.insert(diskKey(prefix))
+                names.insert(diskKey(prefix, caseSensitive: caseSensitive))
             }
         }
         return names
     }
 
-    private static func note(_ original: String, _ renamed: String) -> String {
-        "Saved \"\(original)\" as \"\((renamed as NSString).lastPathComponent)\": an earlier entry already uses that name here (names that differ only in letter case or Unicode form are the same name on this disk)."
+    private static func note(_ original: String, _ renamed: String, caseSensitive: Bool) -> String {
+        "Saved \"\(original)\" as \"\((renamed as NSString).lastPathComponent)\": an earlier entry already uses that name here (names that differ only in \(caseSensitive ? "Unicode form" : "letter case or Unicode form") are the same name on this disk)."
     }
 }

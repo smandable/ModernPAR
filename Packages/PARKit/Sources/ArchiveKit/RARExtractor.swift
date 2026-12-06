@@ -173,6 +173,8 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 decodePlan.relativePaths[$0] == nil
                     && entries[$0].name.unicodeScalars.count >= Self.nameLimit
             })
+        // Names that differ only in letter case are twins unless the destination's disk tells
+        // them apart.
         let outputPlan = RAROutputPlan.plan(
             entries.enumerated().map { index, entry in
                 RAROutputPlan.Entry(
@@ -183,7 +185,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                     isDirectory: entry.isDirectory,
                     link: RAROutputPlan.Link(kind: entry.redirectKind, target: entry.redirectTarget)
                 )
-            })
+            }, caseSensitive: Self.namesDifferByCase(in: destFolder))
         var withheld = outputPlan.withheld
         var placeless: Set<Int> = []
         for (index, entry) in entries.enumerated()
@@ -555,6 +557,13 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         return withUnsafePointer(to: callbacks) { pointer in
             unrarshim_extract(url.path, staging.path, keepBroken ? 1 : 0, pointer, nil)
         }
+    }
+
+    /// Whether the disk holding `folder` tells names that differ only in letter case apart;
+    /// false when that cannot be read (the plan then renames such twins, the safe side).
+    static func namesDifferByCase(in folder: URL) -> Bool {
+        (try? folder.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?
+            .volumeSupportsCaseSensitiveNames ?? false
     }
 
     /// The characters of an entry name UnRAR's library hands over (`RARHeaderDataEx.FileNameW`
