@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import os
 
 @testable import ModernPARCore
 
@@ -858,7 +859,7 @@ struct Par1HardeningTests {
 
     // MARK: - Writes the disk did not keep
 
-    /// A rebuilt file is read back from the disk before it is trusted: one that does not
+    /// A rebuilt file is read back before it is trusted: one that does not
     /// hold what was written is never put in place, and the folder stays as it was.
     @Test func aRebuildTheDiskDidNotKeepIsNeverPutInPlace() async throws {
         let folder = try stage("five-files")
@@ -1005,45 +1006,266 @@ struct Par1HardeningTests {
 
     // MARK: - Left-over temporaries
 
-    /// A run first removes the full-size hidden files an earlier repair left when it was
-    /// stopped, but never one a run is still writing, one touched in the last hour, or
-    /// anything that only looks like one.
-    @Test func aRunSweepsTemporariesLeftByAStoppedRepair() async throws {
+    /// Leaves a file in `folder` with `contents`, its dates two hours back unless `old` is
+    /// false.
+    func leave(
+        _ name: String, in folder: URL, contents: Data = Data(repeating: 7, count: 64),
+        old: Bool = true
+    ) throws -> URL {
+        let url = folder.appendingPathComponent(name)
+        try contents.write(to: url)
+        if old {
+            let twoHoursAgo = Date().addingTimeInterval(-7200)
+            try FileManager.default.setAttributes(
+                [.creationDate: twoHoursAgo, .modificationDate: twoHoursAgo],
+                ofItemAtPath: url.path)
+        }
+        return url
+    }
+
+    /// A run that may repair first removes the hidden files an earlier repair left when it
+    /// was stopped — but never one a run is still writing (in this process, or locked by
+    /// another), one touched in the last hour, a complete copy of a file of the set, a file
+    /// the set lists, or anything that only looks like one.
+    @Test func aRepairRunSweepsOnlyIncompleteLeftovers() async throws {
         let folder = try stage("five-files")
         defer { try? FileManager.default.removeItem(at: folder) }
         let manager = FileManager.default
-        let twoHoursAgo = Date().addingTimeInterval(-7200)
-        func leave(_ name: String, old: Bool = true) throws -> URL {
-            let url = folder.appendingPathComponent(name)
-            try Data(repeating: 7, count: 64).write(to: url)
-            if old {
-                try manager.setAttributes(
-                    [.creationDate: twoHoursAgo, .modificationDate: twoHoursAgo],
-                    ofItemAtPath: url.path)
-            }
-            return url
-        }
-        let stale = try leave(".modernpar-recover-0A1B2C3D")
-        let staleToo = try leave(".modernpar-recover-0A1B2C3E")
-        let recent = try leave(".modernpar-recover-11111111", old: false)
-        let lookalike = try leave(".modernpar-recover-short")
+        let prefix = Par1RecoveryTemps.prefix
+        let stale = try leave(prefix + "0A1B2C3D", in: folder)
+        let staleToo = try leave(prefix + "0A1B2C3E", in: folder)
+        let recent = try leave(prefix + "11111111", in: folder, old: false)
+        let lookalike = try leave(prefix + "short", in: folder)
+        let notHex = try leave(prefix + "ABCDEF.1", in: folder)
         let live = Par1RecoveryTemps.make(beside: folder.appendingPathComponent("one.dat"))
         defer { Par1RecoveryTemps.release(live) }
-        _ = try leave(live.lastPathComponent)
-        let staleFolder = folder.appendingPathComponent(".modernpar-recover-22222222")
+        _ = try leave(live.lastPathComponent, in: folder)
+        // Locked as another ModernPAR process locks the temporaries it is writing.
+        let lockedElsewhere = try leave(prefix + "22222222", in: folder)
+        let fd = try #require(Par1RecoveryTemps.lock(lockedElsewhere))
+        defer { close(fd) }
+        // A complete rebuild of a file the set lists, left by a commit that stopped.
+        let complete = try leave(
+            prefix + "33333333", in: folder,
+            contents: try Data(contentsOf: folder.appendingPathComponent("two.dat")))
+        let staleFolder = folder.appendingPathComponent(prefix + "44444444")
         try manager.createDirectory(at: staleFolder, withIntermediateDirectories: false)
-        try manager.setAttributes(
-            [.creationDate: twoHoursAgo, .modificationDate: twoHoursAgo],
-            ofItemAtPath: staleFolder.path)
 
-        let events = try await run(anchor: "fivefiles.par", in: folder, autoRepair: false)
+        // A verify changes nothing in the folder, leftovers included.
+        let verify = try await run(anchor: "fivefiles.par", in: folder, autoRepair: false)
+        #expect(finalStatus(verify) == .allFilesOK)
+        #expect(manager.fileExists(atPath: stale.path))
+
+        let events = try await run(anchor: "fivefiles.par", in: folder, autoRepair: true)
         #expect(finalStatus(events) == .allFilesOK)
         #expect(logs(events).contains { $0.contains("Removed 2 unfinished files") })
+        #expect(
+            logs(events).contains {
+                $0.contains("complete rebuilt copy of \"two.dat\"") && $0.contains("kept")
+            })
         #expect(!manager.fileExists(atPath: stale.path))
         #expect(!manager.fileExists(atPath: staleToo.path))
-        for kept in [recent, lookalike, live, staleFolder] {
+        for kept in [recent, lookalike, notHex, live, lockedElsewhere, complete, staleFolder] {
             #expect(manager.fileExists(atPath: kept.path), "\(kept.lastPathComponent)")
         }
+    }
+
+    /// A complete rebuild an earlier repair left hidden is used: the missing file is put
+    /// back from it by a rename, without rebuilding anything.
+    @Test func aCompleteLeftoverRebuildIsUsed() async throws {
+        let folder = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let target = folder.appendingPathComponent("two.dat")
+        let original = try Data(contentsOf: target)
+        try FileManager.default.removeItem(at: target)
+        _ = try leave(Par1RecoveryTemps.prefix + "5A5A5A5A", in: folder, contents: original)
+
+        let events = try await run(anchor: "fivefiles.par", in: folder, autoRepair: true)
+        #expect(finalStatus(events) == .allFilesOKWithRenames)
+        #expect(try Data(contentsOf: target) == original)
+        #expect(try !contents(of: folder).contains { $0.hasPrefix(Par1RecoveryTemps.prefix) })
+    }
+
+    /// A backup name never takes the name of a file the set lists, even a missing one, and
+    /// never looks like a repair's temporary file.
+    @Test func backupNamesAvoidTheSetsNamesAndTheTemporaryPattern() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        // "a" is protected (volume 1 is a plain XOR, so its data is "x" = 78 00); "a.1" is
+        // listed for reference only, and missing.
+        try Data([0, 0]).write(to: folder.appendingPathComponent("a"))
+        try writeSet(
+            [entry("a", Data([0x78, 0x00])), entry("a.1", Data([1, 2]), status: 0)], in: folder)
+
+        let events = try await run(anchor: "set.par", in: folder, autoRepair: true)
+        #expect(try Data(contentsOf: folder.appendingPathComponent("a")) == Data([0x78, 0x00]))
+        #expect(!FileManager.default.fileExists(atPath: folder.appendingPathComponent("a.1").path))
+        #expect(try Data(contentsOf: folder.appendingPathComponent("a.2")) == Data([0, 0]))
+        #expect(logs(events).contains { $0.contains("aside as \"a.2\"") })
+
+        var planner = Par1NamePlanner(folder: folder, reserving: [])
+        for name in [Par1RecoveryTemps.prefix + "ABCDEF", Par1RecoveryTemps.prefix + "ABCDEF12"] {
+            #expect(!Par1RecoveryTemps.isTemporaryName(planner.backupName(for: name)))
+            #expect(!Par1RecoveryTemps.isTemporaryName(planner.keptName(for: name)))
+        }
+    }
+
+    /// The disk decides whether a name fits: one that exists does, and one the disk refuses
+    /// does not.
+    @Test func whetherANameFitsIsAskedOfTheDisk() throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let planner = Par1NamePlanner(folder: folder, reserving: [])
+        try Data([1]).write(to: folder.appendingPathComponent("here.txt"))
+        #expect(planner.fits("here.txt"))
+        #expect(planner.fits("not-yet.txt"))
+        #expect(!planner.fits(String(repeating: "z", count: 300)))
+    }
+
+    /// Moving into place never replaces what has the name, and moves when it is free.
+    @Test func movesIntoPlaceNeverReplace() throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let source = folder.appendingPathComponent("source")
+        let destination = folder.appendingPathComponent("destination")
+        try Data("new".utf8).write(to: source)
+        try Data("theirs".utf8).write(to: destination)
+        #expect(throws: (any Error).self) { try Par1Disk.moveExclusively(source, to: destination) }
+        #expect(try Data(contentsOf: destination) == Data("theirs".utf8))
+        #expect(try Data(contentsOf: source) == Data("new".utf8))
+        try FileManager.default.removeItem(at: destination)
+        try Par1Disk.moveExclusively(source, to: destination)
+        #expect(try Data(contentsOf: destination) == Data("new".utf8))
+    }
+
+    /// A commit that stops after placing one rebuilt file says changes were made, and that
+    /// file's row shows it restored; the file not reached keeps its damaged state.
+    @Test func aPartialCommitReportsEachFileTruly() async throws {
+        let folder = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        for name in ["two.dat", "four.dat"] {
+            let url = folder.appendingPathComponent(name)
+            var data = try Data(contentsOf: url)
+            data[3] ^= 0xFF
+            try data.write(to: url)
+        }
+        let calls = OSAllocatedUnfairLock(initialState: 0)
+        let engine = Par1Engine(
+            openFileBudget: nil,
+            hooks: Par1TestHooks(beforePlacingRebuild: { url in
+                if calls.withLock({
+                    $0 += 1
+                    return $0
+                }) == 2 {
+                    try? Data("squatter".utf8).write(to: url)
+                }
+            }))
+        let events = try await run(
+            anchor: "fivefiles.par", in: folder, autoRepair: true, engine: engine)
+        #expect(finalStatus(events) == .cannotRestore)
+        #expect(logs(events).contains { $0.contains("stopped part way") })
+        let recovered = events.filter {
+            if case .fileStatusChanged(_, .recovered) = $0 { return true } else { return false }
+        }
+        #expect(recovered.count == 1)
+    }
+
+    /// A first move that fails, with the original put back, leaves nothing changed — and the
+    /// log says so.
+    @Test func aCommitThatChangesNothingSaysSo() async throws {
+        let folder = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let target = folder.appendingPathComponent("three.dat")
+        var damaged = try Data(contentsOf: target)
+        damaged[5] ^= 0xFF
+        try damaged.write(to: target)
+        let engine = Par1Engine(
+            openFileBudget: nil,
+            hooks: Par1TestHooks(beforePlacingRebuild: { url in
+                let folder = url.deletingLastPathComponent()
+                for name in (try? FileManager.default.contentsOfDirectory(atPath: folder.path))
+                    ?? []
+                where Par1RecoveryTemps.isTemporaryName(name) {
+                    try? FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+                }
+            }))
+        let events = try await run(
+            anchor: "fivefiles.par", in: folder, autoRepair: true, engine: engine)
+        #expect(logs(events).contains { $0.contains("Nothing in the folder was changed") })
+        #expect(!logs(events).contains { $0.contains("The changes listed above were made") })
+    }
+
+    /// A rename that is never made does not leave its row saying the file was renamed.
+    @Test func aRenameNotMadeIsNotShownAsMade() async throws {
+        let folder = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try FileManager.default.moveItem(
+            at: folder.appendingPathComponent("one.dat"),
+            to: folder.appendingPathComponent("misnamed.bin"))
+        let target = folder.appendingPathComponent("three.dat")
+        var damaged = try Data(contentsOf: target)
+        damaged[5] ^= 0xFF
+        try damaged.write(to: target)
+        // The rebuild fails its check, so the run ends before the commit.
+        let engine = Par1Engine(
+            openFileBudget: nil,
+            hooks: Par1TestHooks(beforeCheckingRebuild: { url in
+                guard let handle = try? FileHandle(forUpdating: url) else { return }
+                defer { try? handle.close() }
+                try? handle.write(contentsOf: Data([0xAB]))
+            }))
+        let events = try await run(
+            anchor: "fivefiles.par", in: folder, autoRepair: true, engine: engine)
+        var rows: [FileEntry] = []
+        for case .filesDiscovered(let entries) in events { rows = entries }
+        let one = try #require(rows.first { $0.name == "one.dat" })
+        var last: FileStatus?
+        for case .fileStatusChanged(let id, let status) in events where id == one.id {
+            last = status
+        }
+        #expect(last == .recoverableMissing)
+        #expect(
+            FileManager.default.fileExists(
+                atPath: folder.appendingPathComponent("misnamed.bin").path))
+    }
+
+    /// The volume's "case-sensitive" answer is believed only for a local APFS or HFS+ disk.
+    @Test func caseSensitivityIsTrustedOnlyForLocalKnownFormats() {
+        #expect(Par1FolderNames.trustsCaseSensitivity(flag: true, isLocal: true, typeName: "apfs"))
+        #expect(Par1FolderNames.trustsCaseSensitivity(flag: true, isLocal: true, typeName: "hfs"))
+        #expect(
+            !Par1FolderNames.trustsCaseSensitivity(flag: true, isLocal: false, typeName: "apfs"))
+        #expect(!Par1FolderNames.trustsCaseSensitivity(flag: true, isLocal: false, typeName: "nfs"))
+        #expect(
+            !Par1FolderNames.trustsCaseSensitivity(flag: true, isLocal: false, typeName: "smbfs"))
+        #expect(
+            !Par1FolderNames.trustsCaseSensitivity(flag: true, isLocal: true, typeName: "exfat"))
+        #expect(
+            !Par1FolderNames.trustsCaseSensitivity(flag: false, isLocal: true, typeName: "apfs"))
+        #expect(!Par1FolderNames.trustsCaseSensitivity(flag: nil, isLocal: nil, typeName: nil))
+    }
+
+    /// File errors quote the file's name as it is (a text-direction control included); in
+    /// the log it is escaped.
+    @Test(.enabled(if: notRoot, "permissions do not apply to root"))
+    func fileErrorsInTheLogEscapeNames() async throws {
+        let folder = try scratch()
+        let odd = folder.appendingPathComponent("odd\u{202E}txt.dat")
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o644], ofItemAtPath: odd.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let urls = try makeFiles(2, in: folder)
+        try Data([0x61, 0x62]).write(to: odd)
+        #expect(
+            await create("set.par", files: urls + [odd], volumes: 1, in: folder)
+                == .createdSuccessfully)
+        try FileManager.default.setAttributes([.posixPermissions: 0o000], ofItemAtPath: odd.path)
+
+        let events = try await run(anchor: "set.par", in: folder, autoRepair: false)
+        #expect(logs(events).contains { $0.contains("could not be read") })
+        #expect(logs(events).allSatisfy { !$0.unicodeScalars.contains("\u{202E}") })
     }
 
     // MARK: - Names in the log

@@ -125,7 +125,8 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
             } else {
                 continuation.yield(.docStatusChanged(.createFailed))
                 continuation.yield(
-                    .logLine("Could not create the PAR1 set: \(error.localizedDescription)"))
+                    .logLine(
+                        "Could not create the PAR1 set: \(error.localizedDescription.par1Shown)"))
                 continuation.yield(
                     .finished(
                         .failure(.engine(code: 10, message: "PAR1 create failed"))))

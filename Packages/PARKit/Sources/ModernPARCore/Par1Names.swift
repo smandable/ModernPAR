@@ -16,8 +16,21 @@ struct Par1FolderNames {
 
     init(folder: URL) {
         self.folder = folder
-        let values = try? folder.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey])
-        self.caseSensitive = values?.volumeSupportsCaseSensitiveNames ?? false
+        let values = try? folder.resourceValues(forKeys: [
+            .volumeSupportsCaseSensitiveNamesKey, .volumeIsLocalKey, .volumeTypeNameKey,
+        ])
+        self.caseSensitive = Self.trustsCaseSensitivity(
+            flag: values?.volumeSupportsCaseSensitiveNames, isLocal: values?.volumeIsLocal,
+            typeName: values?.volumeTypeName)
+    }
+
+    /// The volume's own "case-sensitive" answer is believed only for a local disk of a
+    /// format that really can be (APFS, HFS+ as HFSX). A network volume can report it while
+    /// the server's disk folds case (NFS or SMB in front of NTFS), and judging case-blind
+    /// there only ever refuses a set, never lets two names land on one file.
+    static func trustsCaseSensitivity(flag: Bool?, isLocal: Bool?, typeName: String?) -> Bool {
+        guard flag == true, isLocal == true, let typeName else { return false }
+        return ["apfs", "hfs"].contains(typeName.lowercased())
     }
 
     /// The form under which two names are one file on a case-insensitive APFS disk:

@@ -149,8 +149,10 @@ struct Par1TestHooks: Sendable {
     }
 }
 
-/// MD5 and length of a file as the disk returns it, bypassing the cache where the file
-/// system allows: proof that what was written is what is there.
+/// MD5 and length of a file read back through a fresh descriptor, after its writer flushed
+/// and closed it with no error reported. This proves the system holds exactly the bytes that
+/// were meant to be written — a short or misplaced write, or one changed underneath — not
+/// that the medium does: pages already cached are read from the cache.
 func par1DigestOnDisk(_ url: URL) throws -> (size: UInt64, md5: MD5Digest) {
     let handle = try FileHandle(forReadingFrom: url)
     defer { try? handle.close() }
@@ -270,23 +272,26 @@ final class Par1ChunkReader {
 
 /// Picks the names a repair moves files to inside one folder — `name.1` for a damaged file
 /// moved aside, `name.restored` for a rebuilt copy kept beside it — so that every one fits
-/// the folder's file-name limit and none is taken twice. A name too long for a suffix keeps
-/// as much of its start as fits, cut between characters.
+/// the folder's disk and none is taken twice or names a file of the set. A name too long for
+/// a suffix keeps as much of its start as fits, cut between characters. Every name it makes
+/// ends in a suffix with a dot, so none can look like a repair's temporary file
+/// (`Par1RecoveryTemps.isTemporaryName`).
 struct Par1NamePlanner {
     let folder: URL
-    /// The longest file name the folder's volume accepts, in UTF-8 bytes.
-    let nameMax: Int
     private var reserved: Set<String>
 
+    /// `names`: every name of the set's roster, so a backup never takes the name of a file
+    /// the set lists (one that is missing included).
     init(folder: URL, reserving names: [String]) {
         self.folder = folder
-        let limit = pathconf(folder.path, _PC_NAME_MAX)
-        self.nameMax = limit > 0 ? limit : 255
         self.reserved = Set(names.map(Self.key))
     }
 
-    /// True when `name` can be a file name in this folder at all.
-    func fits(_ name: String) -> Bool { name.utf8.count <= nameMax }
+    /// True when `name` can be a file name in this folder: asked of the disk, since disks
+    /// count differently (UTF-8 bytes on APFS, UTF-16 units on HFS+, exFAT and SMB).
+    func fits(_ name: String) -> Bool {
+        Par1Disk.probe(folder.appendingPathComponent(name)) != .tooLong
+    }
 
     /// A free `name.1`, `name.2`, … (for a damaged file moved aside).
     mutating func backupName(for name: String) -> String {
@@ -303,14 +308,19 @@ struct Par1NamePlanner {
         while true {
             let tail = suffix(counter)
             var stem = name
-            while !stem.isEmpty, stem.utf8.count + tail.utf8.count > nameMax { stem.removeLast() }
-            let candidate = stem + tail
-            let path = folder.appendingPathComponent(candidate).path
-            if !reserved.contains(Self.key(candidate)),
-                (try? FileManager.default.attributesOfItem(atPath: path)) == nil
-            {
-                reserved.insert(Self.key(candidate))
-                return candidate
+            while true {
+                let candidate = stem + tail
+                switch Par1Disk.probe(folder.appendingPathComponent(candidate)) {
+                case .tooLong where !stem.isEmpty:
+                    stem.removeLast()
+                    continue
+                case .free where !reserved.contains(Self.key(candidate)):
+                    reserved.insert(Self.key(candidate))
+                    return candidate
+                default:
+                    break
+                }
+                break
             }
             counter += 1
         }
@@ -322,10 +332,53 @@ struct Par1NamePlanner {
     }
 }
 
-/// The hidden files a repair rebuilds into (`.modernpar-recover-XXXXXXXX`). A repair that is
-/// stopped by a crash or a forced quit leaves its full-size temporaries behind, so every run
-/// first sweeps its set's folder of stale ones — never one that a run in this process is
-/// still writing, and never one touched in the last hour (it may belong to another process).
+/// Questions only the disk can answer.
+enum Par1Disk {
+    enum NameState {
+        /// Something has this name.
+        case taken
+        /// Nothing has it, and it can be a file name here.
+        case free
+        /// The disk refuses it as too long.
+        case tooLong
+    }
+
+    /// What the disk says of `url`'s name: exact on every file system, which each count a
+    /// name's length their own way.
+    static func probe(_ url: URL) -> NameState {
+        var info = stat()
+        if lstat(url.path, &info) == 0 { return .taken }
+        return errno == ENAMETOOLONG ? .tooLong : .free
+    }
+
+    /// Moves `source` to `destination` only when nothing has that name, never replacing it:
+    /// one atomic rename where the file system supports that (APFS, HFS+). Where it does not
+    /// (exFAT, FAT, some network disks), a check just before the rename, which leaves a moment
+    /// in which a file appearing at `destination` would be replaced.
+    static func moveExclusively(_ source: URL, to destination: URL) throws {
+        if renamex_np(source.path, destination.path, UInt32(RENAME_EXCL)) == 0 { return }
+        let failure = errno
+        guard failure == ENOTSUP || failure == EINVAL else { throw posixError(failure) }
+        guard probe(destination) == .free else { throw posixError(EEXIST) }
+        guard rename(source.path, destination.path) == 0 else { throw posixError(errno) }
+    }
+
+    /// A POSIX error without a file name in its text (names go through `par1Shown`).
+    static func posixError(_ code: Int32) -> Error {
+        POSIXError(POSIXErrorCode(rawValue: code) ?? .EIO)
+    }
+}
+
+/// The hidden files a repair rebuilds into (`.modernpar-recover-` and eight hex digits). A
+/// repair that is stopped by a crash or a forced quit leaves its temporaries behind, so a run
+/// that may repair first sweeps its set's folder of stale ones. The sweep never removes:
+///
+/// - one a run is still writing — each is locked (`flock`) while it is live, which another
+///   ModernPAR process sees too, and is listed as live in this one;
+/// - one touched in the last hour;
+/// - one that is a complete copy of a file the set lists — that is a verified rebuild a stopped
+///   or failed commit left behind, and the run can use it like any misnamed file;
+/// - a file the set itself lists.
 enum Par1RecoveryTemps {
     static let prefix = ".modernpar-recover-"
     /// How long a temporary must have been left alone before a sweep removes it.
@@ -333,6 +386,13 @@ enum Par1RecoveryTemps {
 
     /// Paths of the temporaries this process's runs are writing or keeping right now.
     private static let live = OSAllocatedUnfairLock(initialState: Set<String>())
+
+    /// True for the names temporaries get: the prefix and exactly eight hex digits.
+    static func isTemporaryName(_ name: String) -> Bool {
+        guard name.hasPrefix(prefix) else { return false }
+        let tail = name.dropFirst(prefix.count)
+        return tail.count == 8 && tail.allSatisfy { "0123456789ABCDEF".contains($0) }
+    }
 
     /// A new temporary's location beside `finalURL`, registered as live.
     static func make(beside finalURL: URL) -> URL {
@@ -359,23 +419,55 @@ enum Par1RecoveryTemps {
         live.withLock { $0.contains(key(url)) }
     }
 
-    /// Removes the stale temporaries in `folder`; returns how many it removed.
-    @discardableResult
-    static func sweep(_ folder: URL, now: Date = Date()) -> Int {
-        let manager = FileManager.default
-        guard let names = try? manager.contentsOfDirectory(atPath: folder.path) else { return 0 }
+    /// Takes the advisory lock that tells every sweep, in any process, that `url` is live.
+    /// Returns the descriptor holding it (close it to release), nil if it could not be taken.
+    static func lock(_ url: URL) -> Int32? {
+        let fd = open(url.path, O_RDONLY | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+            close(fd)
+            return nil
+        }
+        return fd
+    }
+
+    struct SweepResult: Equatable {
+        /// Incomplete temporaries removed.
         var removed = 0
-        for name in names where name.hasPrefix(prefix) && name.count == prefix.count + 8 {
+        /// Complete copies of roster files left in place, by the roster name they copy.
+        var kept: [String] = []
+    }
+
+    /// Sweeps `folder` of stale, incomplete temporaries. `roster` is the set's file list.
+    static func sweep(_ folder: URL, roster: [Par1FileEntry], now: Date = Date()) -> SweepResult {
+        let manager = FileManager.default
+        var result = SweepResult()
+        guard let names = try? manager.contentsOfDirectory(atPath: folder.path) else {
+            return result
+        }
+        let rosterNames = Set(roster.map { Data($0.name.utf8) })
+        for name in names.sorted() where isTemporaryName(name) {
             let url = folder.appendingPathComponent(name)
-            guard !isLive(url),
+            guard !rosterNames.contains(Data(name.utf8)), !isLive(url),
                 let attributes = try? manager.attributesOfItem(atPath: url.path),
                 attributes[.type] as? FileAttributeType == .typeRegular,
                 let modified = attributes[.modificationDate] as? Date
             else { continue }
             let created = attributes[.creationDate] as? Date ?? modified
-            guard now.timeIntervalSince(max(modified, created)) > staleAfter else { continue }
-            if (try? manager.removeItem(at: url)) != nil { removed += 1 }
+            guard now.timeIntervalSince(max(modified, created)) > staleAfter,
+                let fd = lock(url)
+            else { continue }
+            defer { close(fd) }
+            let size = (attributes[.size] as? NSNumber)?.uint64Value ?? 0
+            let sameSize = roster.filter { $0.fileSize == size }
+            if !sameSize.isEmpty, let digest = try? par1DigestOnDisk(url),
+                let copy = sameSize.first(where: { $0.fileMD5 == digest.md5 })
+            {
+                result.kept.append(copy.name)
+                continue
+            }
+            if (try? manager.removeItem(at: url)) != nil { result.removed += 1 }
         }
-        return removed
+        return result
     }
 }

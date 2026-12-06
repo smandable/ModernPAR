@@ -117,12 +117,23 @@ public final class Par1Engine: PAR2Engine, Sendable {
         continuation.yield(.scanningStarted(totalFiles: set.roster.count))
         continuation.yield(.filesDiscovered(set.rows.map(\.entry)))
         continuation.yield(.docStatusChanged(.checking))
-        let swept = Par1RecoveryTemps.sweep(set.folder)
-        if swept > 0 {
-            continuation.yield(
-                .logLine(
-                    "Removed \(swept) unfinished \(swept == 1 ? "file" : "files") left in this folder by an earlier repair that was stopped."
-                ))
+        // Only a run that may repair touches the folder: a verify changes nothing, leftovers
+        // included. The sweep comes first so a complete rebuild an earlier repair left behind
+        // is found below like any misnamed file.
+        if autoRepair {
+            let swept = Par1RecoveryTemps.sweep(set.folder, roster: set.roster)
+            if swept.removed > 0 {
+                continuation.yield(
+                    .logLine(
+                        "Removed \(swept.removed) unfinished \(swept.removed == 1 ? "file" : "files") left in this folder by an earlier repair that was stopped."
+                    ))
+            }
+            for name in swept.kept {
+                continuation.yield(
+                    .logLine(
+                        "Found a complete rebuilt copy of \"\(name.par1Shown)\" left by an earlier repair; it was kept."
+                    ))
+            }
         }
 
         // ── Verify ──────────────────────────────────────────────────────────────────────
@@ -164,7 +175,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
                 // rest of the set is still checked.
                 continuation.yield(
                     .logLine(
-                        "\"\(file.name.par1Shown)\" could not be read: \(error.localizedDescription)"
+                        "\"\(file.name.par1Shown)\" could not be read: \(error.localizedDescription.par1Shown)"
                     ))
                 outcomes.append(.init(file: file, state: .corrupt))
                 continue
@@ -285,11 +296,11 @@ public final class Par1Engine: PAR2Engine, Sendable {
         continuation.yield(.docStatusChanged(.repairing))
         // A repair that fails is a failed repair of a valid set, whatever the cause — a disk
         // that is full or read-only, a file that went away — never an invalid set.
-        var committing = false
+        var changed = false
         do {
             try repair(
                 set: set, outcomes: outcomes, decoder: decoder,
-                badInSet: badInSet.map(\.offset), committing: &committing,
+                badInSet: badInSet.map(\.offset), changed: &changed,
                 pool: pool, hooks: hooks, token: token, continuation: continuation)
         } catch is CancellationError {
             throw CancellationError()
@@ -298,7 +309,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
             continuation.yield(.docStatusChanged(.cannotRestore))
             continuation.yield(
                 .logLine(
-                    committing
+                    changed
                         ? "The repair stopped part way: \(reason). The changes listed above were made."
                         : "The repair could not finish: \(reason). Nothing in the folder was changed."
                 ))
@@ -417,16 +428,28 @@ public final class Par1Engine: PAR2Engine, Sendable {
         outcomes: [Par1FileOutcome],
         decoder: Par1RS.Decoder?,
         badInSet: [Int],
-        committing: inout Bool,
+        changed: inout Bool,
         pool: Par1FilePool,
         hooks: Par1TestHooks,
         token: Par1CancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) throws {
         defer { pool.closeAll() }
-        let renames: [(from: String, file: Par1FileEntry)] = outcomes.compactMap {
-            guard case .renamed(let from) = $0.state else { return nil }
-            return (from, $0.file)
+        let renames: [(from: String, file: Par1FileEntry, row: Int)] = outcomes.enumerated()
+            .compactMap { index, outcome in
+                guard case .renamed(let from) = outcome.state else { return nil }
+                return (from, outcome.file, index)
+            }
+
+        // A row stays "renamed" only once its rename is made: if the run ends first, the file
+        // is still under the other name.
+        var renamedRows = Set<Int>()
+        defer {
+            for rename in renames where !renamedRows.contains(rename.row) {
+                continuation.yield(
+                    .fileStatusChanged(
+                        id: set.rows[rename.row].entry.id, status: .recoverableMissing))
+            }
         }
 
         // ── 1. Check ──────────────────────────────────────────────────────────────────
@@ -434,7 +457,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
         // it will move aside get their backup names now.
         let targets = badInSet.map { outcomes[$0].file }
         let targetNames = renames.map(\.file.name) + targets.map(\.name)
-        var planner = Par1NamePlanner(folder: set.folder, reserving: targetNames)
+        var planner = Par1NamePlanner(folder: set.folder, reserving: set.roster.map(\.name))
         if let long = targetNames.first(where: { !planner.fits($0) }) {
             continuation.yield(
                 .logLine(
@@ -457,7 +480,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
             } catch {
                 continuation.yield(
                     .logLine(
-                        "Could not read \"\(rename.from.par1Shown)\" to rename it to \"\(rename.file.name.par1Shown)\": \(error.localizedDescription)"
+                        "Could not read \"\(rename.from.par1Shown)\" to rename it to \"\(rename.file.name.par1Shown)\": \(error.localizedDescription.par1Shown)"
                     ))
                 throw EngineError.engine(code: 1, message: "a misnamed file could not be renamed")
             }
@@ -553,20 +576,21 @@ public final class Par1Engine: PAR2Engine, Sendable {
         // ── 3. Commit ─────────────────────────────────────────────────────────────────
         // If a move fails, the file moved aside for it goes back; a rebuilt file whose
         // original cannot go back is kept beside it, so the folder never ends up with the
-        // original moved aside and its verified replacement deleted.
-        committing = true
-        let manager = FileManager.default
+        // original moved aside and its verified replacement deleted. Every move is exclusive:
+        // nothing that appeared at a name since step 1 is replaced. `changed` says whether
+        // the folder is left different; each row's status follows its own file.
         func moveAside(_ url: URL) throws -> URL? {
             let name = url.lastPathComponent
-            guard (try? manager.attributesOfItem(atPath: url.path)) != nil else { return nil }
+            guard Par1Disk.probe(url) == .taken else { return nil }
             let backup = set.folder.appendingPathComponent(
                 backups[name] ?? planner.backupName(for: name))
             try Self.move(url, asideTo: backup, continuation: continuation)
+            changed = true
             return backup
         }
         func putBack(_ backup: URL, to url: URL) -> Bool {
             do {
-                try manager.moveItem(at: backup, to: url)
+                try Par1Disk.moveExclusively(backup, to: url)
                 continuation.yield(
                     .logLine(
                         "Put the damaged \"\(url.lastPathComponent.par1Shown)\" back where it was.")
@@ -575,19 +599,22 @@ public final class Par1Engine: PAR2Engine, Sendable {
             } catch {
                 continuation.yield(
                     .logLine(
-                        "Could not put the damaged \"\(url.lastPathComponent.par1Shown)\" back: \(error.localizedDescription). It is still \"\(backup.lastPathComponent.par1Shown)\"."
+                        "Could not put the damaged \"\(url.lastPathComponent.par1Shown)\" back: \(error.localizedDescription.par1Shown). It is still \"\(backup.lastPathComponent.par1Shown)\"."
                     ))
                 return false
             }
         }
         for rename in renames {
+            let changedBefore = changed
             let source = set.folder.appendingPathComponent(rename.from)
             let target = set.folder.appendingPathComponent(rename.file.name)
             // The target name is bad (missing/corrupt) or this entry would not be renamed;
             // a lingering corrupt file under the roster name moves aside as a .1 backup.
             let backup = try moveAside(target)
             do {
-                try manager.moveItem(at: source, to: target)
+                try Par1Disk.moveExclusively(source, to: target)
+                changed = true
+                renamedRows.insert(rename.row)
                 continuation.yield(
                     .logLine(
                         "Renamed \"\(rename.from.par1Shown)\" to \"\(rename.file.name.par1Shown)\"."
@@ -595,9 +622,9 @@ public final class Par1Engine: PAR2Engine, Sendable {
             } catch {
                 continuation.yield(
                     .logLine(
-                        "Could not rename \"\(rename.from.par1Shown)\" to \"\(rename.file.name.par1Shown)\": \(error.localizedDescription)"
+                        "Could not rename \"\(rename.from.par1Shown)\" to \"\(rename.file.name.par1Shown)\": \(error.localizedDescription.par1Shown)"
                     ))
-                if let backup { _ = putBack(backup, to: target) }
+                if let backup, putBack(backup, to: target) { changed = changedBefore }
                 throw EngineError.engine(code: 1, message: "a misnamed file could not be renamed")
             }
         }
@@ -605,7 +632,8 @@ public final class Par1Engine: PAR2Engine, Sendable {
         // (the PAR2 engine's convention) — corrupt originals, but also e.g. a DIRECTORY
         // squatting on a "missing" file's name, which must never be deleted to land the
         // recovered file. (Phase 8 review: removeItem on a directory is recursive.)
-        for (writer, file) in zip(writers, targets) {
+        for ((writer, file), index) in zip(zip(writers, targets), badInSet) {
+            let changedBefore = changed
             let backup = try moveAside(writer.finalURL)
             hooks.beforePlacingRebuild?(writer.finalURL)
             do {
@@ -613,19 +641,22 @@ public final class Par1Engine: PAR2Engine, Sendable {
             } catch {
                 continuation.yield(
                     .logLine(
-                        "Could not put the restored \"\(file.name.par1Shown)\" in place: \(error.localizedDescription)"
+                        "Could not put the restored \"\(file.name.par1Shown)\" in place: \(error.localizedDescription.par1Shown)"
                     ))
-                if let backup, !putBack(backup, to: writer.finalURL) {
-                    writer.keep(as: planner.keptName(for: file.name), continuation: continuation)
+                if let backup {
+                    if putBack(backup, to: writer.finalURL) {
+                        changed = changedBefore
+                    } else {
+                        writer.keep(
+                            as: planner.keptName(for: file.name), continuation: continuation)
+                    }
                 }
                 throw EngineError.engine(
                     code: 3, message: "a restored file could not be put in place")
             }
+            changed = true
             continuation.yield(.logLine("Restored \"\(file.name.par1Shown)\"."))
-        }
-        for index in badInSet {
-            continuation.yield(
-                .fileStatusChanged(id: set.rows[index].entry.id, status: .recovered))
+            continuation.yield(.fileStatusChanged(id: set.rows[index].entry.id, status: .recovered))
         }
     }
 
@@ -635,11 +666,11 @@ public final class Par1Engine: PAR2Engine, Sendable {
         _ url: URL, asideTo backup: URL, continuation: AsyncStream<EngineEvent>.Continuation
     ) throws {
         do {
-            try FileManager.default.moveItem(at: url, to: backup)
+            try Par1Disk.moveExclusively(url, to: backup)
         } catch {
             continuation.yield(
                 .logLine(
-                    "Could not move the damaged \"\(url.lastPathComponent.par1Shown)\" aside: \(error.localizedDescription)"
+                    "Could not move the damaged \"\(url.lastPathComponent.par1Shown)\" aside: \(error.localizedDescription.par1Shown)"
                 ))
             throw EngineError.engine(code: 5, message: "a damaged file could not be moved aside")
         }
@@ -873,7 +904,7 @@ enum Par1RepairFailure {
             (_, _, ENOENT?):
             return "a file it needs is no longer there"
         default:
-            return nsError.localizedDescription
+            return nsError.localizedDescription.par1Shown
         }
     }
 }
@@ -892,6 +923,8 @@ private final class Par1RecoveryWriter {
     private var hasher = Insecure.MD5()
     private var written: UInt64 = 0
     private var committed = false
+    /// Holds the temporary's advisory lock while it is live (`Par1RecoveryTemps`).
+    private var lockFD: Int32?
 
     init(finalURL: URL, size: UInt64, expectedMD5: MD5Digest, pool: Par1FilePool) throws {
         self.finalURL = finalURL
@@ -906,6 +939,14 @@ private final class Par1RecoveryWriter {
             Par1RecoveryTemps.release(tempURL)
             throw error
         }
+        lockFD = Par1RecoveryTemps.lock(tempURL)
+    }
+
+    deinit { unlock() }
+
+    private func unlock() {
+        if let lockFD { close(lockFD) }
+        lockFD = nil
     }
 
     /// Appends a recovered chunk, clipping the zero padding past the roster size.
@@ -922,9 +963,11 @@ private final class Par1RecoveryWriter {
         written += UInt64(take)
     }
 
-    /// True when every byte arrived, they hash to the roster MD5, and the file on disk —
-    /// flushed, closed with any deferred error reported, then read back — holds exactly
-    /// them. Throws when the disk reports an error.
+    /// True when every byte arrived, they hash to the roster MD5, and the file — flushed and
+    /// closed with no error reported, then read back through a fresh descriptor — holds
+    /// exactly them as the system now returns them (`par1DigestOnDisk`; the read may come
+    /// from the cache, so this does not prove the medium). Throws when the disk reports an
+    /// error.
     func seal(hooks: Par1TestHooks) throws -> Bool {
         let md5 = MD5Digest(bytes: Data(hasher.finalize()))
         guard written == size, md5 == expectedMD5 else { return false }
@@ -937,15 +980,17 @@ private final class Par1RecoveryWriter {
     /// Moves the sealed file to its roster name; the caller has moved any occupant aside.
     /// Never replaces: a name that is taken again fails the move instead.
     func commit() throws {
-        try FileManager.default.moveItem(at: tempURL, to: finalURL)
+        try Par1Disk.moveExclusively(tempURL, to: finalURL)
         committed = true
         Par1RecoveryTemps.release(tempURL)
+        unlock()
     }
 
     func discardIfUnfinished() {
         guard !committed else { return }
         try? FileManager.default.removeItem(at: tempURL)
         Par1RecoveryTemps.release(tempURL)
+        unlock()
     }
 
     /// Keeps the sealed file under the visible name `name` beside its final location, for a
@@ -955,7 +1000,7 @@ private final class Par1RecoveryWriter {
         committed = true
         let kept = finalURL.deletingLastPathComponent().appendingPathComponent(name)
         do {
-            try FileManager.default.moveItem(at: tempURL, to: kept)
+            try Par1Disk.moveExclusively(tempURL, to: kept)
             Par1RecoveryTemps.release(tempURL)
             continuation.yield(
                 .logLine(
