@@ -70,7 +70,7 @@ struct RARTwinNameTests {
     @Test func twinsAreKeptSideBySideAndNothingIsReplaced() async throws {
         let (events, folder) = try await extract("case-twins.rar")
         defer { try? FileManager.default.removeItem(at: folder) }
-        let summary = try #require(summary(events), "did not succeed: \(events.suffix(3))")
+        let summary = try #require(self.summary(events), "did not succeed: \(events.suffix(3))")
         // Every entry reached the disk under some name: nothing was lost.
         #expect(summary.payloadFullyDelivered)
         let out = folder.appendingPathComponent("case-twins")
@@ -112,7 +112,7 @@ struct RARTwinNameTests {
     @Test func namesWithDotOrEmptyPartsNeverReplaceAnEarlierEntry() async throws {
         let (events, folder) = try await extract("dot-names.rar")
         defer { try? FileManager.default.removeItem(at: folder) }
-        let summary = try #require(summary(events), "did not succeed: \(events.suffix(3))")
+        let summary = try #require(self.summary(events), "did not succeed: \(events.suffix(3))")
         #expect(summary.payloadFullyDelivered)
         let out = folder.appendingPathComponent("dot-names")
 
