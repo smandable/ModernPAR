@@ -203,6 +203,15 @@ applied to 1.5.0 without conflicts.
    set could pass the checks and still repair through a symbolic link out of the folder or
    onto another member. Regression tests: EngineTargetVetTests (one per route, all through
    the real engine).
+20. src/par2repairer.{h,cpp} PlainTargetNames, called from VetTargetFiles — every target must
+   be a plain path below basepath: a target whose name (after the par2-to-local translation) is
+   empty or has an empty, "." or ".." component refuses the run (eLogicError, "The recovery
+   files name a file "…", which is not a plain path inside the set's folder."), before any
+   target is opened: right after the vet hook when one is set and accepts (so the embedding
+   app's own reason wins), and on its own when none is set. The translation rewrites a leading
+   '/' and every "../" but left a bare ".." or ".", a trailing "/.." and empty components: on a
+   name of "..", a repair took the parent folder for a damaged member and tried to rename it
+   aside. Regression test: EngineContainmentPatchTests.aNameThatIsNotAPlainPathIsRefusedByTheEngine.
 
 Success-path behavior is unchanged by all patches.
 

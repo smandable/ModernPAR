@@ -81,6 +81,7 @@ protected:
   // into the correct order and determine their filenames
   bool CreateSourceFileList(void);
   bool VetTargetFiles(void); // MODERNPAR PATCH (see VENDORED.txt)
+  bool PlainTargetNames(void); // MODERNPAR PATCH (see VENDORED.txt)
 
   // Determine the total number of DataBlocks for the recoverable source files
   // The allocate the DataBlocks and assign them to each source file

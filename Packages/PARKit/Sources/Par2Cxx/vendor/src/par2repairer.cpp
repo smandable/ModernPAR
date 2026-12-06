@@ -1027,7 +1027,7 @@ void *modernpar_target_vet_context = 0;
 bool Par2Repairer::VetTargetFiles(void)
 {
   if (modernpar_target_vet == 0)
-    return true;
+    return PlainTargetNames();
 
   std::vector<std::string> targets;
   for (std::vector<Par2RepairerSourceFile*>::const_iterator sf = sourcefiles.begin(); sf != sourcefiles.end(); ++sf)
@@ -1040,10 +1040,45 @@ bool Par2Repairer::VetTargetFiles(void)
     paths.push_back(t->c_str());
 
   if (0 == modernpar_target_vet(modernpar_target_vet_context, basepath.c_str(), paths.empty() ? 0 : &paths[0], paths.size()))
-    return true;
+    return PlainTargetNames();
 
   serr << "The set's target files were refused." << std::endl;
   return false;
+}
+
+// MODERNPAR PATCH (see VENDORED.txt): run after the embedding app's vet (so its own reason
+// is the one shown), and on its own when there is none.
+bool Par2Repairer::PlainTargetNames(void)
+{
+  // a target must be a plain path below basepath. The
+  // par2-to-local translation rewrites a leading '/' and every "../", but leaves a bare ".."
+  // or ".", a trailing "/..", and empty components: on a name of "..", a repair took the
+  // parent folder for a damaged file and tried to rename it aside.
+  for (std::vector<Par2RepairerSourceFile*>::const_iterator sf = sourcefiles.begin(); sf != sourcefiles.end(); ++sf)
+  {
+    if (*sf == 0)
+      continue;
+    const std::string target = (*sf)->TargetFileName();
+    const std::string name = target.compare(0, basepath.size(), basepath) == 0 ? target.substr(basepath.size()) : std::string();
+    bool plain = !name.empty();
+    std::string::size_type start = 0;
+    while (plain)
+    {
+      const std::string::size_type slash = name.find('/', start);
+      const std::string part = name.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
+      plain = !part.empty() && part != "." && part != "..";
+      if (slash == std::string::npos)
+        break;
+      start = slash + 1;
+    }
+    if (!plain)
+    {
+      serr << "The recovery files name a file \"" << DescriptionPacket::PrintableName(name) << "\", which is not a plain path inside the set's folder." << std::endl;
+      return false;
+    }
+  }
+
+  return true;
 }
 
 // Use the information in the main packet to get the source files
