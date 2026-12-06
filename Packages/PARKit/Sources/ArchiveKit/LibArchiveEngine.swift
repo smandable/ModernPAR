@@ -593,6 +593,14 @@ enum LibArchiveEngine {
                 continue
             }
 
+            // Only files, folders and links are written. A FIFO would make whatever opens
+            // it in the user's folder wait forever, and a device node is never wanted.
+            if let kind = specialFileKind(entry) {
+                bridge.skip(safeName, reason: "a \(kind), not a file", index: entryIndex)
+                if let stop = passOver() { return stop }
+                continue
+            }
+
             // Names the Mac's file system treats as one (Readme.txt / README.txt, NFC / NFD
             // forms of café.txt) would land on each other: libarchive replaces a file in the
             // way, and removes one standing where a folder has to go. lstat decides what
@@ -766,6 +774,16 @@ enum LibArchiveEngine {
             }
         }
         return nil
+    }
+
+    /// What a FIFO, device or socket entry is, in words; nil for anything else.
+    private static func specialFileKind(_ entry: OpaquePointer) -> String? {
+        switch archive_entry_filetype(entry) {
+        case 0o010000: return "named pipe"  // AE_IFIFO
+        case 0o020000, 0o060000: return "device"  // AE_IFCHR, AE_IFBLK
+        case 0o140000: return "socket"  // AE_IFSOCK
+        default: return nil
+        }
     }
 
     // MARK: - Helpers

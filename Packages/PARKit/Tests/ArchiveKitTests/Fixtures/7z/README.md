@@ -113,6 +113,9 @@ re-running gives identical bytes). The shared entry list is `dir/`,
   name as the second entry, then `after.txt`: the skip must not touch the
   real file's row.
 - `huge-count.7z` — a header claiming 99 999 999 files for two entries.
+- `special-modes.7z` — Unix modes stored as p7zip does: `ok.txt`, a named
+  pipe `pipe`, a folder `locked/` with no permissions holding `locked/f.txt`
+  with none. The pipe is skipped; the folder and file come out openable.
 
 ## From the libarchive test corpus (BSD-2-Clause)
 

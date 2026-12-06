@@ -68,16 +68,16 @@ def entry_header(name, flags, size, mode, crc=None, extra=b"", data=None):
     return block(2, 0, body, extra=extra, data=data)
 
 
-def file_entry(name, text):
+def file_entry(name, text, mode=FILE_MODE):
     data = text.encode("utf-8") if isinstance(text, str) else text
     crc = zlib.crc32(data) & 0xFFFFFFFF
     # 0x0002 mtime, 0x0004 CRC32
-    return entry_header(name, 0x0006, len(data), FILE_MODE, crc=crc, data=data)
+    return entry_header(name, 0x0006, len(data), mode, crc=crc, data=data)
 
 
-def dir_entry(name):
+def dir_entry(name, mode=DIR_MODE):
     # 0x0001 directory, 0x0002 mtime
-    return entry_header(name, 0x0003, 0, DIR_MODE, data=b"")
+    return entry_header(name, 0x0003, 0, mode, data=b"")
 
 
 def link_entry(name, target):
@@ -142,6 +142,13 @@ FIXTURES = {
         link_entry("d/..", "target.txt"),
         link_entry("d/.", "target.txt"),
         file_entry("after.txt", "a\n"),
+    ],
+    # A folder nobody may open (its entry after its contents, as RAR usually
+    # stores folders) holding a file with no permissions.
+    "locked-folder.rar": [
+        file_entry("locked/f.txt", "x\n", mode=0o100000),
+        dir_entry("locked", mode=0o040000),
+        file_entry("b.txt", "b\n"),
     ],
 }
 

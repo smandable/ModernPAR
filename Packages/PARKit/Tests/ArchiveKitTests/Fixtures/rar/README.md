@@ -85,3 +85,5 @@ each one as a check.
 - `dot-links.rar` — `target.txt`, a folder `d/`, symlinks named `.`, `d/..`
   and `d/.`, then `after.txt`: the links cannot be made (a folder holds each
   name), and must read as skipped, not extracted.
+- `locked-folder.rar` — `locked/f.txt` with no permissions, then the folder
+  entry `locked/` with none, then `b.txt`: the output must still open.
