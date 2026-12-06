@@ -223,7 +223,7 @@ enum LibArchiveEngine {
         let volumeNote = volumes.count > 1 ? " in \(volumes.count) volumes" : ""
         continuation.yield(
             .logLine(
-                "\(format.displayName) archive: \(rows.count) file(s), \(size)\(volumeNote)\(encryptedCount > 0 ? " (\(encryptedCount) encrypted)" : "") — libarchive \(String(cString: archive_version_string()))"
+                "\(format.displayName) archive: \(rows.count) file(s), \(size)\(volumeNote)\(encryptedCount > 0 ? " (\(encryptedCount) encrypted)" : "") — \(String(cString: archive_version_string()))"
             ))
         for name in listing.hostile {
             continuation.yield(
