@@ -215,7 +215,9 @@ public final class OperationSession {
         }
         return a.count - i < b.count - j
     }
-    private var task: Task<Void, Never>?
+    /// The running operation's task. Readable inside the module so a test can wait for a
+    /// cancelled run's work to wind down instead of sleeping.
+    private(set) var task: Task<Void, Never>?
     /// The running extraction's point of no return, shared with its extractor.
     private var extractGate: ExtractCommitGate?
     /// This run already said its Cancel came too late.

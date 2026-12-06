@@ -53,13 +53,16 @@ struct OpenSessionTests {
     @Test func cancelDuringOpenClearsBusyState() async throws {
         let session = OperationSession()
         session.open(Self.fixtures.appendingPathComponent("par2cmdline/set.par2"))
+        let parse = try #require(session.task)
         session.cancel()
         // Cancel must restore terminal state immediately — a stuck spinner with the Open
         // button disabled was a confirmed review finding.
         #expect(!session.isBusy)
         #expect(session.docStatus == .cancelled)
-        // And the discarded parse outcome must not be applied later.
-        try await Task.sleep(for: .milliseconds(200))
+        // And the discarded parse outcome must not be applied once the parse has finished,
+        // however long that takes on a loaded machine.
+        await parse.value
+        #expect(session.docStatus == .cancelled)
         #expect(session.rows.isEmpty)
         #expect(session.parSet == nil)
     }
