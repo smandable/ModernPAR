@@ -38,7 +38,7 @@ public enum Acknowledgements {
             licenseName: "UnRAR license",
             role:
                 "RAR extraction only — ModernPAR never creates RAR archives. "
-                + "A separately licensed component (see ARCHITECTURE.md §1.4).",
+                + "A separately licensed component.",
             licenseResource: "UnRAR"),
         Component(
             name: "libarchive",

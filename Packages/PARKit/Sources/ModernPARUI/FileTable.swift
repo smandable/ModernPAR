@@ -215,7 +215,7 @@ public struct FileTable: View {
     }
 
     private var blocksNeededColumn: some TableColumnContent<FileEntry, FileEntryComparator> {
-        TableColumn("Blocks needed", sortUsing: FileEntryComparator(.blocksNeeded, kind: kind)) {
+        TableColumn("Blocks Needed", sortUsing: FileEntryComparator(.blocksNeeded, kind: kind)) {
             row in
             Text(row.blocksNeeded == 0 ? "—" : row.blocksNeeded.formatted())
                 .monospacedDigit()
