@@ -222,7 +222,11 @@ applied to 1.5.0 without conflicts.
    too (a repair could not create the file at its name). The walk holds at most 8 folder
    descriptors per path besides the root and reopens released levels by name (O_NOFOLLOW)
    from the nearest held one, so a deep tree on several file threads cannot run the process
-   out of descriptors. A refusal is never "missing": ContainedTargets, run right after
+   out of descriptors. The ".." climb that enters by identity holds two at a time: each level
+   it passes is named as it is in its parent (its F_GETPATH leaf, checked there by device and
+   inode) and closed, to be reopened by name like the rest; only the folder the walk goes on
+   from stays open, and a level that cannot be named that way (renamed meanwhile, or a mount
+   point) stays open too, the one case past 8. A refusal is never "missing": ContainedTargets, run right after
    PlainTargetNames (20), resolves every target once before anything is opened for writing,
    moved or created and refuses the run with the file's name and the reason; a refusal that
    only appears later (the folder changed during the run) fails VerifySourceFiles instead of

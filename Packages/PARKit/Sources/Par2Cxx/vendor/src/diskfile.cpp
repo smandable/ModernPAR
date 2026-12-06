@@ -635,20 +635,24 @@ int DiskFile::ResolveContained(const std::string &path, bool followfinal, bool c
         int fd = open(prefix.c_str(), O_SEARCH | O_DIRECTORY | O_CLOEXEC);
         if (fd < 0)
           continue;
-        // The folder itself, or one below it: climb with ".." looking for the root.
-        std::vector<int> chain(1, fd);
+        // The folder itself, or one below it: climb with ".." looking for the root. Each level
+        // climbed past is named as it is in its parent (its F_GETPATH leaf, checked there by
+        // identity) and closed, to be reopened by name like any other level; only the folder
+        // the walk goes on from, and a level that cannot be named, stay open.
+        std::vector<Entry> levels; // from the folder reached, upward; the root not included
+        int current = fd;
         bool inside = false;
         for (int up = 0; up < 256; up++)
         {
           struct stat st;
-          if (fstat(chain.back(), &st) != 0)
+          if (fstat(current, &st) != 0)
             break;
           if (isroot(st))
           {
             inside = true;
             break;
           }
-          int parent = openat(chain.back(), "..", O_SEARCH | O_DIRECTORY | O_CLOEXEC);
+          int parent = openat(current, "..", O_SEARCH | O_DIRECTORY | O_CLOEXEC);
           if (parent < 0)
             break;
           struct stat pst;
@@ -657,19 +661,36 @@ int DiskFile::ResolveContained(const std::string &path, bool followfinal, bool c
             close(parent);
             break; // the top of the file system
           }
-          chain.push_back(parent);
+          std::string name;
+          char here[PATH_MAX];
+          if (fcntl(current, F_GETPATH, here) == 0)
+          {
+            const char *slash = strrchr(here, '/');
+            name = slash != 0 ? slash + 1 : here;
+            struct stat named;
+            if (name.empty() || name == "." || name == ".." ||
+                fstatat(parent, name.c_str(), &named, AT_SYMLINK_NOFOLLOW) != 0 ||
+                named.st_dev != st.st_dev || named.st_ino != st.st_ino || !S_ISDIR(named.st_mode))
+              name.clear();
+          }
+          const bool keep = name.empty() || levels.empty();
+          levels.push_back(Entry{name, keep ? current : -1});
+          if (!keep)
+            close(current);
+          current = parent;
         }
+        close(current); // the root (held as containfd), or where the climb stopped
         if (!inside)
         {
-          for (size_t c = 0; c < chain.size(); c++)
-            close(chain[c]);
+          for (size_t c = 0; c < levels.size(); c++)
+            if (levels[c].fd >= 0)
+              close(levels[c].fd);
           continue;
         }
-        close(chain.back()); // the root, held as containfd
-        chain.pop_back();
         walk.reset();
-        for (size_t c = chain.size(); c-- > 0;)
-          walk.e.push_back(Entry{std::string(), chain[c]});
+        for (size_t c = levels.size(); c-- > 0;)
+          walk.e.push_back(levels[c]);
+        walk.trim(held);
         for (size_t r = clean.size(); r-- > i + 1;)
           queue.push_front(clean[r]);
         return 0;

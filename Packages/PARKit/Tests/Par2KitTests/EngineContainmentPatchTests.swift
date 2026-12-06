@@ -289,6 +289,26 @@ struct EngineContainmentPatchTests {
         #expect(try Data(contentsOf: member) == original)
     }
 
+    @Test func aLinkInThroughAnAliasOfADeepFolderHoldsFewDescriptors() throws {
+        // x.bin is an absolute link to an alias, outside the set's folder, of a folder sixty
+        // levels down inside it. Finding that the alias leads back in climbs sixty folders;
+        // the walk keeps only a few of them open, so it works in a process allowed 40 files.
+        let staged = try stage("deep-alias", members: ["x.bin"])
+        defer { try? FileManager.default.removeItem(at: staged.root) }
+        let deep = (1...60).map { "d\($0)" }.joined(separator: "/")
+        let folder = staged.folder.appendingPathComponent(deep)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let x = staged.folder.appendingPathComponent("x.bin")
+        try FileManager.default.moveItem(at: x, to: folder.appendingPathComponent("real.bin"))
+        let alias = staged.outside.appendingPathComponent("alias")
+        try link(alias, to: folder.path)
+        try link(x, to: alias.appendingPathComponent("real.bin").path)
+
+        let run = try helperRepair(staged.par, openFiles: 40)
+        #expect(run.status == 0, "\(run.text)")
+        #expect(run.text.contains("All files are correct"))
+    }
+
     @Test func runningOutOfDescriptorsRefusesTheRunWithTheReason() throws {
         // Allowed 9 open files, the engine can read the recovery files but not walk down to the
         // member: it says why and stops before anything is moved, never calling it missing.
