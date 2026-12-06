@@ -182,8 +182,8 @@ public struct SetWindow: View {
             )
             .dropDestination(for: URL.self) { urls, _ in
                 // No silent interruption: a stray drag must not abort a running repair.
-                guard !session.isBusy, let url = urls.first else { return false }
-                openUserInitiated(url)
+                guard !session.isBusy, !urls.isEmpty else { return false }
+                openDropped(urls)
                 return true
             }
             .task(id: route?.id) {
@@ -471,6 +471,31 @@ public struct SetWindow: View {
         }
         closeWhenExtracted = false
         performOpen(url)
+    }
+
+    /// Items dropped on the window: the first opens here, every other one in a window of its
+    /// own, as opening them from Finder would.
+    private func openDropped(_ urls: [URL]) {
+        var targets = Self.dropTargets(urls)[...]
+        guard let first = targets.popFirst() else { return }
+        openUserInitiated(first)
+        for url in targets {
+            let route = model.makeRoute(opening: url)
+            model.openingSets.claim(url, owner: route.id)
+            openWindow(value: route)
+        }
+    }
+
+    /// What a drop opens: what the Finder service would (one item per set, data files dragged
+    /// along left out), or the first item when none of them is something to verify or extract,
+    /// so the window still says why.
+    static func dropTargets(
+        _ urls: [URL], isDirectory: (URL) -> Bool = FinderServiceRouting.isDirectory
+    ) -> [URL] {
+        switch FinderServiceRouting.verifyTargets(from: urls, isDirectory: isDirectory) {
+        case .success(let targets): return targets
+        case .failure: return Array(urls.prefix(1))
+        }
     }
 
     /// A Finder-opened URL this window claimed but can no longer take gets a window of its
