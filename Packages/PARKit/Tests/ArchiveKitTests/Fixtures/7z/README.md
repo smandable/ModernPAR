@@ -71,6 +71,19 @@ two café.txt ("nfc", "nfd"), a file `notes`, a folder `NOTES/` holding
 `inner.txt`, a folder `Docs/` holding `x.txt`, and a file `docs`. Names the
 disk treats as one must not replace each other in staging.
 
+`rename-clash.7z` — a twin's new name must not be one a later entry uses:
+
+```
+LC_ALL=en_US.UTF-8 bsdtar --format 7zip -cf rename-clash.7z \
+  -s ',^a1$,a.txt,' -s ',^a2$,A.txt,' -s ',^a3$,A 2.txt,' \
+  -s ',^b1$,b.txt,' -s ',^b2$,B.txt,' -s ',^f$,B 2.txt,' -s ',^f/,B 2.txt/,' \
+  a1 a2 a3 b1 b2 f
+```
+
+`a.txt` ("a lower"), `A.txt` ("A upper"), a real `A 2.txt` ("real A 2"),
+`b.txt` ("b lower"), `B.txt` ("B upper") and a real folder `B 2.txt/`
+holding `inner.txt`: the twins become `A 3.txt` and `B 3.txt`.
+
 ## Hand-built with `make-handbuilt-7z.py` (Python 3 standard library)
 
 bsdtar cannot write filters, non-solid archives or 7z encryption, so

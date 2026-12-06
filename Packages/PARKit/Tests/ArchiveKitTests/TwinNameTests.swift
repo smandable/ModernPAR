@@ -116,4 +116,44 @@ struct TwinNameTests {
         #expect(lines.contains { $0.contains("caf") && $0.contains("duplicate entry name") })
         #expect(lines.contains { $0.contains("NOTES/inner.txt") && $0.hasPrefix("Skipped") })
     }
+
+    /// A renamed twin must not take a name a later real entry uses: `A.txt` (twin of
+    /// `a.txt`) cannot become `A 2.txt` when the archive also holds a file `A 2.txt`, nor
+    /// `B.txt` become `B 2.txt` when a folder `B 2.txt/` comes later.
+    @Test(arguments: ["rename-clash.7z", "rename-clash.zip"])
+    func aRenamedTwinNeverTakesALaterEntrysName(archive: String) async throws {
+        let (events, folder) = try await extract(archive)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        guard
+            case .success(let summary)? = events.last.flatMap({
+                event -> Result<OperationSummary, EngineError>? in
+                if case .finished(let result) = event { return result } else { return nil }
+            })
+        else {
+            Issue.record("did not succeed: \(events.suffix(3))")
+            return
+        }
+        // Every entry delivered; renaming a twin is not a loss.
+        #expect(summary.payloadFullyDelivered)
+        let out = folder.appendingPathComponent("rename-clash")
+        #expect(text(out.appendingPathComponent("a.txt")) == "a lower\n")
+        #expect(text(out.appendingPathComponent("A 2.txt")) == "real A 2\n")
+        #expect(text(out.appendingPathComponent("A 3.txt")) == "A upper\n")
+        #expect(text(out.appendingPathComponent("b.txt")) == "b lower\n")
+        #expect(text(out.appendingPathComponent("B 2.txt/inner.txt")) == "inner\n")
+        #expect(text(out.appendingPathComponent("B 3.txt")) == "B upper\n")
+        #expect(
+            names(in: out) == ["a.txt", "A 2.txt", "A 3.txt", "b.txt", "B 2.txt", "B 3.txt"])
+
+        let statuses = rowStatuses(events)
+        #expect(statuses.count == 6)
+        #expect(statuses.allSatisfy { $0.status == .ok }, "got \(statuses)")
+
+        let lines = events.compactMap { if case .logLine(let line) = $0 { line } else { nil } }
+        let renames = lines.filter { $0.hasPrefix("Saved ") }
+        #expect(renames.count == 2, "got \(renames)")
+        #expect(renames.contains { $0.contains("\"A.txt\" as \"A 3.txt\"") })
+        #expect(renames.contains { $0.contains("\"B.txt\" as \"B 3.txt\"") })
+        #expect(!lines.contains { $0.hasPrefix("Skipped") })
+    }
 }
