@@ -9,6 +9,7 @@ public struct ModernPARCommands: Commands {
     @FocusedValue(\.fileTableActions) private var fileTableActions
     @FocusedValue(\.fileRowActions) private var fileRowActions
     @FocusedValue(\.grantFolderAccessAction) private var grantFolderAccessAction
+    @FocusedValue(\.createSetAction) private var createSetAction
     private let model: AppModel
 
     public init(model: AppModel) {
@@ -109,6 +110,13 @@ public struct ModernPARCommands: Commands {
             .disabled(
                 par2CommandsUnavailable || activeSession?.emptyFileDefect != nil
                     || activeSession?.checksumFormat != nil)
+
+            // The create window's Create button. Not ⇧⌘S: that is File ▸ New PAR 2 Set.
+            Button("Create Set") {
+                createSetAction?.perform()
+            }
+            .keyboardShortcut(.return, modifiers: .command)
+            .disabled(createSetAction?.isEnabled != true)
 
             Button("Cancel Operation") {
                 activeSession?.cancel()

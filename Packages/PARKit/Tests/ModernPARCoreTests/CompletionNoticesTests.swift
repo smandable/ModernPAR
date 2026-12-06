@@ -89,6 +89,8 @@ struct CompletionNoticesTests {
         let files = try #require(notice(.verifyRepair, .needMoreFiles(count: 2)))
         #expect(files.outcome == .repairNotPossible)
         #expect(files.body == "“movie.par2” needs 2 more recovery files.")
+        let hopeless = try #require(notice(.verifyRepair, .cannotRestore))
+        #expect(hopeless.body == "“movie.par2” cannot be repaired from these recovery files.")
         for status in [
             DocStatus.cannotRestore, .onlyNonRecoverableMissing,
             .onlyNonRecoverableMissingWithRenames,

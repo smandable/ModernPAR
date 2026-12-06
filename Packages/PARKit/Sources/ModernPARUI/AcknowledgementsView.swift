@@ -62,6 +62,15 @@ public enum Acknowledgements {
         https://github.com/smandable/ModernPAR, tagged per release.
         """
 
+    /// Where the app comes from and what runs it: notes for readers who knew the original,
+    /// kept out of Help's introduction.
+    public static let lineage = """
+        ModernPAR is a native rewrite of MacPAR deLuxe: its windows, menus and the six \
+        Settings tabs follow the original's. PAR2 sets are verified, repaired and created \
+        by the embedded par2cmdline-turbo engine; PAR1 sets (.par/.pNN) by ModernPAR's own \
+        engine. Everything runs natively on Apple silicon, with no Rosetta involved.
+        """
+
     public static func licenseText(for component: Component) -> String? {
         guard
             let url = Bundle.module.url(
@@ -85,7 +94,7 @@ public enum Acknowledgements {
 
 /// Help ▸ Acknowledgements: every bundled component with its full license text, headed by
 /// the GPL corresponding-source offer. The UnRAR attribution paragraph also stays in
-/// Settings ▸ Unrar, where the original kept it.
+/// Settings ▸ Extraction, where the original kept it (its Unrar pane).
 public struct AcknowledgementsView: View {
     public init() {}
 
@@ -97,6 +106,9 @@ public struct AcknowledgementsView: View {
 
                 Text(Acknowledgements.correspondingSourceOffer)
                     .textSelection(.enabled)
+
+                Text(Acknowledgements.lineage)
+                    .foregroundStyle(.secondary)
 
                 ForEach(Acknowledgements.components) { component in
                     ComponentSection(component: component)

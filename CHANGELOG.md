@@ -73,9 +73,9 @@ All notable changes to ModernPAR are documented here. The format follows
 - "Move PAR files to the Trash after a successful repair or extraction" (Settings ▸ Basic,
   off by default) now also clears a set's PAR files after an extraction, as MacPAR deLuxe did
   ([#3](https://github.com/smandable/ModernPAR/issues/3)). They go to the Trash once a
-  damaged set is restored, or once a set that checked out (or was repaired) has its whole
-  archive extracted from the set's window; a partial extraction keeps them, and so does a set
-  that only verifies clean.
+  damaged set is repaired, or once a set whose files are all correct (or were repaired) has
+  its whole archive extracted from the set's window; a partial extraction keeps them, and so
+  does a set that only verifies clean.
 - The New PAR 2 Set window shows every option and the set summary at its default size. The
   summary stays in view below the options, and the output pane appears once a run has
   produced output.
@@ -121,6 +121,27 @@ All notable changes to ModernPAR are documented here. The format follows
   is free, the others in windows of their own, with one question before many windows open.
 - Cancel during a create that has already written the whole set keeps the set and says it
   was created, as a late Cancel during an extraction keeps its output.
+- Each set window is titled with what it has open: the file's name, the folder's name for a
+  folder open, or the archive's name. The Window menu, tabs and Mission Control can tell
+  several sets apart, and the title bar has the document's icon and path menu.
+- The status line uses the notifications' words: "All files are correct.", "Repairing
+  files…", "Repair complete.", "Repair not possible: 3 more recovery blocks needed.", "Only
+  files without recovery data are missing." A create window with files added reads "Ready to
+  create.", and an internal error says to look in par Output. Sets are "repaired", not
+  "restored", everywhere.
+- The status text stays in the normal text colour when a run succeeds, with a green check
+  mark beside it; green text on the light status bar was hard to read.
+- Create in a New PAR Set window is now Operation ▸ Create Set (⌘↩). ⇧⌘S is File ▸ New
+  PAR 2 Set only; it used to start a create in a create window, or open another window,
+  depending on whether Create was available.
+- The Settings "Unrar" tab is now "Extraction", since it governs zip and 7z extraction too,
+  with the headings Destination and After a Successful Extraction. The segments choice and
+  the legacy file name encoding say they apply to RAR archives. No setting changes.
+- Help describes the app as it is: Settings rather than Preferences, a new section on
+  reading the file list (status icons, Blocks needed, sorting, Show in Finder, Quick Look,
+  copying names, Select All Non-OK, the output pane, Verify against Verify Only, the
+  wrong-checksums warning), block size and recovery files when creating a set, .sfv and .md5
+  in the Finder service, and every keyboard shortcut.
 
 ### Fixed
 - The Help window no longer opens every time you double-click a .par2/.rar in Finder or drop
@@ -137,8 +158,7 @@ All notable changes to ModernPAR are documented here. The format follows
 - Archive entries no longer read "Extracted" after an extraction that left nothing in the
   folder (a wrong password, a cancel, or a failure before the output was moved into place).
   They read "Not extracted yet", and the output log says nothing was extracted.
-- Settings ▸ Par 1 no longer says PAR1 creation is still to come, and the Unrar destination
-  heading reads "Where should unrar create the extracted items".
+- Settings ▸ Par 1 no longer says PAR1 creation is still to come.
 - Cancelling a verify of a set with more than one file could hang the app.
 - Renamed files were not found when the set sat in a folder whose name contains ".par2".
 - A repair could put a file the set doesn't protect in place of one it does, and an intact
@@ -213,6 +233,15 @@ All notable changes to ModernPAR are documented here. The format follows
   it moves a found copy into place.
 - A PAR2 repair that could not make a missing file, because a file sits where its folder
   should be or the folder cannot be opened, now stops before moving anything and says why.
+- The set header read "0 recovery (0%)" for a set that has recovery data when it was opened
+  by its .par2 before its folder was granted, and stayed wrong after the grant, a verify, a
+  repair and a relaunch. The set is read again once its folder can be read, and until then
+  the header says "— recovery".
+- After an SFV or MD5 window had been open, set and archive windows showed Blocks needed only
+  past a horizontal scroller, even after a relaunch. Checksum lists now keep their own column
+  widths, and a damaged stored layout is reset.
+- New windows no longer open shorter than the last one, shrinking towards the minimum size,
+  or exactly on top of the previous window; they open at the last window's size and cascade.
 
 ## [1.1.0] — 2026-09-15
 

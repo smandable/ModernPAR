@@ -110,7 +110,7 @@ struct Phase3Tests {
     }
 
     @Test func cancelDuringRepairRestoresTerminalDocStatus() async throws {
-        // "Restoring files…" must not survive a cancel (a confirmed review finding for the
+        // "Repairing files…" must not survive a cancel (a confirmed review finding for the
         // .checking case; .repairing had the same hole).
         let engine = ScriptedEngine(
             events: [.docStatusChanged(.repairing)], holdsOpen: true)

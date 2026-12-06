@@ -60,6 +60,9 @@ public struct SetWindow: View {
             routeID: route?.id
         )
         .environment(model)
+        // Cascades off another window, like a set window; its size is not the one new set
+        // windows open at.
+        .background(WindowFrameKeeper(remember: nil))
         // Closing the window cancels a create in progress, as it does a verify: a create
         // left running has no window, no Cancel and no notice.
         .onDisappear { windowClosed() }
@@ -140,6 +143,11 @@ public struct SetWindow: View {
         .frame(minWidth: 560, minHeight: 360)
     }
 
+    private func rememberWindowSize(_ size: CGSize) {
+        model.settings.lastWindowWidth = size.width
+        model.settings.lastWindowHeight = size.height
+    }
+
     /// What the file list says while it is empty but the window has something open.
     private var listPlaceholder: EmptyListPlaceholder? {
         EmptyListPlaceholder.make(
@@ -162,13 +170,11 @@ public struct SetWindow: View {
             .onChange(of: model.settings.autoDeleteParFiles) { _, enabled in
                 session.trashesParFilesWhenDone = enabled
             }
-            .onGeometryChange(for: CGSize.self, of: \.size) { size in
-                // New windows open at the last-used size (the system restores the frames of
-                // RESTORED windows itself). (ROADMAP Phase 7 "window size persistence")
-                model.settings.lastWindowWidth = size.width
-                model.settings.lastWindowHeight = size.height
-            }
-            .navigationTitle(title)
+            // New windows open at the last-used window size, and a new window does not open
+            // exactly on top of another (the system restores the frames of RESTORED windows
+            // itself). (ROADMAP Phase 7 "window size persistence")
+            .background(WindowFrameKeeper(remember: rememberWindowSize))
+            .modifier(DocumentTitle(url: session.openedURL))
             .focusedSceneValue(\.activeSession, session)
             .focusedSceneValue(
                 \.grantFolderAccessAction,
@@ -900,12 +906,42 @@ public struct SetWindow: View {
                 using: model.par2Engine, autoRepair: model.settings.autoRepair)
         }
     }
+}
 
-    private var title: String {
-        switch route?.mode {
-        case .createSet: return "New PAR Set"
-        case .extractArchive: return "Extract Archive"
-        case .verifyRepair, .none: return "ModernPAR"
+/// The title of a verify or extract window: the name of what it has open — the file, or the
+/// folder for a folder open — so several open sets can be told apart in the Window menu, the
+/// tab bar and Mission Control. Create windows title themselves (`CreateSetView`).
+enum WindowTitle {
+    static let empty = "ModernPAR"
+
+    static func make(opened: URL?) -> String {
+        guard let name = opened?.lastPathComponent, !name.isEmpty else { return empty }
+        return name
+    }
+}
+
+/// Titles the window after what it has open and, when something is, gives the title bar the
+/// document's proxy icon and path menu.
+private struct DocumentTitle: ViewModifier {
+    let url: URL?
+
+    func body(content: Content) -> some View {
+        content
+            .navigationTitle(WindowTitle.make(opened: url))
+            // In a background view, so the window's content keeps its identity when a set
+            // opens and the proxy appears.
+            .background { DocumentProxy(url: url) }
+    }
+}
+
+private struct DocumentProxy: View {
+    let url: URL?
+
+    var body: some View {
+        if let url {
+            Color.clear.navigationDocument(url)
+        } else {
+            Color.clear
         }
     }
 }

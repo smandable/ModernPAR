@@ -13,17 +13,26 @@ public struct HelpView: View {
                 Text("ModernPAR Help")
                     .font(.title.bold())
 
+                Text(
+                    """
+                    ModernPAR checks files against their PAR2 or PAR1 recovery set and \
+                    repairs whatever is damaged or missing. It also makes new recovery sets, \
+                    checks files against SFV and MD5 checksum files, and extracts RAR, zip \
+                    and 7z archives. Open a file or folder with ⌘O, or drop it on a window, \
+                    and ModernPAR starts on it straight away.
+                    """
+                )
+                .foregroundStyle(.secondary)
+
                 section(
                     "Verifying and repairing",
                     """
                     Open a .par2 or .par file (⌘O), drop it on a window or the Dock icon, or \
                     double-click it in Finder. ModernPAR verifies the set's files immediately \
-                    and — when "Repair automatically" is on — restores damaged or missing \
-                    files from the recovery data. Files that only need their name fixed are \
-                    renamed. Damaged originals are kept beside the restored files with a \
-                    ".1" suffix. PAR2 sets repair through the embedded par2cmdline-turbo \
-                    engine; PAR1 sets (.par/.pNN) repair through ModernPAR's own native \
-                    engine — no Rosetta involved.
+                    and — when "Repair automatically after verifying" is on (Settings ▸ \
+                    Basic) — repairs damaged or missing files from the recovery data. Files \
+                    that only need their name fixed are renamed. Damaged originals are kept \
+                    beside the repaired files with a ".1" suffix.
 
                     Open a folder the same way and every PAR set in it opens, each in its \
                     own window — and the sets in its subfolders too, unless "When opening a \
@@ -31,6 +40,54 @@ public struct HelpView: View {
                     Other). ModernPAR asks before opening more than 10 windows. Hidden \
                     folders, packages and symbolic links are not looked into, and one \
                     folder grant covers every set inside it.
+                    """)
+
+                section(
+                    "Reading the file list",
+                    """
+                    Each file has a status icon; point at it to see the status in words. \
+                    A green check mark is a correct file, including one repaired or renamed \
+                    by this run. A yellow triangle is a damaged or missing file the recovery \
+                    data can rebuild, and a red octagon one it cannot. A grey question mark \
+                    is a file the set names but holds no recovery data for, and a dotted \
+                    circle a file not checked yet. In an archive's list the check mark means \
+                    extracted, the red octagon could not be extracted, and the question mark \
+                    skipped. In a checksum file's list the red octagon is a bad checksum or \
+                    a missing file, and the triangle a file that could not be read.
+
+                    Blocks needed shows, for each damaged or missing file, how many recovery \
+                    blocks its repair takes; a dash means none. A set can be repaired when \
+                    it holds at least as many recovery blocks as its files need together. \
+                    Click a column header to sort by that column, and again to reverse the \
+                    order. Column widths and order are remembered.
+
+                    Double-click a file to show it in Finder. Space or ⌘Y opens Quick Look \
+                    on the selected files, and the preview follows the selection. ⌘C copies \
+                    the selected names. The right-click menu has Show in Finder, Quick Look \
+                    and Copy Name, and the File menu has the first two. A file missing from \
+                    the disk cannot be shown, and neither can the entries of an archive. \
+                    Edit ▸ Select All Non-OK selects every file with a problem: damaged, \
+                    missing, or suspect.
+
+                    The par Output button in the toolbar shows or hides the output pane \
+                    below the list: the log of what ModernPAR and its engine report during a \
+                    run, including why a run failed. New set windows open with the pane as \
+                    you last left it.
+
+                    The toolbar's Verify button verifies the set and, with "Repair \
+                    automatically after verifying" on, repairs what it can; a set whose \
+                    files are all correct then goes on to post-processing. Operation ▸ \
+                    Verify Only (⌘K) only checks: it never repairs or post-processes. When a \
+                    verify finds damage and does not repair it, the toolbar shows Repair \
+                    instead, and Operation ▸ Repair Again (⌘R) verifies and repairs \
+                    whatever the setting.
+
+                    A set made by ModernPAR 1.0.1 or earlier that includes an empty file \
+                    recorded wrong checksums. Such a set opens with the warning "This \
+                    recovery set records wrong checksums": your files are most likely \
+                    intact, but a verify reports some of them as damaged, so ModernPAR only \
+                    verifies the set and never repairs it, since a repair would overwrite \
+                    correct files. Make the set again to protect the files.
                     """)
 
                 section(
@@ -71,12 +128,12 @@ public struct HelpView: View {
                     self-extracting RAR .exe archives. Password-protected and \
                     encrypted-header RAR and zip archives prompt once per archive; \
                     encrypted 7z archives cannot be extracted (ModernPAR says so and \
-                    leaves the archive untouched). The Unrar preferences control where output lands, what happens \
-                    on name conflicts, and whether the archive segments are kept after a \
-                    successful extraction. With "Move PAR files to the Trash after a \
+                    leaves the archive untouched). Settings ▸ Extraction controls where \
+                    output lands and what happens on name conflicts for every archive, and \
+                    whether a RAR set's volumes are kept after a successful extraction. With "Move PAR files to the Trash after a \
                     successful repair or extraction" on (Settings ▸ Basic), a set's PAR \
-                    files also go to the Trash once a damaged set is restored, or once a \
-                    set that checked out (or was repaired) has its whole archive extracted \
+                    files also go to the Trash once a damaged set is repaired, or once a \
+                    set whose files are all correct (or were repaired) has its whole archive extracted \
                     from the set's window. A partial extraction keeps them, and so does a \
                     set that only verifies clean.
                     """)
@@ -101,7 +158,8 @@ public struct HelpView: View {
                     """
                     File ▸ New PAR 2 Set (⇧⌘S) or New PAR 1 Set opens a build window: add \
                     files or folders, pick the redundancy (PAR2) or the number of parity \
-                    volumes (PAR1), and Create. A PAR2 set can span subfolders: a folder is \
+                    volumes (PAR1), and click Create in the toolbar or choose Operation ▸ \
+                    Create Set (⌘↩). A PAR2 set can span subfolders: a folder is \
                     added with everything inside it, files from several subfolders share \
                     their common folder, and the set stores each file by its path inside \
                     that folder, where the recovery files are written. Hidden files and \
@@ -110,6 +168,19 @@ public struct HelpView: View {
                     Empty (0-byte) files are left out of PAR2 sets — they hold no data to \
                     protect, and par2cmdline and the original MacPAR deLuxe skip them too. \
                     PAR1 sets include them.
+
+                    For a PAR2 set, the redundancy is how much recovery data to make, as a \
+                    share of the files' data. The files are divided into blocks, and each \
+                    damaged block takes one recovery block to repair: Automatic picks a \
+                    block size that suits the set, and a smaller block wastes less recovery \
+                    data on small damage but makes more blocks to compute. The recovery \
+                    data is spread over several recovery files. With "Limit to largest data \
+                    file" none is larger than the largest file in the set; with "Uniform \
+                    size" all are the same size; and when you choose the number of recovery \
+                    files they are always uniform. The summary under the options shows the \
+                    blocks and the recovery files the set will have before you create it. \
+                    A new build window starts from the defaults in Settings ▸ Par 2 or \
+                    Par 1.
                     """)
 
                 section(
@@ -128,11 +199,11 @@ public struct HelpView: View {
                     """)
 
                 section(
-                    "Preferences",
+                    "Settings",
                     """
-                    ModernPAR ▸ Settings (⌘,) mirrors the original's six panes: Basic \
+                    ModernPAR ▸ Settings (⌘,) has six tabs: Basic \
                     (automatic repair, par-file cleanup, unattended operation), Par 1 and \
-                    Par 2 creation defaults, Unrar (destination, conflicts, segments, \
+                    Par 2 creation defaults, Extraction (destination, conflicts, segments, \
                     legacy file-name encodings), Post-processing rules, and Other \
                     (one-by-one vs simultaneous processing, and CPU cores). "Limit PAR2 \
                     processing to N of the CPU cores" caps the cores a PAR2 repair or \
@@ -146,8 +217,10 @@ public struct HelpView: View {
                 section(
                     "Keyboard shortcuts",
                     """
-                    ⌘O Open and repair · ⌘U Extract archive · ⇧⌘S New PAR 2 set · \
-                    ⌘K Verify only · ⌘R Repair again · ⌘. Cancel · ⌘, Settings
+                    ⌘N New window · ⌘O Open and Repair · ⌘U Extract Archive · ⇧⌘S New \
+                    PAR 2 Set · ⌘K Verify Only · ⌘R Repair Again · ⌘↩ Create Set (in a \
+                    build window) · ⌘. Cancel Operation · Space or ⌘Y Quick Look · ⌘C Copy \
+                    the selected file names · ⌘, Settings · ⌘? ModernPAR Help
                     """)
 
                 section(
@@ -155,7 +228,8 @@ public struct HelpView: View {
                     """
                     Right-click in Finder and look under Services at the bottom of the menu \
                     (also in Finder ▸ Services). "Verify or Extract with ModernPAR" appears \
-                    for .par2 and .par files, RAR, zip and 7z archives, and folders, and does \
+                    for .par2 and .par files, .sfv and .md5 files, RAR, zip and 7z archives, \
+                    and folders, and does \
                     exactly what opening them in ModernPAR does — selecting every volume \
                     of a set opens it once. "Create PAR2 Set with ModernPAR" appears for \
                     any selection and opens a build window with those files and folders \

@@ -16,7 +16,7 @@ struct StatusAnnouncementTests {
         // … and it is announced when the window settles.
         #expect(
             announcer.observe(.allFilesOK, isBusy: false)
-                == "Succeeded. All files checked out fine.")
+                == "Succeeded. All files are correct.")
         // The status and busy observers both fire for that one change: no second announcement.
         #expect(announcer.observe(.allFilesOK, isBusy: false) == nil)
     }

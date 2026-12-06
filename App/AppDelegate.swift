@@ -24,6 +24,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             // a delivered "extraction finished" notification after a relaunch does nothing.
             ExtractionNotifier.shared.prepare()
         }
+        // Windows the system restored at launch keep their saved frames; only windows that
+        // appear from here on are cascaded. A turn later, after the restored ones appeared.
+        DispatchQueue.main.async {
+            MainActor.assumeIsolated { WindowPlacement.markLaunchFinished() }
+        }
     }
 
     func application(_ application: NSApplication, open urls: [URL]) {

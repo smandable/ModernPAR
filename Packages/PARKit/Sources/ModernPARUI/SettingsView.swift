@@ -3,7 +3,7 @@ import ModernPARCore
 import SwiftUI
 
 /// Tabbed Settings mirroring the original's six Preferences panes — Basic / Par1 / Par2 /
-/// Unrar / Post-processing / Other — every control bound to a persisted value under the
+/// Extraction (the original's Unrar) / Post-processing / Other — every control bound to a persisted value under the
 /// original's defaults key (doc-01 §5). Validation messages reproduce the originals.
 /// (ROADMAP Phase 7)
 public struct SettingsView: View {
@@ -20,7 +20,7 @@ public struct SettingsView: View {
             par2Tab(settings: $settings)
                 .tabItem { Label("Par 2", systemImage: "shield") }
             unrarTab(settings: $settings)
-                .tabItem { Label("Unrar", systemImage: "archivebox") }
+                .tabItem { Label("Extraction", systemImage: "archivebox") }
             postProcessingTab(settings: $settings)
                 .tabItem { Label("Post-processing", systemImage: "arrow.right.doc.on.clipboard") }
             otherTab(settings: $settings)
@@ -42,7 +42,7 @@ public struct SettingsView: View {
                 "Move PAR files to the Trash after a successful repair or extraction",
                 isOn: settings.autoDeleteParFiles)
             Text(
-                "After a damaged set is restored, or once a set that checked out (or was repaired) has its whole archive extracted from the set's window. A partial extraction keeps them, and so does a set that only verifies clean. Nothing is deleted permanently: where there is no Trash, the files stay in place."
+                "After a damaged set is repaired, or once a set whose files are all correct (or were repaired) has its whole archive extracted from the set's window. A partial extraction keeps them, and so does a set that only verifies clean. Nothing is deleted permanently: where there is no Trash, the files stay in place."
             )
             .font(.caption)
             .foregroundStyle(.secondary)
@@ -225,7 +225,8 @@ public struct SettingsView: View {
     }
 }
 
-/// The Unrar pane: keep-broken, destination, conflicts, segments, filename encoding, and the
+/// The Extraction pane (the original's Unrar pane; it governs zip and 7z too): keep-broken,
+/// destination, conflicts, segments, filename encoding, and the
 /// mandatory UnRAR attribution. Split out because the destination picker and the
 /// permanent-delete warning carry their own state. (doc-01 §5.4)
 private struct UnrarTab: View {
@@ -236,8 +237,8 @@ private struct UnrarTab: View {
         Form {
             Toggle("Keep incorrectly expanded (broken) files", isOn: $settings.keepBrokenFiles)
 
-            Section("Where should unrar create the extracted items") {
-                Picker("Destination:", selection: $settings.unrarDestinationChoice) {
+            Section("Destination") {
+                Picker("Extract files:", selection: $settings.unrarDestinationChoice) {
                     Text("Inside the folder where the archive is")
                         .tag(UnrarDestinationChoice.besideArchive)
                     Text("Always let me choose a location").tag(UnrarDestinationChoice.ask)
@@ -267,7 +268,7 @@ private struct UnrarTab: View {
                 Text("Cancel the extraction").tag(ConflictPolicy.cancel)
             }
 
-            Section("After a successful unrar") {
+            Section("After a Successful Extraction") {
                 // Permanent deletion bypasses the Trash, so the setting must NEVER hold (or
                 // persist) .deletePermanently until the warning is confirmed — a quit while
                 // the alert is up, or an extraction starting meanwhile, would otherwise act
@@ -279,10 +280,13 @@ private struct UnrarTab: View {
                     Text("Delete segments permanently").tag(SegmentDisposal.deletePermanently)
                 }
                 .pickerStyle(.radioGroup)
+                Text("Applies to the volumes of a RAR set. Zip and 7z archives are left in place.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Picker(
-                "File name encoding (legacy archives):",
+                "File name encoding (legacy RAR archives):",
                 selection: $settings.filenameEncodingIANAName
             ) {
                 Text("Automatic (UTF-8, ask when unclear)").tag("")

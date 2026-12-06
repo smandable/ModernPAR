@@ -17,9 +17,14 @@ public struct FileTable: View {
     /// second, and most redraws change no sort key.
     @State private var sorter = FileListSorter()
     /// Column order/visibility/width persist app-wide (ROADMAP Phase 7 "column-width
-    /// persistence"; the original's NSTableView autosave).
-    @AppStorage("FileTableColumns")
+    /// persistence"; the original's NSTableView autosave): one store for the lists with a
+    /// Blocks needed column, another for checksum lists. A table restores the widths it is
+    /// given as they are, so a two-column list's wide Name, read by a three-column list,
+    /// pushed Blocks needed out of view (`FileTableColumnStore`).
+    @AppStorage(FileTableColumnStore.setListKey)
     private var columnCustomization: TableColumnCustomization<FileEntry>
+    @AppStorage(FileTableColumnStore.checksumListKey)
+    private var checksumColumnCustomization: TableColumnCustomization<FileEntry>
 
     /// The folder the set's files live in; nil when there is none to reach (no set open, or
     /// the window lists an archive's entries), which disables Show in Finder and Quick Look.
@@ -54,6 +59,7 @@ public struct FileTable: View {
         self.kind = kind
         self.log = log
         self.placeholder = placeholder
+        FileTableColumnStore.repairOnce()
     }
 
     public var body: some View {
@@ -162,7 +168,7 @@ public struct FileTable: View {
         if kind == .checksumList {
             Table(
                 displayed, selection: $selection, sortOrder: $sortOrder,
-                columnCustomization: $columnCustomization
+                columnCustomization: $checksumColumnCustomization
             ) {
                 columns
             }
@@ -202,7 +208,8 @@ public struct FileTable: View {
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }
-        .width(min: 80, ideal: 90)
+        // A maximum, so a wide window gives its slack to Name.
+        .width(min: 80, ideal: 90, max: 140)
         .customizationID("size")
     }
 
@@ -216,7 +223,7 @@ public struct FileTable: View {
                 .accessibilityLabel(FileEntry.blocksNeededText(row.blocksNeeded))
                 .accessibilityHidden(row.blocksNeeded == 0)
         }
-        .width(min: 90, ideal: 100)
+        .width(min: 90, ideal: 100, max: 140)
         .customizationID("blocksNeeded")
     }
 
@@ -308,5 +315,55 @@ extension FileEntryComparator {
         var copy = self
         copy.kind = kind
         return copy
+    }
+}
+
+/// Where the file lists keep their column state, and the repair of a value a checksum list
+/// wrote into the store the other lists read (before each had its own): its Name width was
+/// the whole list, so a set window restored it and Blocks needed sat off the right edge, in
+/// every window and across launches.
+@MainActor
+enum FileTableColumnStore {
+    /// The lists with a Blocks needed column: a set's files and an archive's entries.
+    static let setListKey = "FileTableColumns"
+    /// Checksum (SFV, MD5) lists, which have no Blocks needed column.
+    static let checksumListKey = "ChecksumTableColumns"
+
+    private static var repaired = false
+
+    /// Discards a damaged stored value once per launch, before a list first reads it.
+    static func repairOnce(in defaults: UserDefaults = .standard) {
+        guard !repaired else { return }
+        repaired = true
+        discardTwoColumnState(in: defaults)
+    }
+
+    /// Removes the set lists' stored state when a two-column list wrote it; the lists then
+    /// start from their default widths.
+    static func discardTwoColumnState(in defaults: UserDefaults) {
+        guard let data = defaults.data(forKey: setListKey), wasWrittenWithoutBlocksNeeded(data)
+        else { return }
+        defaults.removeObject(forKey: setListKey)
+    }
+
+    /// Whether stored column state records widths but nothing for Blocks needed: a
+    /// three-column list records every one of its columns once it has laid them out (a
+    /// hidden column too), so only a list without that column writes such a value.
+    nonisolated static func wasWrittenWithoutBlocksNeeded(_ data: Data) -> Bool {
+        guard let root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let states = root["perColumnState"] as? [Any]
+        else { return false }
+        var ids: Set<String> = []
+        var recordsWidths = false
+        for case let entry as [String: Any] in states {
+            if let base = entry["base"] as? [String: Any],
+                let explicit = base["explicit"] as? [String: Any],
+                let id = explicit["_0"] as? String
+            {
+                ids.insert(id)
+            }
+            if entry["currentWidth"] != nil { recordsWidths = true }
+        }
+        return recordsWidths && !ids.contains("blocksNeeded")
     }
 }

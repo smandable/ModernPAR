@@ -140,7 +140,7 @@ struct EmbeddedEngineTests {
         #expect(statuses.values.contains(.recoverableCorrupt))
         #expect(try Data(contentsOf: victim) == mutated)  // verify-only never writes
         // Terminal doc status must be the awaiting-consent verdict — never .repairing
-        // (a verify-only run repairs nothing; "Restoring files…" forever was a review find).
+        // (a verify-only run repairs nothing; "Repairing files…" forever was a review find).
         let lastDocStatus = events.compactMap { event -> DocStatus? in
             if case .docStatusChanged(let status) = event { return status }
             return nil

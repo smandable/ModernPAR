@@ -2,10 +2,10 @@ import Accessibility
 import ModernPARCore
 import SwiftUI
 
-/// Bottom status line — green on an OK end-state, otherwise primary — plus the progress indicator
-/// and Cancel button (Cmd-.). Reproduces the original's status area. (ARCHITECTURE.md §7.2)
+/// Bottom status line — a green check mark beside it on an OK end-state — plus the progress
+/// indicator and Cancel button (Cmd-.). Reproduces the original's status area.
+/// (ARCHITECTURE.md §7.2)
 public struct StatusBar: View {
-    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     let docStatus: DocStatus
     let progress: Double
     let isBusy: Bool
@@ -47,16 +47,17 @@ public struct StatusBar: View {
 
     public var body: some View {
         HStack(spacing: 10) {
-            // Green is the only sign of success besides the wording; with Differentiate
-            // Without Color on, a check mark says it too.
-            if differentiateWithoutColor, docStatus.isGreenEndState {
-                Image(systemName: "checkmark.circle")
+            // Success shows as a check mark beside the text, which stays in the primary colour:
+            // green callout text on the light bar is too faint to read, and a shape does not
+            // rest on colour alone. Hidden from VoiceOver, which hears "Succeeded." instead.
+            if docStatus.isGreenEndState {
+                Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                     .accessibilityHidden(true)
             }
             Text(statusLine)
                 .font(.callout)
-                .foregroundStyle(docStatus.isGreenEndState ? Color.green : Color.primary)
+                .foregroundStyle(Color.primary)
                 .lineLimit(2)
                 .help(statusLine)
                 .accessibilityLabel("Status")
@@ -192,8 +193,8 @@ extension DocStatus {
         }
     }
 
-    /// The status line as VoiceOver says it: the line itself, led by the outcome its colour
-    /// shows on screen, so success and failure never rest on colour alone.
+    /// The status line as VoiceOver says it: the line itself, led by the outcome the screen
+    /// shows with a check mark or in the wording, so success and failure are said in words.
     var spokenLabel: String {
         if isGreenEndState { return "Succeeded. " + label }
         if isFailureEndState { return "Failed. " + label }
@@ -215,28 +216,28 @@ extension DocStatus {
         case .waitingToStart: return "Waiting to start"
         case .folderAccessNeeded: return "Folder access needed — click Grant Folder Access…"
         case .cancelled: return "Canceled."
-        case .newParFileNeeded: return "New PAR file should be generated."
+        case .newParFileNeeded: return "Ready to create."
         case .checking: return "Verifying the files…"
-        case .allFilesOK: return "All files checked out fine."
+        case .allFilesOK: return "All files are correct."
         case .allFilesOKWithRenames:
-            return "All files checked out fine; one or more files were renamed."
-        case .repairing: return "Restoring files…"
-        case .restoredSuccessfully: return "Files restored successfully."
-        case .restoredWithRenames: return "Files restored successfully; one or more were renamed."
+            return "All files are correct; misnamed files got their names back."
+        case .repairing: return "Repairing files…"
+        case .restoredSuccessfully: return "Repair complete."
+        case .restoredWithRenames: return "Repair complete; misnamed files got their names back."
         case .repairNeeded: return "Damage found — repair is possible."
         case .needMoreRecovery(let b):
-            return "Cannot restore; need \(b) more recovery block\(b == 1 ? "" : "s")."
+            return "Repair not possible: \(b) more recovery block\(b == 1 ? "" : "s") needed."
         case .needMoreFiles(let n):
-            return n == 1
-                ? "Cannot restore; need one more file." : "Cannot restore; need \(n) more files."
-        case .cannotRestore: return "Cannot restore."
-        case .onlyNonRecoverableMissing: return "Only non-recoverable files are missing."
+            return "Repair not possible: \(n) more recovery file\(n == 1 ? "" : "s") needed."
+        case .cannotRestore: return "Repair not possible."
+        case .onlyNonRecoverableMissing: return "Only files without recovery data are missing."
         case .onlyNonRecoverableMissingWithRenames:
-            return "Only non-recoverable files are missing; one or more files were renamed."
+            return
+                "Only files without recovery data are missing; misnamed files got their names back."
         case .notValid: return "The PAR file is not valid."
         case .unreliableChecksums:
             return "This set records wrong checksums — make the set again."
-        case .internalError: return "An internal error occurred during processing."
+        case .internalError: return "Something went wrong. Show par Output for the details."
         case .extracting: return "Extracting files…"
         case .extractedSuccessfully: return "Extraction finished successfully."
         case .extractionFailed: return "Extraction failed."

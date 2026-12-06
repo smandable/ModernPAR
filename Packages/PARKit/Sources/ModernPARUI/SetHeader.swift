@@ -26,12 +26,7 @@ public struct SetHeader: View {
                 fact(
                     "\(parSet.sourceBlockCount) source", systemImage: "square.stack.3d.up",
                     spoken: "\(parSet.sourceBlockCount) source blocks")
-                fact(
-                    "\(parSet.recoveryBlocksAvailable) recovery (\(redundancy))",
-                    systemImage: "cross.case",
-                    spoken:
-                        "\(parSet.recoveryBlocksAvailable) recovery blocks, \(redundancy) redundancy"
-                )
+                recoveryFact
             }
             Spacer()
         }
@@ -42,6 +37,19 @@ public struct SetHeader: View {
         .padding(.horizontal, 12)
         .frame(height: 30)
         .background(.bar)
+    }
+
+    /// Until the set has been read with its folder in reach, its recovery volumes have not
+    /// been seen: a dash, not a 0 that reads as "no recovery data".
+    private var recoveryFact: some View {
+        let known = parSet.recoveryCountKnown
+        let blocks = parSet.recoveryBlocksAvailable
+        return fact(
+            known ? "\(blocks) recovery (\(redundancy))" : "— recovery",
+            systemImage: "cross.case",
+            spoken: known
+                ? "\(blocks) recovery blocks, \(redundancy) redundancy"
+                : "Recovery blocks not counted yet")
     }
 
     private var totalSize: String {
