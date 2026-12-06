@@ -211,9 +211,13 @@ UnrarShimResult MapResult(int code, const ShimContext &ctx) {
     }
 }
 
-// Per-file data problems where the CLI convention is "report and move on".
+// Per-file problems where the CLI convention is "report and move on". A
+// create failure belongs to one entry (a name too long or not allowed on this
+// disk): the engine skips that entry's data, or unpacks it to nowhere in a
+// solid archive, and the next entry is unaffected.
 bool IsPerFileError(int code) {
-    return code == ERAR_BAD_DATA || code == ERAR_BAD_PASSWORD || code == ERAR_LARGE_DICT;
+    return code == ERAR_BAD_DATA || code == ERAR_BAD_PASSWORD || code == ERAR_LARGE_DICT ||
+           code == ERAR_ECREATE;
 }
 
 // Warning-class per-file outcomes: the engine skipped the entry (e.g. an

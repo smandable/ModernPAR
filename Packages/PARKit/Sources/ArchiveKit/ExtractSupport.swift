@@ -355,7 +355,10 @@ final class ExtractBridge: @unchecked Sendable {
             skippedCount += 1
         } else {
             failedCount += 1
-            if !legacyEncrypted { allFailuresWereLegacyEncrypted = false }
+            // A file that could not be created says nothing about the password.
+            if !legacyEncrypted || code == Int32(UNRARSHIM_CREATE_ERROR.rawValue) {
+                allFailuresWereLegacyEncrypted = false
+            }
         }
         let row = row(index: index, name: name)
         if let row { openRows.remove(row.id) }
@@ -373,7 +376,10 @@ final class ExtractBridge: @unchecked Sendable {
         } else {
             continuation.yield(.fileStatusChanged(id: row.id, status: .unrecoverableCorrupt))
             continuation.yield(
-                .logLine("Failed to extract \"\(row.displayName)\" (code \(code))."))
+                .logLine(
+                    code == Int32(UNRARSHIM_CREATE_ERROR.rawValue)
+                        ? "Could not create \"\(row.displayName)\" in the destination (its name may be too long or not allowed on this disk)."
+                        : "Failed to extract \"\(row.displayName)\" (code \(code))."))
         }
     }
 

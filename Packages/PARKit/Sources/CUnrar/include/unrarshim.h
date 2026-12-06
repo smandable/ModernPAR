@@ -159,9 +159,10 @@ UnrarShimResult unrarshim_list(const char *archive_path_utf8,
 
 // Extracts every entry into destination_dir_utf8 (entry paths are created
 // beneath it; the engine sanitizes traversal attempts). Entries that arrive
-// "split before" (opening a non-first volume) are skipped. Per-file data
-// errors (CRC/bad password) are reported via file_done and extraction
-// continues; the first such error becomes the overall result. Warning-class
+// "split before" (opening a non-first volume) are skipped. Per-file errors
+// (CRC, bad password, a file that cannot be created) are reported via
+// file_done and extraction continues; the first such error becomes the
+// overall result. Warning-class
 // skips (engine code 21, e.g. an unsafe/absolute symlink the DLL policy never
 // extracts) are also reported via file_done and extraction continues, but
 // they do NOT fail the run. When keep_broken_files is 0, files failing their

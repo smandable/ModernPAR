@@ -239,7 +239,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
             || result == UNRARSHIM_MISSING_PASSWORD || result == UNRARSHIM_VOLUME_MISSING
         let isPerFileFailure =
             result == UNRARSHIM_BAD_DATA || result == UNRARSHIM_BAD_PASSWORD
-            || result == UNRARSHIM_LARGE_DICT
+            || result == UNRARSHIM_LARGE_DICT || result == UNRARSHIM_CREATE_ERROR
         let completedLoop = result == UNRARSHIM_SUCCESS || isPerFileFailure
         let terminalError: EngineError? =
             (result == UNRARSHIM_SUCCESS && !token.isCancelled)
@@ -587,7 +587,8 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         case UNRARSHIM_OPEN_ERROR:
             return "The archive (or one of its volumes) could not be opened."
         case UNRARSHIM_CREATE_ERROR:
-            return "An output file could not be created in the destination."
+            return
+                "A file could not be created in the destination (its name may be too long or not allowed on this disk)."
         case UNRARSHIM_CLOSE_ERROR:
             return "A file could not be closed."
         case UNRARSHIM_READ_ERROR:
