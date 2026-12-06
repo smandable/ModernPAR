@@ -119,6 +119,15 @@ each one as a check.
 - `link-escape-target.rar` — the chain of `dir-link-escape.rar` without
   the folder mark, then a hard link and a file copy to `d/l2/somefile`,
   which would be a file beside the archive.
+- `combining-slash.rar` — `t.txt`, then `d/<U+0301>x`, `d/./<U+0301>x` (one
+  place on disk) and a symlink `d/<U+0301>l` → `t.txt`: a `/` followed by a
+  combining mark still divides the name, so the twins are kept apart and the
+  symlink is read from `d`, where there is no `t.txt`.
+- `rar3-combining-link.rar` — RAR 1.5–4.x: a symlink `d/k1` → `..`, a symlink
+  `d/<U+0301>v` → `k1/../victim`, then a folder `d/./<U+0301>v` with mode 0000,
+  and `after.txt`. The folder is the second link's name, so making it would
+  change the mode and times of `victim` beside the archive.
+  `rar3-combining-link-open.rar` is the same with folder mode 0777.
 - `unusable-names.rar` — `q_.txt`, then names a Windows disk refuses
   (`q?.txt`, `c:d.txt`, `dq".txt`, a control character, a trailing dot or
   space, and folders `fold?/` and `fold./`): on a disk that may refuse them

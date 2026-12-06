@@ -54,6 +54,31 @@ struct RARLinkTests {
         events.compactMap { if case .logLine(let line) = $0 { line } else { nil } }
     }
 
+    /// A file of the user's beside the archive, with a known mode and times.
+    private func plantVictim(_ url: URL) throws -> stat {
+        try "mine\n".write(to: url, atomically: false, encoding: .utf8)
+        chmod(url.path, 0o644)
+        var times = [
+            timespec(tv_sec: 1_000_000_000, tv_nsec: 0), timespec(tv_sec: 1_000_000_000, tv_nsec: 0),
+        ]
+        utimensat(AT_FDCWD, url.path, &times, 0)
+        var info = stat()
+        lstat(url.path, &info)
+        return info
+    }
+
+    /// Nothing about the user's file changed: not its content, mode, modification time or
+    /// status-change time (which any chmod or utimes moves).
+    private func expectUntouched(_ url: URL, since before: stat) throws {
+        var info = stat()
+        #expect(lstat(url.path, &info) == 0)
+        #expect(info.st_mode == before.st_mode, "mode \(String(info.st_mode, radix: 8))")
+        #expect(info.st_mtimespec.tv_sec == 1_000_000_000)
+        #expect(info.st_ctimespec.tv_sec == before.st_ctimespec.tv_sec)
+        #expect(info.st_ctimespec.tv_nsec == before.st_ctimespec.tv_nsec)
+        #expect(try String(contentsOf: url, encoding: .utf8) == "mine\n")
+    }
+
     private func linkTarget(_ url: URL) -> String? {
         try? FileManager.default.destinationOfSymbolicLink(atPath: url.path)
     }
@@ -142,10 +167,9 @@ struct RARLinkTests {
     /// The same holds for the RAR 1.5–4.x form, whose link targets are checked once written.
     @Test(arguments: ["dir-link-escape.rar", "rar3-dir-link-escape.rar"])
     func aLinkMarkedAsAFolderNeverCarriesAnEntryOutOfTheOutput(_ archive: String) async throws {
+        var victim = stat()
         let (events, folder) = try await extract(archive) { folder in
-            try "mine\n".write(
-                to: folder.appendingPathComponent("victim.txt"), atomically: false,
-                encoding: .utf8)
+            victim = try plantVictim(folder.appendingPathComponent("victim.txt"))
         }
         defer { try? FileManager.default.removeItem(at: folder) }
         guard case .finished(.success(let summary)) = events.last else {
@@ -153,9 +177,7 @@ struct RARLinkTests {
             return
         }
         #expect(!summary.payloadFullyDelivered)
-        #expect(
-            try String(contentsOf: folder.appendingPathComponent("victim.txt"), encoding: .utf8)
-                == "mine\n")
+        try expectUntouched(folder.appendingPathComponent("victim.txt"), since: victim)
         #expect(rowStatuses(events) == [.notInSet, .notInSet, .notInSet, .ok])
         let lines = logLines(events)
         #expect(lines.contains("Skipped \"d/l2/victim.txt\" (its path leads through a link)."))
@@ -173,6 +195,64 @@ struct RARLinkTests {
                     == nil, "\(path) is a link")
         }
         #expect(FileManager.default.fileExists(atPath: folder.appendingPathComponent(archive).path))
+    }
+
+    /// A `/` followed by a combining mark divides a name like any other `/`: a folder entry
+    /// whose name, read that way, is a link's name is never made, so nothing reaches the
+    /// user's file beside the archive through the link (RAR 1.5–4.x, folder mode 0000 and
+    /// 0777).
+    @Test(arguments: ["rar3-combining-link.rar", "rar3-combining-link-open.rar"])
+    func aSlashBeforeACombiningMarkNeverLeadsAFolderThroughALink(_ archive: String)
+        async throws
+    {
+        var victim = stat()
+        let (events, folder) = try await extract(archive) { folder in
+            victim = try plantVictim(folder.appendingPathComponent("victim"))
+        }
+        defer {
+            for path in FileManager.default.subpaths(atPath: folder.path) ?? [] {
+                chmod(folder.path + "/" + path, 0o755)
+            }
+            try? FileManager.default.removeItem(at: folder)
+        }
+        try expectUntouched(folder.appendingPathComponent("victim"), since: victim)
+        guard case .finished(.success(let summary)) = events.last else {
+            Issue.record("did not succeed: \(events.suffix(3))")
+            return
+        }
+        #expect(!summary.payloadFullyDelivered)
+        #expect(
+            logLines(events).contains(
+                "Skipped \"d/./\u{301}v\" (its path leads through a link)."))
+        let out = folder.appendingPathComponent(String(archive.dropLast(4)))
+        #expect(try String(contentsOf: out.appendingPathComponent("after.txt"), encoding: .utf8) == "a\n")
+        // Neither link is left: one leads to the top of the output, the other through it.
+        for path in FileManager.default.subpaths(atPath: folder.path) ?? [] {
+            #expect(linkTarget(folder.appendingPathComponent(path)) == nil, "\(path) is a link")
+        }
+    }
+
+    /// `d/\u{301}x` and `d/./\u{301}x` are one place on disk: the later is saved beside
+    /// the earlier, and a symlink `d/\u{301}l` is read from the folder `d`.
+    @Test func aSlashBeforeACombiningMarkKeepsTwinsApart() async throws {
+        let (events, folder) = try await extract("combining-slash.rar")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        guard case .finished(.success(let summary)) = events.last else {
+            Issue.record("did not succeed: \(events.suffix(3))")
+            return
+        }
+        #expect(!summary.payloadFullyDelivered)
+        let d = folder.appendingPathComponent("combining-slash/d")
+        #expect(
+            try String(contentsOf: d.appendingPathComponent("\u{301}x"), encoding: .utf8)
+                == "first\n")
+        #expect(
+            try String(contentsOf: d.appendingPathComponent("\u{301}x 2"), encoding: .utf8)
+                == "second\n")
+        #expect(linkTarget(d.appendingPathComponent("\u{301}l")) == nil)
+        #expect(
+            logLines(events).contains(
+                "Skipped \"d/\u{301}l\" (a link whose target is not an entry of this archive)."))
     }
 
     /// The same inside the output: an entry beneath a link marked as a folder never lands on

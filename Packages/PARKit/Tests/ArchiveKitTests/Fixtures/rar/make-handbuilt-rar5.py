@@ -296,6 +296,15 @@ FIXTURES = {
     # Names a Windows disk refuses: characters it does not allow, a control
     # character, a trailing dot or space, in files and folders, beside a real
     # entry with the name the first would be written under elsewhere.
+    # A "/" followed by a combining mark is still a "/" to UnRAR and the disk:
+    # "d/./\u0301x" lands where "d/\u0301x" does, and the symlink
+    # "d/\u0301l" is in the folder "d".
+    "combining-slash.rar": [
+        file_entry("t.txt", "top\n"),
+        file_entry("d/\u0301x", "first\n"),
+        file_entry("d/./\u0301x", "second\n"),
+        link_entry("d/\u0301l", "t.txt"),
+    ],
     "unusable-names.rar": [
         file_entry("q_.txt", "real q_\n"),
         file_entry("q?.txt", "question\n"),
@@ -341,6 +350,21 @@ def rar3_archive(entries):
 
 
 RAR3_FIXTURES = {
+    # A symlink "d/k1" to "..", a symlink "d/\u0301v" to "k1/../victim" (beside
+    # the archive), then a folder entry "d/./\u0301v" that names the same place
+    # as the second link, with no permissions (and, in the -open form, all).
+    "rar3-combining-link.rar": [
+        rar3_stored_entry("d/k1", "..", mode=0o120777),
+        rar3_stored_entry("d/\u0301v", "k1/../victim", mode=0o120777),
+        rar3_stored_entry("d/./\u0301v", b"", mode=0o040000, directory=True),
+        rar3_stored_entry("after.txt", "a\n"),
+    ],
+    "rar3-combining-link-open.rar": [
+        rar3_stored_entry("d/k1", "..", mode=0o120777),
+        rar3_stored_entry("d/\u0301v", "k1/../victim", mode=0o120777),
+        rar3_stored_entry("d/./\u0301v", b"", mode=0o040777, directory=True),
+        rar3_stored_entry("after.txt", "a\n"),
+    ],
     # dir-link-escape.rar in RAR 1.5-4.x form: symlinks whose folder bits are
     # set too.
     "rar3-dir-link-escape.rar": [

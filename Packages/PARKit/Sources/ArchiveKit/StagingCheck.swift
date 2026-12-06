@@ -1,4 +1,5 @@
 import Foundation
+import ModernPARCore
 
 /// Looks at items in a staging folder one part at a time, never through a link.
 enum StagingCheck {
@@ -9,7 +10,7 @@ enum StagingCheck {
         var info = stat()
         guard lstat(root, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else { return nil }
         var path = root
-        let parts = relative.split(separator: "/")
+        let parts = PathText.parts(relative)
         guard !parts.isEmpty else { return S_IFDIR }
         for (position, part) in parts.enumerated() {
             guard part != ".", part != ".." else { return nil }

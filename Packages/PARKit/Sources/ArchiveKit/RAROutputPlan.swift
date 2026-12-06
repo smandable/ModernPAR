@@ -1,4 +1,5 @@
 import Foundation
+import ModernPARCore
 
 /// Where every RAR entry lands in staging, decided before anything is written. UnRAR replaces
 /// whatever stands at an entry's path (the DLL build answers its own "replace?" question with
@@ -51,7 +52,7 @@ enum RAROutputPlan {
         /// form, and refuses one that starts at the top of the disk.
         func symlinkReach(_ index: Int, writtenTarget target: String) -> Reach {
             guard let folder = symlinkFolders[index] else { return .nothing }
-            if target.hasPrefix("/") { return .outside }
+            if PathText.hasPrefix(target, "/") { return .outside }
             return walk(target, from: folder)
         }
 
@@ -63,7 +64,7 @@ enum RAROutputPlan {
         fileprivate func walk(_ text: String, from start: Chain) -> Reach {
             var original = start.original
             var output = start.output
-            let parts = text.split(separator: "/").filter { $0 != "." }
+            let parts = PathText.parts(text).filter { $0 != "." }
             if parts.isEmpty { return folderReach(original, output) }
             for (position, part) in parts.enumerated() {
                 let isLast = position == parts.count - 1
@@ -74,8 +75,8 @@ enum RAROutputPlan {
                     if isLast { return folderReach(original, output) }
                     continue
                 }
-                let name = original + [String(part)]
-                guard let slot = slots[key((output + [String(part)]).joined(separator: "/"))]
+                let name = original + [part]
+                guard let slot = slots[key((output + [part]).joined(separator: "/"))]
                 else { return .nothing }
                 switch slot {
                 case .entry(let index, let entryName, let isLink):
@@ -86,7 +87,7 @@ enum RAROutputPlan {
                         ? .entry(index) : .anotherName
                 case .folder(let path, _):
                     original = name
-                    output = path.split(separator: "/").map(String.init)
+                    output = PathText.parts(path)
                     if isLast { return folderReach(original, output) }
                 }
             }
@@ -196,8 +197,8 @@ enum RAROutputPlan {
         // A folder as the archive names it (disk key) → where it really goes.
         var folders: [String: String] = [:]
         // A name as written on this disk.
-        func written(_ part: Substring) -> String {
-            rules.windowsSafeNames ? DiskNameRules.windowsSafe(part) : String(part)
+        func written(_ part: String) -> String {
+            rules.windowsSafeNames ? DiskNameRules.windowsSafe(part) : part
         }
         // Names the archive itself uses: no renamed entry takes one.
         let reserved = namesInArchive(entries.compactMap(\.path), caseSensitive: caseSensitive)
@@ -224,7 +225,7 @@ enum RAROutputPlan {
         // The output path of the folder the archive calls `components`, renaming it (once)
         // when a file already has its name; nil when a link has a name on the way, since
         // nothing is ever planned beneath a link. `index` carries the note for that rename.
-        func folder(_ components: ArraySlice<Substring>, index: Int) -> String? {
+        func folder(_ components: ArraySlice<String>, index: Int) -> String? {
             var original = ""
             var output = ""
             for part in components {
@@ -273,7 +274,7 @@ enum RAROutputPlan {
         for (index, entry) in entries.enumerated() {
             // Read the way the disk reads it; a path that still climbs out has no place.
             guard let path = entry.path else { continue }
-            let components = path.split(separator: "/").filter { $0 != "." }
+            let components = PathText.parts(path).filter { $0 != "." }
             guard let last = components.last, !components.contains("..") else { continue }
             // A link is one item at its own place, whatever its directory flag says.
             if entry.isDirectory && entry.link == nil {
@@ -312,9 +313,8 @@ enum RAROutputPlan {
             guard let link = entry.link, let output = plan.paths[index], let path = entry.path
             else { continue }
             let folder = Chain(
-                original: path.split(separator: "/").filter { $0 != "." }.dropLast()
-                    .map(String.init),
-                output: output.split(separator: "/").dropLast().map(String.init))
+                original: Array(PathText.parts(path).filter { $0 != "." }.dropLast()),
+                output: Array(PathText.parts(output).dropLast()))
             let problem: String?
             switch link.kind {
             case .hardLink, .fileCopy:
@@ -324,7 +324,7 @@ enum RAROutputPlan {
                 } else if let target = link.target {
                     // UnRAR reads `\` as `/` first, then the name the way it reads an entry's.
                     let reach =
-                        enginePath(for: target.replacingOccurrences(of: "\\", with: "/"))
+                        enginePath(for: PathText.slashed(target))
                         .map { plan.walk($0, from: Chain(original: [], output: [])) } ?? .outside
                     if case .entry(let target) = reach {
                         // It must already be written when the link is made.
@@ -345,10 +345,12 @@ enum RAROutputPlan {
                     break
                 }
                 if link.kind == .windowsSymlink {
-                    if target.hasPrefix("\\??\\") || target.hasPrefix("/??/") {
-                        target = String(target.dropFirst(4))
+                    if let rest = PathText.removingPrefix("\\??\\", from: target)
+                        ?? PathText.removingPrefix("/??/", from: target)
+                    {
+                        target = rest
                     }
-                    target = target.replacingOccurrences(of: "\\", with: "/")
+                    target = PathText.slashed(target)
                 }
                 switch plan.symlinkReach(index, writtenTarget: target) {
                 case .entry, .folder: problem = nil
@@ -417,8 +419,8 @@ enum RAROutputPlan {
             start = i
         }
         guard start < s.count else { return nil }
-        let parts = String(String.UnicodeScalarView(s[start...]))
-            .split(separator: "/").filter { $0 != "." }
+        let parts = PathText.parts(String(String.UnicodeScalarView(s[start...])))
+            .filter { $0 != "." }
         guard !parts.isEmpty, !parts.contains("..") else { return nil }
         return parts.joined(separator: "/")
     }
@@ -453,7 +455,7 @@ enum RAROutputPlan {
         var names = Set<String>()
         for path in paths {
             var prefix = ""
-            for part in path.split(separator: "/") where part != "." {
+            for part in PathText.parts(path) where part != "." {
                 prefix = prefix.isEmpty ? String(part) : prefix + "/" + part
                 names.insert(diskKey(prefix, caseSensitive: caseSensitive))
             }
