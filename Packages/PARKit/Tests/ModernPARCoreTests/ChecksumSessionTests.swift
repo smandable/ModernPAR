@@ -76,6 +76,7 @@ struct ChecksumSessionTests {
         #expect(session.parSet == nil, "a checksum file is not a PAR set")
         #expect(session.anchorURL?.resolvingSymlinksInPath() == sfv.resolvingSymlinksInPath())
         #expect(session.fileListKind == .checksumList)
+        #expect(session.rosterBytes == 11, "good.bin and bad.bin, summed once for the header")
         let byName = Dictionary(uniqueKeysWithValues: session.rows.map { ($0.name, $0.status) })
         #expect(
             byName == [

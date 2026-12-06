@@ -11,6 +11,9 @@ import Observation
 @Observable
 public final class OperationSession {
     public private(set) var rows: [FileEntry] = []
+    /// The rows' total size, summed when the roster arrives rather than on every redraw: a
+    /// status change per row must not cost a pass over 100,000 rows.
+    public private(set) var rosterBytes: UInt64 = 0
     public private(set) var docStatus: DocStatus = .waitingToStart
     public private(set) var progress: Double = 0
     public private(set) var log: [String] = []
@@ -627,6 +630,7 @@ public final class OperationSession {
             self.anchorURL = outcome.anchorURL
             self.anchorIsArchive = false
             self.rows = Self.displaySorted(outcome.rows)
+            self.rosterBytes = Self.totalBytes(of: outcome.rows)
             // first-wins, never trap: row ids are unique by construction, but they derive from
             // untrusted input — Dictionary(uniqueKeysWithValues:) would crash on a duplicate.
             self.indexByID = Dictionary(
@@ -906,6 +910,7 @@ public final class OperationSession {
     /// so the user sees the whole pipeline's history. (ROADMAP Phase 5)
     private func reset(keepingDocument: Bool = false, keepingLog: Bool = false) {
         rows.removeAll(keepingCapacity: true)
+        rosterBytes = 0
         indexByID.removeAll(keepingCapacity: true)
         docStatus = .waitingToStart
         progress = 0
@@ -945,6 +950,15 @@ public final class OperationSession {
         }
     }
 
+    /// Saturates instead of trapping: sizes come from the file system and from untrusted
+    /// PAR packets.
+    nonisolated static func totalBytes(of files: [FileEntry]) -> UInt64 {
+        files.reduce(UInt64(0)) { sum, file in
+            let (next, overflow) = sum.addingReportingOverflow(file.sizeBytes)
+            return overflow ? UInt64.max : next
+        }
+    }
+
     /// Fold one coalesced batch of events into the model in a single pass. Internal rather
     /// than private so the 32k-row scale test can time the fold on its own, without the
     /// stream's suspension points. (ARCHITECTURE.md §4.2)
@@ -958,6 +972,7 @@ public final class OperationSession {
                 // engine emitted the roster — statuses key on row ids, so display order is
                 // free to differ from the wire order. (ROADMAP Phase 8 polish)
                 rows = Self.displaySorted(files)
+                rosterBytes = Self.totalBytes(of: files)
                 indexByID = Dictionary(
                     rows.enumerated().map { ($1.id, $0) },
                     uniquingKeysWith: { first, _ in first }
