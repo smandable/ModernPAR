@@ -165,11 +165,21 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         // engine replaces whatever is in the way. Every entry is written to its planned place
         // (decoded legacy names included); one with no place is withheld, never left to the
         // engine.
+        // UnRAR's library hands over at most `nameLimit` characters of a name, so a name that
+        // long may be cut short: its real place is unknown, and it is withheld. (Decoded legacy
+        // names come from the header's own bytes and are whole.)
+        let cutNames = Set(
+            entries.indices.filter {
+                decodePlan.relativePaths[$0] == nil
+                    && entries[$0].name.unicodeScalars.count >= Self.nameLimit
+            })
         let outputPlan = RAROutputPlan.plan(
             entries.enumerated().map { index, entry in
                 RAROutputPlan.Entry(
-                    path: decodePlan.relativePaths[index]
-                        ?? RAROutputPlan.enginePath(for: entry.name),
+                    path: cutNames.contains(index)
+                        ? nil
+                        : decodePlan.relativePaths[index]
+                            ?? RAROutputPlan.enginePath(for: entry.name),
                     isDirectory: entry.isDirectory,
                     link: RAROutputPlan.Link(kind: entry.redirectKind, target: entry.redirectTarget)
                 )
@@ -179,7 +189,9 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         for (index, entry) in entries.enumerated()
         where outputPlan.paths[index] == nil && withheld[index] == nil {
             // A folder entry with no place of its own is the destination itself.
-            if entry.isDirectory {
+            if cutNames.contains(index) {
+                withheld[index] = "its name is too long to be read whole"
+            } else if entry.isDirectory {
                 placeless.insert(index)
             } else {
                 withheld[index] = "its name leads to no place inside the destination"
@@ -506,11 +518,11 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 .fileDone(String(cString: name), code: code, index: Int(index))
         }
         callbacks.destination_override = { context, index, _, buf, size in
-            // An entry without a planned place is withheld: never the engine's own path.
             guard let context else { return -1 }
-            let bridge = Unmanaged<ExtractBridge>.fromOpaque(context).takeUnretainedValue()
-            guard let path = bridge.overridePath(forEntry: Int(index)) else { return -1 }
-            return RARExtractor.fill(buffer: buf, size: size, with: path)
+            return RARExtractor.destination(
+                forEntry: Int(index),
+                bridge: Unmanaged<ExtractBridge>.fromOpaque(context).takeUnretainedValue(),
+                buffer: buf, size: size)
         }
         callbacks.bytes_extracted = { context, bytes in
             guard let context else { return }
@@ -545,8 +557,27 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         }
     }
 
+    /// The characters of an entry name UnRAR's library hands over (`RARHeaderDataEx.FileNameW`
+    /// holds 1,024 with its terminator); a name this long may have been cut short.
+    static let nameLimit = 1023
+
+    /// Answers the shim's `destination_override` for one entry: 1 with its planned place in
+    /// `buffer`, or -1 to withhold it — when it has no place, or the place does not fit. Never
+    /// 0, which would leave the entry to the engine's own path.
+    static func destination(
+        forEntry index: Int, bridge: ExtractBridge, buffer: UnsafeMutablePointer<CChar>?,
+        size: Int
+    ) -> Int32 {
+        guard let path = bridge.overridePath(forEntry: index) else { return -1 }
+        guard fill(buffer: buffer, size: size, with: path) == 1 else {
+            bridge.withhold(index, reason: "its path is too long to be written")
+            return -1
+        }
+        return 1
+    }
+
     /// Copies a UTF-8 string (password / destination override) into the engine's callback
-    /// buffer; 0 declines the request (which keeps the engine default for overrides).
+    /// buffer; 0 when it does not fit (a declined password).
     private static func fill(
         buffer: UnsafeMutablePointer<CChar>?, size: Int, with value: String?
     ) -> Int32 {

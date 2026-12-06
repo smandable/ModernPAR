@@ -136,6 +136,63 @@ struct RARPerFileFailureTests {
                 == ["bar.txt", "foo.txt"])
     }
 
+    /// UnRAR's library hands over at most 1,023 characters of a name: a longer one arrives cut
+    /// short, its real place unknown. Such entries are withheld (nothing written, not even
+    /// their folders), never written under the cut name, and the rest is delivered.
+    @Test func aNameTooLongToReadWholeIsWithheld() async throws {
+        let (events, folder) = try await extract("deep-name.rar")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        guard case .finished(.success(let summary)) = events.last else {
+            Issue.record("expected a partial run, got \(events.suffix(3))")
+            return
+        }
+        #expect(!summary.payloadFullyDelivered)
+        #expect(
+            rowStatuses(events).map(\.status) == [.ok, .notInSet, .notInSet, .ok],
+            "got \(rowStatuses(events))")
+        let out = folder.appendingPathComponent("deep-name")
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: out.path).sorted()
+                == ["first.txt", "last.txt"])
+        let lines = events.compactMap { if case .logLine(let line) = $0 { line } else { nil } }
+        #expect(
+            lines.filter { $0.hasSuffix("(its name is too long to be read whole).") }.count == 2)
+        #expect(!lines.contains { $0.hasPrefix("Saved ") })
+        #expect(
+            FileManager.default.fileExists(
+                atPath: folder.appendingPathComponent("deep-name.rar").path))
+    }
+
+    /// A planned place that does not fit the engine's buffer withholds the entry: it is never
+    /// left to the engine's own path.
+    @Test func aPlaceThatDoesNotFitWithholdsTheEntry() {
+        let (stream, continuation) = AsyncStream<EngineEvent>.makeStream()
+        let token = ExtractCancelToken()
+        let bridge = ExtractBridge(
+            continuation: continuation, idsByName: [:], legacyEncryptedNames: [],
+            totalBytes: 0,
+            broker: PasswordBroker(
+                provider: CountingPasswordProvider(nil), token: token, archiveName: "a"),
+            token: token, overridePathsByIndex: [0: "/staging/a.txt", 1: "/staging/b.txt"])
+        var buffer = [CChar](repeating: 0, count: 16)
+        buffer.withUnsafeMutableBufferPointer { buf in
+            #expect(
+                RARExtractor.destination(
+                    forEntry: 0, bridge: bridge, buffer: buf.baseAddress, size: 16) == 1)
+            #expect(String(cString: buf.baseAddress!) == "/staging/a.txt")
+            #expect(
+                RARExtractor.destination(
+                    forEntry: 1, bridge: bridge, buffer: buf.baseAddress, size: 8) == -1)
+            #expect(
+                RARExtractor.destination(
+                    forEntry: 2, bridge: bridge, buffer: buf.baseAddress, size: 16) == -1)
+        }
+        bridge.fileDone("b.txt", code: Int32(UNRARSHIM_WITHHELD.rawValue), index: 1)
+        continuation.finish()
+        #expect(bridge.skipped == 1)
+        _ = stream
+    }
+
     // MARK: - Runs that stop part-way
 
     /// Like zip and 7z, a RAR that stops being readable part-way keeps the files finished

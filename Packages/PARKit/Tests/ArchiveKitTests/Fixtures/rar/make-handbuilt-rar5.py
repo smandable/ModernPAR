@@ -203,6 +203,16 @@ FIXTURES = {
         file_entry("lock?ed/f.txt", "locked\n"),
         file_entry("z.txt", "z\n"),
     ],
+    # A path of 1,206 characters (each part short enough for a Mac disk):
+    # longer than the 1,023 characters UnRAR's library hands over per name,
+    # so its end is cut off; then two such paths that differ only after the
+    # cut.
+    "deep-name.rar": [
+        file_entry("first.txt", "first\n"),
+        file_entry(("d" * 200 + "/") * 6 + "f.txt", "deep\n"),
+        file_entry(("d" * 200 + "/") * 6 + "g.txt", "deep too\n"),
+        file_entry("last.txt", "last\n"),
+    ],
     # A link to "." and a file written beneath the link's name.
     "link-paths.rar": [
         link_entry("lnk", "."),

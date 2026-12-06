@@ -102,6 +102,10 @@ each one as a check.
   open, stored before its file `lock?ed/f.txt`, then `z.txt`: the locked
   file cannot be created, and must not be written as `lock_ed/f.txt` (over
   the first entry) instead.
+- `deep-name.rar` — `first.txt`, two files 1,206 characters deep (folders
+  of 200 characters) that differ only in their last part, then `last.txt`:
+  UnRAR's library hands over 1,023 characters of a name, so both arrive cut
+  short and the same; neither may be written under the cut name.
 
 The script also writes `rar3-partly-encrypted-long-name.rar`:
 `rar3-partly-encrypted.rar` (below) with one more stored entry, named with

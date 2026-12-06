@@ -290,6 +290,14 @@ final class ExtractBridge: @unchecked Sendable {
         overridePathsByIndex[index]
     }
 
+    /// Withholds an entry while the engine runs (its planned place could not be handed over),
+    /// with the reason the log gives once the engine reports it.
+    func withhold(_ index: Int, reason: String) {
+        lock.lock()
+        withheldReasons[index] = reason
+        lock.unlock()
+    }
+
     func fileStart(_ name: String, index: Int? = nil) {
         for note in index.flatMap({ notesByIndex[$0] }) ?? [] { continuation.yield(.logLine(note)) }
         if let row = row(index: index, name: name) {
