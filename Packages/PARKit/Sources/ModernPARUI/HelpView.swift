@@ -18,9 +18,9 @@ public struct HelpView: View {
                     """
                     Open a .par2 or .par file (⌘O), drop it on a window or the Dock icon, or \
                     double-click it in Finder. ModernPAR verifies the set's files immediately \
-                    and — when "Repair automatically" is on — restores damaged or missing \
+                    and — when "Repair automatically" is on — repairs damaged or missing \
                     files from the recovery data. Files that only need their name fixed are \
-                    renamed. Damaged originals are kept beside the restored files with a \
+                    renamed. Damaged originals are kept beside the repaired files with a \
                     ".1" suffix. PAR2 sets repair through the embedded par2cmdline-turbo \
                     engine; PAR1 sets (.par/.pNN) repair through ModernPAR's own native \
                     engine — no Rosetta involved.
@@ -75,8 +75,8 @@ public struct HelpView: View {
                     on name conflicts, and whether the archive segments are kept after a \
                     successful extraction. With "Move PAR files to the Trash after a \
                     successful repair or extraction" on (Settings ▸ Basic), a set's PAR \
-                    files also go to the Trash once a damaged set is restored, or once a \
-                    set that checked out (or was repaired) has its whole archive extracted \
+                    files also go to the Trash once a damaged set is repaired, or once a \
+                    set whose files are all correct (or were repaired) has its whole archive extracted \
                     from the set's window. A partial extraction keeps them, and so does a \
                     set that only verifies clean.
                     """)

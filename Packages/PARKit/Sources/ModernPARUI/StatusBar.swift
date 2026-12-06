@@ -215,28 +215,28 @@ extension DocStatus {
         case .waitingToStart: return "Waiting to start"
         case .folderAccessNeeded: return "Folder access needed — click Grant Folder Access…"
         case .cancelled: return "Canceled."
-        case .newParFileNeeded: return "New PAR file should be generated."
+        case .newParFileNeeded: return "Ready to create."
         case .checking: return "Verifying the files…"
-        case .allFilesOK: return "All files checked out fine."
+        case .allFilesOK: return "All files are correct."
         case .allFilesOKWithRenames:
-            return "All files checked out fine; one or more files were renamed."
-        case .repairing: return "Restoring files…"
-        case .restoredSuccessfully: return "Files restored successfully."
-        case .restoredWithRenames: return "Files restored successfully; one or more were renamed."
+            return "All files are correct; misnamed files got their names back."
+        case .repairing: return "Repairing files…"
+        case .restoredSuccessfully: return "Repair complete."
+        case .restoredWithRenames: return "Repair complete; misnamed files got their names back."
         case .repairNeeded: return "Damage found — repair is possible."
         case .needMoreRecovery(let b):
-            return "Cannot restore; need \(b) more recovery block\(b == 1 ? "" : "s")."
+            return "Repair not possible: \(b) more recovery block\(b == 1 ? "" : "s") needed."
         case .needMoreFiles(let n):
-            return n == 1
-                ? "Cannot restore; need one more file." : "Cannot restore; need \(n) more files."
-        case .cannotRestore: return "Cannot restore."
-        case .onlyNonRecoverableMissing: return "Only non-recoverable files are missing."
+            return "Repair not possible: \(n) more recovery file\(n == 1 ? "" : "s") needed."
+        case .cannotRestore: return "Repair not possible."
+        case .onlyNonRecoverableMissing: return "Only files without recovery data are missing."
         case .onlyNonRecoverableMissingWithRenames:
-            return "Only non-recoverable files are missing; one or more files were renamed."
+            return
+                "Only files without recovery data are missing; misnamed files got their names back."
         case .notValid: return "The PAR file is not valid."
         case .unreliableChecksums:
             return "This set records wrong checksums — make the set again."
-        case .internalError: return "An internal error occurred during processing."
+        case .internalError: return "Something went wrong. Show par Output for the details."
         case .extracting: return "Extracting files…"
         case .extractedSuccessfully: return "Extraction finished successfully."
         case .extractionFailed: return "Extraction failed."

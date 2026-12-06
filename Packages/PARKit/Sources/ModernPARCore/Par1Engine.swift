@@ -256,21 +256,21 @@ public final class Par1Engine: PAR2Engine, Sendable {
                 continuation.yield(.docStatusChanged(.cannotRestore))
                 continuation.yield(
                     .logLine(
-                        "Cannot restore: the PAR file is damaged, so the names of the files to rebuild are not known. Nothing was renamed or rebuilt; an intact copy of the .par or of a parity volume would allow a repair."
+                        "Repair not possible: the PAR file is damaged, so the names of the files to rebuild are not known. Nothing was renamed or rebuilt; an intact copy of the .par or of a parity volume would allow a repair."
                     ))
             } else if badInSet.count > set.volumes.count {
                 let needed = badInSet.count - set.volumes.count
                 continuation.yield(.docStatusChanged(.needMoreFiles(count: needed)))
                 continuation.yield(
                     .logLine(
-                        "Cannot restore: \(badInSet.count) file(s) need recovery but only \(set.volumes.count) parity volume(s) are available."
+                        "Repair not possible: \(badInSet.count) file(s) need recovery but only \(set.volumes.count) parity volume(s) are available."
                     ))
             } else if case .stoppedAtCap(let tried) = search {
                 // Every choice tried was singular, and trying them all could take hours.
                 continuation.yield(.docStatusChanged(.cannotRestore))
                 continuation.yield(
                     .logLine(
-                        "Cannot restore: ModernPAR tried \(tried) combinations of the parity volumes and none of them can rebuild these files (a PAR1 format limitation). It stopped there; an untried combination might work, but there are too many to try them all."
+                        "Repair not possible: ModernPAR tried \(tried) combinations of the parity volumes and none of them can rebuild these files (a PAR1 format limitation). It stopped there; an untried combination might work, but there are too many to try them all."
                     ))
             } else {
                 // Enough volumes, but the spec's Vandermonde submatrix is singular for this
@@ -278,7 +278,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
                 continuation.yield(.docStatusChanged(.cannotRestore))
                 continuation.yield(
                     .logLine(
-                        "Cannot restore: this combination of damaged files and parity volumes is not solvable (a PAR1 format limitation)."
+                        "Repair not possible: this combination of damaged files and parity volumes is not solvable (a PAR1 format limitation)."
                     ))
             }
             continuation.yield(.finished(.success(OperationSummary())))

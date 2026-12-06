@@ -219,7 +219,7 @@ public struct CompletionNotices: Sendable {
         case .cannotRestore:
             return notice(
                 .repairNotPossible, "Repair not possible",
-                "\(name) cannot be restored from these recovery files.")
+                "\(name) cannot be repaired from these recovery files.")
         case .onlyNonRecoverableMissing, .onlyNonRecoverableMissingWithRenames:
             return notice(
                 .repairNotPossible, "Repair not possible",
