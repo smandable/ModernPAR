@@ -267,14 +267,14 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
             guard MD5Digest(bytes: Data(hasher.finalize())) == file.md5, size == file.size else {
                 continuation.yield(
                     .logLine(
-                        "“\(file.name)” changed while the set was being made, so the set would not match it. Nothing was kept; make the set again once the file has stopped changing."
+                        "“\(file.name.par1Shown)” changed while the set was being made, so the set would not match it. Nothing was kept; make the set again once the file has stopped changing."
                     ))
                 throw EngineError.engine(code: 11, message: "a source changed during create")
             }
         }
         for (v, writer) in writers.enumerated() {
             try writer.finish(hooks: hooks)
-            continuation.yield(.logLine("Wrote \(targets[v + 1].lastPathComponent)."))
+            continuation.yield(.logLine("Wrote \(targets[v + 1].lastPathComponent.par1Shown)."))
         }
     }
 
@@ -343,7 +343,8 @@ private final class Par1ArtifactWriter {
         do {
             try Data().write(to: finalURL, options: .withoutOverwriting)
         } catch {
-            throw EngineError.launchFailed("File already exists: \(finalURL.lastPathComponent)")
+            throw EngineError.launchFailed(
+                "File already exists: \(finalURL.lastPathComponent.par1Shown)")
         }
         // From here the file is this run's: a failure before the caller can list it as
         // created removes it here.
@@ -388,7 +389,7 @@ private final class Par1ArtifactWriter {
         var info = stat()
         guard stat(url.path, &info) == 0, UInt64(info.st_size) == written else {
             throw EngineError.engine(
-                code: 12, message: "\(url.lastPathComponent) was not written in full")
+                code: 12, message: "\(url.lastPathComponent.par1Shown) was not written in full")
         }
     }
 }

@@ -1006,4 +1006,31 @@ struct Par1HardeningTests {
             #expect(manager.fileExists(atPath: kept.path), "\(kept.lastPathComponent)")
         }
     }
+
+    // MARK: - Names in the log
+
+    /// A name with a line break or a text-reordering control shows in the log as an escape:
+    /// it can neither split a line nor pass for another one.
+    @Test func namesWithLineBreaksStayOnOneLogLine() async throws {
+        #expect("a\nb".par1Shown == "a\\u{A}b")
+        #expect("x\u{202E}gpj.exe".par1Shown == "x\\u{202E}gpj.exe")
+        #expect("caf\u{E9} \u{1F600}.txt".par1Shown == "caf\u{E9} \u{1F600}.txt")
+
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let name = "two\nRestored \"fake.dat\"."
+        let urls = try makeFiles(2, in: folder)
+        let odd = folder.appendingPathComponent(name)
+        try Data([0x61, 0x62]).write(to: odd)
+        #expect(
+            await create("set.par", files: urls + [odd], volumes: 1, in: folder)
+                == .createdSuccessfully)
+        try FileManager.default.removeItem(at: odd)
+
+        let events = try await run(anchor: "set.par", in: folder, autoRepair: true)
+        #expect(finalStatus(events) == .restoredSuccessfully)
+        #expect(try Data(contentsOf: odd) == Data([0x61, 0x62]))
+        #expect(logs(events).allSatisfy { !$0.contains("\n") })
+        #expect(logs(events).contains("Restored \"two\\u{A}Restored \"fake.dat\".\"."))
+    }
 }

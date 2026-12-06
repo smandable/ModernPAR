@@ -65,7 +65,7 @@ public enum Par1Parser {
                     "The PAR1 file lists \(count) protected files, more than the \(Par1RS.maxEntities) the format allows, so it is damaged and cannot be used."
             case .duplicateName(let name):
                 return
-                    "The PAR1 file lists “\(name)” more than once, so it is damaged and cannot be used safely."
+                    "The PAR1 file lists “\(name.par1Shown)” more than once, so it is damaged and cannot be used safely."
             }
         }
     }

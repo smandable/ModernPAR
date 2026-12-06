@@ -79,27 +79,27 @@ public enum Par1Roster {
         if let (sourceURL, sibling) = intact.first {
             let disagreeing = intact.dropFirst().filter { !sameRoster($0.1, sibling) }
             guard disagreeing.isEmpty else {
-                let others = ([sourceURL] + disagreeing.map(\.0)).map(\.lastPathComponent)
+                let others = ([sourceURL] + disagreeing.map(\.0)).map(\.lastPathComponent.par1Shown)
                 return resolved(
                     sibling, from: sourceURL, trusted: false,
                     notes: [
-                        "\(name) is damaged, and the intact files of the set (\(others.joined(separator: ", "))) do not list the same files, so the file names cannot be trusted. Files are checked, but none will be renamed or rebuilt."
+                        "\(name.par1Shown) is damaged, and the intact files of the set (\(others.joined(separator: ", "))) do not list the same files, so the file names cannot be trusted. Files are checked, but none will be renamed or rebuilt."
                     ])
             }
             var notes: [String]
             switch anchorInspection.archive {
             case .failure(let error):
                 notes = [
-                    "\(name) is damaged (\(error)); the file list was read from \(sourceURL.lastPathComponent) instead."
+                    "\(name.par1Shown) is damaged (\(error)); the file list was read from \(sourceURL.lastPathComponent.par1Shown) instead."
                 ]
             case .success(let damaged):
                 notes = [
-                    "\(name) is damaged; its file list was read from \(sourceURL.lastPathComponent) instead."
+                    "\(name.par1Shown) is damaged; its file list was read from \(sourceURL.lastPathComponent.par1Shown) instead."
                 ]
                 let differing = differingNames(damaged, sibling)
                 if !differing.isEmpty {
                     notes.append(
-                        "\(sourceURL.lastPathComponent) names \(differing.map { "“\($0)”" }.joined(separator: ", ")), which \(name) lists differently."
+                        "\(sourceURL.lastPathComponent.par1Shown) names \(differing.map { "“\($0.par1Shown)”" }.joined(separator: ", ")), which \(name.par1Shown) lists differently."
                     )
                 }
             }
@@ -112,7 +112,7 @@ public enum Par1Roster {
         case .success(let damaged):
             let note =
                 damaged.setHashVerified
-                ? "\(name) is damaged and no other file of the set is intact, so the file names it lists cannot be trusted. Files are checked, but none will be renamed or rebuilt."
+                ? "\(name.par1Shown) is damaged and no other file of the set is intact, so the file names it lists cannot be trusted. Files are checked, but none will be renamed or rebuilt."
                 : "The PAR file's control hash does not match — the file is damaged."
             return resolved(damaged, from: anchor, trusted: false, notes: [note])
         }

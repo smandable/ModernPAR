@@ -73,3 +73,27 @@ struct Par1FolderNames {
         return [UInt64(UInt32(bitPattern: info.st_dev)), info.st_ino]
     }
 }
+
+extension String {
+    /// The name as a log line shows it. A file name may hold any character but `/` and NUL,
+    /// including line breaks and the controls that reorder text, so control characters,
+    /// line and paragraph separators and bidirectional controls are written as `\u{…}`: a
+    /// name can neither split a log line nor imitate another one.
+    var par1Shown: String {
+        var shown = ""
+        for scalar in unicodeScalars {
+            let value = scalar.value
+            let hidden =
+                scalar.properties.generalCategory == .control
+                || value == 0x2028 || value == 0x2029
+                || (0x202A...0x202E).contains(value) || (0x2066...0x2069).contains(value)
+                || value == 0x200E || value == 0x200F || value == 0x061C
+            if hidden {
+                shown += "\\u{\(String(value, radix: 16, uppercase: true))}"
+            } else {
+                shown.unicodeScalars.append(scalar)
+            }
+        }
+        return shown
+    }
+}

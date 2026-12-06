@@ -162,7 +162,8 @@ public final class Par1Engine: PAR2Engine, Sendable {
                 // rest of the set is still checked.
                 continuation.yield(
                     .logLine(
-                        "\"\(file.name)\" could not be read: \(error.localizedDescription)"))
+                        "\"\(file.name.par1Shown)\" could not be read: \(error.localizedDescription)"
+                    ))
                 outcomes.append(.init(file: file, state: .corrupt))
                 continue
             }
@@ -435,7 +436,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
         if let long = targetNames.first(where: { !planner.fits($0) }) {
             continuation.yield(
                 .logLine(
-                    "\"\(long)\" is longer than a file name on this disk can be, so it cannot be restored here."
+                    "\"\(long.par1Shown)\" is longer than a file name on this disk can be, so it cannot be restored here."
                 ))
             throw EngineError.engine(
                 code: 7, message: "a file name in the set is too long for this disk")
@@ -454,7 +455,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
             } catch {
                 continuation.yield(
                     .logLine(
-                        "Could not read \"\(rename.from)\" to rename it to \"\(rename.file.name)\": \(error.localizedDescription)"
+                        "Could not read \"\(rename.from.par1Shown)\" to rename it to \"\(rename.file.name.par1Shown)\": \(error.localizedDescription)"
                     ))
                 throw EngineError.engine(code: 1, message: "a misnamed file could not be renamed")
             }
@@ -531,7 +532,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
                 guard try !writer.seal(hooks: hooks) else { continue }
                 continuation.yield(
                     .logLine(
-                        "Recovered data for \"\(file.name)\" failed its checksum — the parity volumes do not match these files."
+                        "Recovered data for \"\(file.name.par1Shown)\" failed its checksum — the parity volumes do not match these files."
                     ))
                 throw EngineError.engine(
                     code: 3, message: "the rebuilt data does not match the set's checksums")
@@ -558,12 +559,14 @@ public final class Par1Engine: PAR2Engine, Sendable {
             do {
                 try manager.moveItem(at: backup, to: url)
                 continuation.yield(
-                    .logLine("Put the damaged \"\(url.lastPathComponent)\" back where it was."))
+                    .logLine(
+                        "Put the damaged \"\(url.lastPathComponent.par1Shown)\" back where it was.")
+                )
                 return true
             } catch {
                 continuation.yield(
                     .logLine(
-                        "Could not put the damaged \"\(url.lastPathComponent)\" back: \(error.localizedDescription). It is still \"\(backup.lastPathComponent)\"."
+                        "Could not put the damaged \"\(url.lastPathComponent.par1Shown)\" back: \(error.localizedDescription). It is still \"\(backup.lastPathComponent.par1Shown)\"."
                     ))
                 return false
             }
@@ -577,11 +580,13 @@ public final class Par1Engine: PAR2Engine, Sendable {
             do {
                 try manager.moveItem(at: source, to: target)
                 continuation.yield(
-                    .logLine("Renamed \"\(rename.from)\" to \"\(rename.file.name)\"."))
+                    .logLine(
+                        "Renamed \"\(rename.from.par1Shown)\" to \"\(rename.file.name.par1Shown)\"."
+                    ))
             } catch {
                 continuation.yield(
                     .logLine(
-                        "Could not rename \"\(rename.from)\" to \"\(rename.file.name)\": \(error.localizedDescription)"
+                        "Could not rename \"\(rename.from.par1Shown)\" to \"\(rename.file.name.par1Shown)\": \(error.localizedDescription)"
                     ))
                 if let backup { _ = putBack(backup, to: target) }
                 throw EngineError.engine(code: 1, message: "a misnamed file could not be renamed")
@@ -599,7 +604,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
             } catch {
                 continuation.yield(
                     .logLine(
-                        "Could not put the restored \"\(file.name)\" in place: \(error.localizedDescription)"
+                        "Could not put the restored \"\(file.name.par1Shown)\" in place: \(error.localizedDescription)"
                     ))
                 if let backup, !putBack(backup, to: writer.finalURL) {
                     writer.keep(as: planner.keptName(for: file.name), continuation: continuation)
@@ -607,7 +612,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
                 throw EngineError.engine(
                     code: 3, message: "a restored file could not be put in place")
             }
-            continuation.yield(.logLine("Restored \"\(file.name)\"."))
+            continuation.yield(.logLine("Restored \"\(file.name.par1Shown)\"."))
         }
         for index in badInSet {
             continuation.yield(
@@ -625,13 +630,13 @@ public final class Par1Engine: PAR2Engine, Sendable {
         } catch {
             continuation.yield(
                 .logLine(
-                    "Could not move the damaged \"\(url.lastPathComponent)\" aside: \(error.localizedDescription)"
+                    "Could not move the damaged \"\(url.lastPathComponent.par1Shown)\" aside: \(error.localizedDescription)"
                 ))
             throw EngineError.engine(code: 5, message: "a damaged file could not be moved aside")
         }
         continuation.yield(
             .logLine(
-                "Moved the damaged \"\(url.lastPathComponent)\" aside as \"\(backup.lastPathComponent)\"."
+                "Moved the damaged \"\(url.lastPathComponent.par1Shown)\" aside as \"\(backup.lastPathComponent.par1Shown)\"."
             ))
     }
 
@@ -744,32 +749,33 @@ private struct Par1SetContext {
             // (and a huge-but-fitting value would overflow the Vandermonde exponent).
             // (Phase 8 review)
             guard probe.volumeNumber <= UInt64(Par1RS.maxEntities) else {
-                continuation.yield(.logLine("\(name): invalid volume number — ignored."))
+                continuation.yield(.logLine("\(name.par1Shown): invalid volume number — ignored."))
                 continue
             }
             // The declared data area must fit the file — a lying header would otherwise
             // surface as a mid-repair short read.
             guard probe.controlHashVerified, probe.dataAreaFits else {
-                continuation.yield(.logLine("\(name): damaged parity volume — ignored."))
+                continuation.yield(.logLine("\(name.par1Shown): damaged parity volume — ignored."))
                 continue
             }
             guard probe.dataSize >= largest else {
                 // PxxFileStatus2: a volume whose data area cannot cover the files.
-                continuation.yield(.logLine("\(name): contains no recovery blocks — ignored."))
+                continuation.yield(
+                    .logLine("\(name.par1Shown): contains no recovery blocks — ignored."))
                 continue
             }
             let number = Int(probe.volumeNumber)
             guard seenNumbers.insert(number).inserted else {
                 // PxxFileStatus3: same parity twice helps nobody.
                 continuation.yield(
-                    .logLine("\(name): contains duplicate recovery blocks — ignored."))
+                    .logLine("\(name.par1Shown): contains duplicate recovery blocks — ignored."))
                 continue
             }
             // PxxFileStatus4/5: a PAR1 volume carries exactly one recovery block (its row of
             // the Vandermonde system) covering every in-set file.
             continuation.yield(
                 .logLine(
-                    "\(name): valid parity volume #\(number) — contains 1 recovery block for \(archive.filesInParitySet.count) file(s)."
+                    "\(name.par1Shown): valid parity volume #\(number) — contains 1 recovery block for \(archive.filesInParitySet.count) file(s)."
                 ))
             found.append(
                 Volume(
@@ -788,7 +794,7 @@ private struct Par1SetContext {
             continuation.yield(.docStatusChanged(.notValid))
             continuation.yield(
                 .logLine(
-                    "The PAR file lists “\(clash.name)”, one of the set's own PAR files, as a file to protect — the file is damaged."
+                    "The PAR file lists “\(clash.name.par1Shown)”, one of the set's own PAR files, as a file to protect — the file is damaged."
                 ))
             throw EngineError.launchFailed("PAR1 roster names a PAR file of the set")
         }
@@ -798,7 +804,7 @@ private struct Par1SetContext {
             continuation.yield(.docStatusChanged(.notValid))
             continuation.yield(
                 .logLine(
-                    "The PAR file lists “\(first)” and “\(second)”, which are one file on this disk, so the set cannot be checked here."
+                    "The PAR file lists “\(first.par1Shown)” and “\(second.par1Shown)”, which are one file on this disk, so the set cannot be checked here."
                 ))
             throw EngineError.launchFailed("PAR1 roster names one file twice on this disk")
         }
@@ -944,11 +950,12 @@ private final class Par1RecoveryWriter {
             Par1RecoveryTemps.release(tempURL)
             continuation.yield(
                 .logLine(
-                    "Kept the restored \"\(finalURL.lastPathComponent)\" as \"\(name)\"."))
+                    "Kept the restored \"\(finalURL.lastPathComponent.par1Shown)\" as \"\(name.par1Shown)\"."
+                ))
         } catch {
             continuation.yield(
                 .logLine(
-                    "Kept the restored \"\(finalURL.lastPathComponent)\" as the hidden file \"\(tempURL.lastPathComponent)\"."
+                    "Kept the restored \"\(finalURL.lastPathComponent.par1Shown)\" as the hidden file \"\(tempURL.lastPathComponent.par1Shown)\"."
                 ))
         }
     }
