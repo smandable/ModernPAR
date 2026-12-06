@@ -24,9 +24,10 @@ final class ScratchTrash: @unchecked Sendable {
         ExtractTrash { [self] url in
             let slot = folder.appendingPathComponent(UUID().uuidString, isDirectory: true)
             try FileManager.default.createDirectory(at: slot, withIntermediateDirectories: false)
-            try FileManager.default.moveItem(
-                at: url, to: slot.appendingPathComponent(url.lastPathComponent))
+            let landed = slot.appendingPathComponent(url.lastPathComponent)
+            try FileManager.default.moveItem(at: url, to: landed)
             lock.withLock { names.append(url.lastPathComponent) }
+            return landed
         }
     }
 

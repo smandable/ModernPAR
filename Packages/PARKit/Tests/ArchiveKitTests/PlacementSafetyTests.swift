@@ -186,6 +186,63 @@ struct PlacementSafetyTests {
         #expect(placed(events)?.lastPathComponent == "\(stemOf(fixture)) 2")
     }
 
+    // MARK: - Overwrite, then a move that fails
+
+    /// A Trash that takes the item, then locks the staging folder beside it, so the output
+    /// cannot move in right after the existing item went. `knowsWhere` says whether it tells
+    /// where the item went.
+    private func trashThenBlock(knowsWhere: Bool) -> ExtractTrash {
+        let scratch = trash
+        return ExtractTrash { url in
+            let landed = try scratch.trash(url)
+            let folder = url.deletingLastPathComponent()
+            for name in try FileManager.default.contentsOfDirectory(atPath: folder.path)
+            where name.hasPrefix(ExtractPlacement.stagingPrefix) {
+                chmod(folder.appendingPathComponent(name).path, 0o500)
+            }
+            return knowsWhere ? landed : nil
+        }
+    }
+
+    private func failure(_ events: [EngineEvent]) -> String? {
+        if case .finished(.failure(.engine(_, let message))) = events.last { return message }
+        return nil
+    }
+
+    @Test func anItemReplacedForAnOutputThatCannotMoveInIsPutBack() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let archive = folder.appendingPathComponent("stored.zip")
+        try FileManager.default.copyItem(
+            at: Self.fixtures.appendingPathComponent("zip/stored.zip"), to: archive)
+        let existing = folder.appendingPathComponent("file1.txt")
+        try Data("earlier\n".utf8).write(to: existing)
+
+        let events = try await run(archive, trash: trashThenBlock(knowsWhere: true))
+        let message = try #require(failure(events), "did not fail: \(events.suffix(3))")
+        #expect(message.hasSuffix("The existing file1.txt was put back."))
+        #expect(try String(contentsOf: existing, encoding: .utf8) == "earlier\n")
+        let lines = events.compactMap { if case .logLine(let line) = $0 { line } else { nil } }
+        #expect(!lines.contains { $0.hasPrefix("Replaced existing") })
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
+                == ["file1.txt", "stored.zip"])
+    }
+
+    @Test func anItemThatCannotBePutBackIsSaidToBeInTheTrash() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let archive = folder.appendingPathComponent("stored.zip")
+        try FileManager.default.copyItem(
+            at: Self.fixtures.appendingPathComponent("zip/stored.zip"), to: archive)
+        try Data("earlier\n".utf8).write(to: folder.appendingPathComponent("file1.txt"))
+
+        let events = try await run(archive, trash: trashThenBlock(knowsWhere: false))
+        let message = try #require(failure(events), "did not fail: \(events.suffix(3))")
+        #expect(message.hasSuffix("The existing file1.txt is in the Trash."))
+        #expect(trash.trashedNames == ["file1.txt"])
+    }
+
     // MARK: - Names made only of dots
 
     /// An archive whose name leaves "." or ".." as the output folder's name: the output never

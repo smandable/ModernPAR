@@ -5,20 +5,24 @@ import os
 /// How an extractor moves something to the Trash: an existing output that Overwrite
 /// replaces, and RAR volumes disposed of after a full extraction. The app uses `.system`;
 /// tests pass one that moves into a temporary folder, so a test run never fills the real
-/// Trash.
+/// Trash. The move answers where the item went when it can tell (nil when not), so an item
+/// replaced for an output that then cannot be moved in can be put back.
 public struct ExtractTrash: Sendable {
-    private let move: @Sendable (URL) throws -> Void
+    private let move: @Sendable (URL) throws -> URL?
 
-    public init(_ move: @escaping @Sendable (URL) throws -> Void) {
+    public init(_ move: @escaping @Sendable (URL) throws -> URL?) {
         self.move = move
     }
 
     /// The user's Trash, through `FileManager.trashItem`.
     public static let system = ExtractTrash { url in
-        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        var landed: NSURL?
+        try FileManager.default.trashItem(at: url, resultingItemURL: &landed)
+        return landed as URL?
     }
 
-    func callAsFunction(_ url: URL) throws {
+    @discardableResult
+    func callAsFunction(_ url: URL) throws -> URL? {
         try move(url)
     }
 }
@@ -195,12 +199,13 @@ public enum ExtractPlacement {
         // run ends as if no Cancel had been pressed.
         guard commit() else { return .cancelledBeforePlacing }
 
+        // Where the item Overwrite replaces went, once it is in the Trash.
+        var replaced: (url: URL?, name: String)?
         if replacesExisting {
             // Overwrite means "to the Trash", never "delete": where the Trash refuses the
             // item (a volume without one), it stays and the output is kept beside it.
             do {
-                try trash(target)
-                continuation.yield(.logLine("Replaced existing \(target.lastPathComponent)."))
+                replaced = (try trash(target), target.lastPathComponent)
             } catch {
                 let existing = target.lastPathComponent
                 target = RARVolumes.uniqueDestination(for: target)
@@ -214,8 +219,23 @@ public enum ExtractPlacement {
         do {
             try manager.moveItem(at: source, to: target)
         } catch {
-            return .failed(
-                "Could not move the extracted files into place: \(error.localizedDescription)")
+            var message =
+                "Could not move the extracted files into place: \(error.localizedDescription)"
+            if let replaced {
+                // The output is not coming: the item it was to replace goes back if it can.
+                if let landed = replaced.url, (try? manager.moveItem(at: landed, to: target)) != nil
+                {
+                    message += " The existing \(replaced.name) was put back."
+                } else {
+                    message +=
+                        " The existing \(replaced.name) is in the Trash"
+                        + (replaced.url.map { " (\($0.path))" } ?? "") + "."
+                }
+            }
+            return .failed(message)
+        }
+        if let replaced {
+            continuation.yield(.logLine("Replaced existing \(replaced.name)."))
         }
         return .placed(target)
     }
