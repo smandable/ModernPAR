@@ -121,7 +121,9 @@ public struct SetWindow: View {
 
             if let defect = session.emptyFileDefect, !session.isBusy {
                 Divider()
-                UnreliableChecksumsBanner(defect: defect)
+                UnreliableChecksumsBanner(
+                    defect: defect,
+                    makeNewSet: { openWindow(value: SessionRoute(mode: .createSet)) })
             }
 
             Divider()
@@ -1326,10 +1328,14 @@ struct FolderAccessBanner: View {
 }
 
 /// The in-window explanation for a set carrying the empty-file checksum defect: what is
-/// wrong, that the data is probably fine, and the only way out. No action button — the set
-/// cannot be salvaged, only made again. (`Par2EmptyFileDefect`; ROADMAP Phase 9 follow-up)
+/// wrong, that the data is probably fine, and the only way out, making the set again, with a
+/// button that opens a New PAR2 Set window. The set itself is never repaired.
+/// (`Par2EmptyFileDefect`; ROADMAP Phase 9 follow-up)
 struct UnreliableChecksumsBanner: View {
+    static let makeNewSetTitle = "Make a New Set…"
+
     let defect: Par2EmptyFileDefect
+    let makeNewSet: () -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -1341,20 +1347,18 @@ struct UnreliableChecksumsBanner: View {
                 Text("This recovery set records wrong checksums")
                     .font(.callout.weight(.semibold))
                 Text(defect.explanation)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(defect.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
+            Button(Self.makeNewSetTitle, action: makeNewSet)
+                .help("Open a New PAR2 Set window to protect these files again")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.quaternary.opacity(0.5))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Wrong checksums")
     }
 }
 

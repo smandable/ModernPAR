@@ -299,7 +299,7 @@ public final class OperationSession {
         // After start(), which clears the log: the refusal has to survive into the run the
         // user is watching, not be wiped by the run it downgraded.
         if let refusedRepair {
-            log.append(refusedRepair.explanation)
+            log.append(refusedRepair.logLine)
             log.append("Repair was not started: it would overwrite files that are intact.")
         }
         // Likewise the link note: it says which folder this run checks.
@@ -982,9 +982,9 @@ public final class OperationSession {
                 if let defect = parSet.emptyFileDefect {
                     // Nothing may run against this set: verifying it would call intact files
                     // damaged and repairing would overwrite them. (`Par2EmptyFileDefect`)
+                    // One line: the banner explains, the log records which files.
                     outcome.docStatus = .unreliableChecksums
-                    outcome.logLines.append(defect.explanation)
-                    outcome.logLines.append(defect.detail)
+                    outcome.logLines.append(defect.logLine)
                     return outcome
                 }
             } else {
@@ -1447,6 +1447,31 @@ public final class OperationSession {
                 // chain or retry the UI fires off this event has already re-marked busy.
                 runEnded += 1
             }
+        }
+    }
+}
+
+extension Par2EmptyFileDefect {
+    /// The defect in one log line: what is wrong, which files it touches, and that the set
+    /// is only ever verified. The window's banner carries the explanation.
+    public var logLine: String {
+        let empties = Self.shortList(emptyMemberNames)
+        let shifted = Self.shortList(shiftedMemberNames)
+        let file = emptyMemberNames.count == 1 ? "file" : "files"
+        return
+            "This set records wrong checksums: ModernPAR 1.0.1 or earlier made it with the empty \(file) \(empties), which shifted the checksums of \(shifted). It is only verified, never repaired; the files are most likely intact."
+    }
+
+    /// Up to three quoted names, then how many more.
+    nonisolated static func shortList(_ names: [String]) -> String {
+        let shown = names.prefix(3).map { "“\($0)”" }
+        let more = names.count - shown.count
+        switch (shown.count, more) {
+        case (0, _): return "no files"
+        case (1, 0): return shown[0]
+        case (2, 0): return "\(shown[0]) and \(shown[1])"
+        case (_, 0): return shown.dropLast().joined(separator: ", ") + ", and \(shown[2])"
+        default: return shown.joined(separator: ", ") + ", and \(more) more"
         }
     }
 }

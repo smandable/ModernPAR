@@ -35,3 +35,23 @@ struct LogCountTests {
                 == "0 corrupt packet candidates")
     }
 }
+
+/// The wrong-checksums log line names at most three files, then how many more.
+struct DefectLogLineTests {
+    @Test func longListsAreCut() {
+        #expect(Par2EmptyFileDefect.shortList(["a"]) == "“a”")
+        #expect(Par2EmptyFileDefect.shortList(["a", "b"]) == "“a” and “b”")
+        #expect(Par2EmptyFileDefect.shortList(["a", "b", "c"]) == "“a”, “b”, and “c”")
+        #expect(
+            Par2EmptyFileDefect.shortList(["a", "b", "c", "d", "e"]) == "“a”, “b”, “c”, and 2 more")
+    }
+
+    @Test func theLineSaysTheSetIsNeverRepaired() {
+        let defect = Par2EmptyFileDefect(
+            emptyMemberNames: ["empty.txt"], shiftedMemberNames: ["b.bin"], unwrittenSliceCount: 1)
+        #expect(
+            defect.logLine
+                == "This set records wrong checksums: ModernPAR 1.0.1 or earlier made it with the empty file “empty.txt”, which shifted the checksums of “b.bin”. It is only verified, never repaired; the files are most likely intact."
+        )
+    }
+}
