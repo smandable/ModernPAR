@@ -117,11 +117,11 @@ struct EngineContainmentPatchTests {
 
     /// A set in `<root>/set` over `a.bin` and each of `members` (paths below the set folder),
     /// with an empty `<root>/outside` beside it.
-    private func stage(_ tag: String, members: [String]) throws -> (
+    private func stage(_ tag: String, members: [String], folderName: String = "set") throws -> (
         root: URL, folder: URL, outside: URL, par: URL
     ) {
         let root = try scratch(tag)
-        let folder = root.appendingPathComponent("set")
+        let folder = root.appendingPathComponent(folderName)
         let outside = root.appendingPathComponent("outside")
         try FileManager.default.createDirectory(at: outside, withIntermediateDirectories: true)
         var files: [URL] = []
@@ -140,13 +140,23 @@ struct EngineContainmentPatchTests {
 
     // MARK: - Patch 19: links out of the folder are never followed
 
-    @Test(arguments: [true, false])
-    func aRepairNeverWritesThroughALinkedFolder(absolute: Bool) async throws {
+    /// Every way a folder link can lead out: absolute, relative, back in and out again, and
+    /// out through a link beside the folder.
+    @Test(arguments: ["absolute", "relative", "inAndOut", "besideTheFolder"])
+    func aRepairNeverWritesThroughALinkedFolder(style: String) async throws {
         let staged = try stage("link-folder", members: ["link/x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let linkURL = staged.folder.appendingPathComponent("link")
         try FileManager.default.removeItem(at: linkURL)
-        try link(linkURL, to: absolute ? staged.outside.path : "../outside")
+        try link(staged.root.appendingPathComponent("beside"), to: "outside")
+        let destination =
+            switch style {
+            case "absolute": staged.outside.path
+            case "relative": "../outside"
+            case "inAndOut": staged.folder.path + "/../outside"
+            default: staged.root.path + "/beside"
+            }
+        try link(linkURL, to: destination)
 
         let run = Run()
         let result = await shim(anchor: staged.par, repair: true, run: run)
@@ -177,7 +187,8 @@ struct EngineContainmentPatchTests {
 
     @Test func aLinkOutOfTheFolderAtTheTargetIsNotFollowed() async throws {
         // x.bin is a link to an intact copy outside the set: read through it, the engine would
-        // call the member found and vouch for a file the set's folder doesn't hold.
+        // call the member found and vouch for a file the set's folder doesn't hold. The run is
+        // refused before any target is opened, with the reason (not "missing").
         let staged = try stage("link-target", members: ["x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }
         let x = staged.folder.appendingPathComponent("x.bin")
@@ -188,11 +199,17 @@ struct EngineContainmentPatchTests {
 
         let verifyRun = Run()
         let verified = await shim(anchor: staged.par, repair: false, run: verifyRun)
-        #expect(verified == PAR2SHIM_REPAIR_POSSIBLE)
-        #expect(!verifyRun.lines.contains("Target: \"x.bin\" - found."))
-        #expect(verifyRun.lines.contains { $0.contains("x.bin") && $0.contains("symbolic link") })
+        #expect(verified == PAR2SHIM_LOGIC_ERROR)
+        #expect(!verifyRun.lines.contains { $0.hasPrefix("Target: ") })
+        #expect(
+            verifyRun.lines.contains {
+                $0.contains("\"x.bin\", which cannot be used") && $0.contains("symbolic link")
+            })
 
-        _ = await shim(anchor: staged.par, repair: true, run: Run())
+        let repairRun = Run()
+        #expect(
+            await shim(anchor: staged.par, repair: true, run: repairRun) == PAR2SHIM_LOGIC_ERROR)
+        #expect(try contents(staged.folder).filter { $0.hasSuffix(".1") }.isEmpty)
         #expect(try Data(contentsOf: copy) == original)
         #expect(try contents(staged.outside) == ["x.bin"])
     }
@@ -427,5 +444,141 @@ struct EngineContainmentPatchTests {
         #expect(!run.lines.contains { $0.hasPrefix("Target: ") })
         #expect(try contents(staged.folder) == before)
         #expect(try contents(staged.root) == ["outside", "set"])
+    }
+
+    // MARK: - Patch 19: links the app accepts, the engine follows too
+
+    /// How a member link inside the folder is spelled. Each reaches `data/real.bin` in the set's
+    /// folder; the app accepts all of them (it resolves with realpath).
+    enum InFolderSpelling: String, CaseIterable, Sendable {
+        case outAndBack, otherCase, throughAlias, otherNormalization
+        case throughSubfolderAlias, throughOutsideLinkToTheFile
+
+        var folderName: String { self == .otherNormalization ? "caf\u{E9}" : "set" }
+
+        func destination(root: URL) -> String {
+            switch self {
+            case .outAndBack: return "../set/data/real.bin"
+            case .otherCase: return root.path + "/SET/data/real.bin"
+            case .throughAlias: return root.path + "/alias/data/real.bin"
+            case .otherNormalization: return root.path + "/cafe\u{301}/data/real.bin"
+            case .throughSubfolderAlias: return root.path + "/data-alias/real.bin"
+            case .throughOutsideLinkToTheFile: return root.path + "/file-alias"
+            }
+        }
+    }
+
+    private func runThroughApp(_ par: URL, folder: URL, repair: Bool) async throws -> [EngineEvent]
+    {
+        let route = SessionRoute(
+            mode: .verifyRepair, folderBookmark: try? ScopedAccess.bookmark(for: folder),
+            anchorBookmark: try ScopedAccess.bookmark(for: par), autoRepair: repair)
+        var events: [EngineEvent] = []
+        for await event in EmbeddedEngine(repairsAutomatically: repair).run(route) {
+            events.append(event)
+        }
+        return events
+    }
+
+    @Test(arguments: InFolderSpelling.allCases)
+    func aMemberLinkedInsideTheFolderAnyWayTheAppAcceptsVerifiesAndRepairs(
+        spelling: InFolderSpelling
+    ) async throws {
+        let staged = try stage(
+            "spelled-\(spelling.rawValue)", members: ["x.bin"], folderName: spelling.folderName)
+        defer { try? FileManager.default.removeItem(at: staged.root) }
+        // Links beside the set's folder, outside it, pointing back in.
+        try link(staged.root.appendingPathComponent("alias"), to: spelling.folderName)
+        try link(
+            staged.root.appendingPathComponent("data-alias"), to: spelling.folderName + "/data")
+        try link(
+            staged.root.appendingPathComponent("file-alias"),
+            to: spelling.folderName + "/data/real.bin")
+        let x = staged.folder.appendingPathComponent("x.bin")
+        let real = staged.folder.appendingPathComponent("data/real.bin")
+        try FileManager.default.createDirectory(
+            at: real.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let original = try Data(contentsOf: x)
+        try FileManager.default.moveItem(at: x, to: real)
+        try link(x, to: spelling.destination(root: staged.root))
+
+        let verified = try await runThroughApp(staged.par, folder: staged.folder, repair: false)
+        guard case .finished(.success(let summary))? = verified.last else {
+            Issue.record("verify: \(String(describing: verified.last))")
+            return
+        }
+        #expect(summary.stillMissing == 0)
+        #expect(
+            verified.contains {
+                if case .docStatusChanged(.allFilesOK) = $0 { true } else { false }
+            })
+
+        _ = try damage(real)
+        let repaired = try await runThroughApp(staged.par, folder: staged.folder, repair: true)
+        guard case .finished(.success)? = repaired.last else {
+            Issue.record("repair: \(String(describing: repaired.last))")
+            return
+        }
+        #expect(!isLink(x))
+        #expect(try Data(contentsOf: x) == original)
+    }
+
+    // MARK: - Patch 19: a refusal comes before anything is moved
+
+    @Test func aTargetTheEngineRefusesStopsTheRunBeforeAnythingIsMoved() async throws {
+        // y.bin is damaged (a repair would move it aside first); x.bin is a link to nothing.
+        // The refusal is known before the run starts, so nothing is moved or created.
+        let staged = try stage("refuse-first", members: ["x.bin", "y.bin"])
+        defer { try? FileManager.default.removeItem(at: staged.root) }
+        let x = staged.folder.appendingPathComponent("x.bin")
+        try FileManager.default.removeItem(at: x)
+        try link(x, to: "data/nothing.bin")
+        _ = try damage(staged.folder.appendingPathComponent("y.bin"))
+        let before = try contents(staged.folder)
+
+        let run = Run()
+        #expect(await shim(anchor: staged.par, repair: true, run: run) == PAR2SHIM_LOGIC_ERROR)
+        #expect(
+            run.lines.contains {
+                $0.contains("\"x.bin\", which cannot be used") && $0.contains("does not exist")
+            })
+        #expect(try contents(staged.folder) == before)
+    }
+
+    @Test func aCreateThatFailsAfterFilesWereMovedLeavesNoEmptyFiles() async throws {
+        // Five missing members; after the checks, `sub` (where one of them goes) becomes a link
+        // out of the folder, so creating that one is refused. The empty files made for the
+        // members created before it are removed, not left standing in for them.
+        let root = try scratch("placeholders")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("set")
+        let outside = root.appendingPathComponent("outside")
+        let sub = folder.appendingPathComponent("sub")
+        for dir in [sub, outside] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        // Fixed contents, so the engine's order of the members is the same on every run.
+        let names = ["a.bin", "m1.bin", "m2.bin", "m3.bin", "m4.bin", "sub/x.bin"]
+        var files: [URL] = []
+        for (index, name) in names.enumerated() {
+            let url = folder.appendingPathComponent(name)
+            try Data(repeating: UInt8(index + 1), count: 8192).write(to: url)
+            files.append(url)
+        }
+        let par = folder.appendingPathComponent("set.par2")
+        try Par2Create.createSet(
+            parFile: par, files: files, blockSize: 4096, recoveryBlockCount: 20)
+        for name in names.dropFirst() {
+            try FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+        let run = Run(onLine: { line in
+            guard Self.isLastLineBeforeRepair(line) else { return }
+            try? FileManager.default.removeItem(at: sub)
+            try? FileManager.default.createSymbolicLink(at: sub, withDestinationURL: outside)
+        })
+
+        #expect(await shim(anchor: par, repair: true, run: run) != PAR2SHIM_SUCCESS)
+        #expect(try contents(outside).isEmpty)
+        #expect(try contents(folder).filter { !$0.hasPrefix("set.") } == ["a.bin", "sub"])
     }
 }

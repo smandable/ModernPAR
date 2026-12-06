@@ -209,10 +209,26 @@ applied to 1.5.0 without conflicts.
    opens, creates, moves aside, moves into place or deletes is reached from that descriptor
    one component at a time (fstatat AT_SYMLINK_NOFOLLOW, then openat O_SEARCH|O_NOFOLLOW). A
    symbolic link on the way is read and its destination walked in its place from the current
-   folder: ".." never climbs above the set's folder, an absolute destination counts only under
-   the folder's resolved path (F_GETPATH) or the path the engine was given for it, at most 32
-   links per name, and anything that leads out refuses that file with a message naming the
-   reason and errno. A link at the file's own name is followed the same way for reads; Create
+   folder, at most 32 links per name. A destination that is absolute, or that climbs above the
+   set's folder with "..", is followed only back into the folder: its leading parts are opened
+   by path (read-only, O_SEARCH; the kernel follows links outside the folder), and the first
+   that is the set's folder or a folder below it — decided by device and inode against the
+   root descriptor, climbing ".." from the folder reached, never by spelling — is where the
+   walk goes on; a destination that is itself a link outside the folder is followed the same
+   way. So a link that leaves and comes back (`../set/data/a.bin`), or is spelled with another
+   case or Unicode form, or goes through another alias of the folder or of a folder in it,
+   works as the app's realpath check expects, and anything that leads out refuses the file
+   with a message naming the reason and errno. A link to a file that does not exist is refused
+   too (a repair could not create the file at its name). The walk holds at most 8 folder
+   descriptors per path besides the root and reopens released levels by name (O_NOFOLLOW)
+   from the nearest held one, so a deep tree on several file threads cannot run the process
+   out of descriptors. A refusal is never "missing": ContainedTargets, run right after
+   PlainTargetNames (20), resolves every target once before anything is opened for writing,
+   moved or created and refuses the run with the file's name and the reason; a refusal that
+   only appears later (the folder changed during the run) fails VerifySourceFiles instead of
+   reporting the member missing. An answer a plain path lookup would also give (ENOENT,
+   EACCES, EPERM, ENOTDIR) is not a refusal and prints nothing, as upstream. A link at the
+   file's own name is followed the same way for reads; Create
    (O_CREAT|O_EXCL|O_NOFOLLOW, missing folders made with mkdirat), Rename and Delete act on
    the entry itself, as before. Moving a damaged file aside probes "name.N" without following
    links and uses renameatx_np(RENAME_EXCL), so it never replaces an entry; a file opened this
@@ -223,8 +239,11 @@ applied to 1.5.0 without conflicts.
    out of the folder — let a repair write, rename or delete outside it. Links that stay inside
    the folder verify and repair exactly as before. Not covered: CreateSourceFileList's size
    probe for the progress total (a stat by path, nothing is read). Par2Shim.cpp also ends an
-   explicit base path with '/', as the CLI does for -B. Regression tests:
-   EngineContainmentPatchTests (links in and out of the folder, swaps at each step).
+   explicit base path with '/', as the CLI does for -B. When CreateTargetFiles fails after
+   RenameTargetFiles, Process now removes the empty files it created so far
+   (DeleteIncompleteTargetFiles deletes only files this run created) instead of leaving them
+   standing in for the members. Regression tests: EngineContainmentPatchTests (links in and
+   out of the folder in every spelling, swaps at each step, refusals before anything moves).
 20. src/par2repairer.{h,cpp} PlainTargetNames, called from VetTargetFiles — every target must
    be a plain path below basepath: a target whose name (after the par2-to-local translation) is
    empty or has an empty, "." or ".." component refuses the run (eLogicError, "The recovery

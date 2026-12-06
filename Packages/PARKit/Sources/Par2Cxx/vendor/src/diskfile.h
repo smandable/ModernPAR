@@ -109,6 +109,15 @@ public:
     containfd = rootfd;
     containreal = rootreal;
   }
+#ifndef _WIN32
+  // MODERNPAR PATCH (see VENDORED.txt): false (with the reason) when the contained walk refuses
+  // `path` for a read; true when it is there or simply absent.
+  bool CheckContained(const std::string &path, std::string &reason);
+#endif
+  // MODERNPAR PATCH (see VENDORED.txt): the last Open failed because the contained walk refused
+  // the file (its reason in Refusal()), not because it is not there.
+  bool OpenRefused(void) const { return openrefused; }
+  const std::string &Refusal(void) const { return refusal; }
 
 public:
   static std::string GetCanonicalPathname(std::string filename);
@@ -144,6 +153,9 @@ protected:
   std::string containroot;
   int containfd = -1;
   std::string containreal;
+  std::string refusal;       // why the last contained walk refused, empty if it did not
+  bool quietrefusal = false; // keep the refusal off serr (the caller reports it)
+  bool openrefused = false;
 #ifndef _WIN32
   int ResolveContained(const std::string &path, bool followfinal, bool create, std::string &leaf);
 #endif

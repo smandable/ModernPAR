@@ -248,7 +248,12 @@ Result Par2Repairer::Process(
         // Work out which files are being repaired, create them, and allocate
         // target DataBlocks to them, and remember them for later verification.
         if (!CreateTargetFiles())
+        {
+          // MODERNPAR PATCH (see VENDORED.txt): remove the empty files this run created so
+          // far, so none is left looking like the member it stands for.
+          DeleteIncompleteTargetFiles();
           return eFileIOError;
+        }
 
         if (nthreads != 0)
           rs.setNumThreads(nthreads);
@@ -1072,7 +1077,7 @@ bool Par2Repairer::VetTargetFiles(void)
 #endif
 
   if (modernpar_target_vet == 0)
-    return PlainTargetNames();
+    return PlainTargetNames() && ContainedTargets();
 
   std::vector<std::string> targets;
   for (std::vector<Par2RepairerSourceFile*>::const_iterator sf = sourcefiles.begin(); sf != sourcefiles.end(); ++sf)
@@ -1085,10 +1090,38 @@ bool Par2Repairer::VetTargetFiles(void)
     paths.push_back(t->c_str());
 
   if (0 == modernpar_target_vet(modernpar_target_vet_context, basepath.c_str(), paths.empty() ? 0 : &paths[0], paths.size()))
-    return PlainTargetNames();
+    return PlainTargetNames() && ContainedTargets();
 
   serr << "The set's target files were refused." << std::endl;
   return false;
+}
+
+// MODERNPAR PATCH (see VENDORED.txt): every target resolved once, beneath the set's folder,
+// before anything is opened for writing, moved or created: a target the contained walk
+// refuses (as opposed to one that is simply not there) refuses the run here, with its reason,
+// instead of reading as missing and failing after damaged files were moved aside.
+bool Par2Repairer::ContainedTargets(void)
+{
+#ifndef _WIN32
+  if (containfd < 0)
+    return true;
+  for (std::vector<Par2RepairerSourceFile*>::const_iterator sf = sourcefiles.begin(); sf != sourcefiles.end(); ++sf)
+  {
+    if (*sf == 0)
+      continue;
+    const std::string target = (*sf)->TargetFileName();
+    DiskFile probe(sout, serr, output_lock);
+    Contain(&probe);
+    std::string reason;
+    if (!probe.CheckContained(target, reason))
+    {
+      const std::string name = target.compare(0, basepath.size(), basepath) == 0 ? target.substr(basepath.size()) : target;
+      serr << "The recovery files name a file \"" << DescriptionPacket::PrintableName(name) << "\", which cannot be used: " << reason << "." << std::endl;
+      return false;
+    }
+  }
+#endif
+  return true;
 }
 
 // MODERNPAR PATCH (see VENDORED.txt): run after the embedding app's vet (so its own reason
@@ -1476,6 +1509,13 @@ bool Par2Repairer::VerifySourceFiles(const std::string& basepath, std::vector<st
 
         // We have finished with the file for now
         diskfile->Close();
+      }
+      else if (diskfile->OpenRefused())
+      {
+        // MODERNPAR PATCH (see VENDORED.txt): the contained walk refused it (and said why on
+        // serr). Not "missing": the run ends here, before anything is moved or created.
+        delete diskfile;
+        finalresult.store(false, std::memory_order_relaxed);
       }
       else
       {
