@@ -2,10 +2,10 @@ import Accessibility
 import ModernPARCore
 import SwiftUI
 
-/// Bottom status line — green on an OK end-state, otherwise primary — plus the progress indicator
-/// and Cancel button (Cmd-.). Reproduces the original's status area. (ARCHITECTURE.md §7.2)
+/// Bottom status line — a green check mark beside it on an OK end-state — plus the progress
+/// indicator and Cancel button (Cmd-.). Reproduces the original's status area.
+/// (ARCHITECTURE.md §7.2)
 public struct StatusBar: View {
-    @Environment(\.accessibilityDifferentiateWithoutColor) private var differentiateWithoutColor
     let docStatus: DocStatus
     let progress: Double
     let isBusy: Bool
@@ -47,16 +47,17 @@ public struct StatusBar: View {
 
     public var body: some View {
         HStack(spacing: 10) {
-            // Green is the only sign of success besides the wording; with Differentiate
-            // Without Color on, a check mark says it too.
-            if differentiateWithoutColor, docStatus.isGreenEndState {
-                Image(systemName: "checkmark.circle")
+            // Success shows as a check mark beside the text, which stays in the primary colour:
+            // green callout text on the light bar is too faint to read, and a shape does not
+            // rest on colour alone. Hidden from VoiceOver, which hears "Succeeded." instead.
+            if docStatus.isGreenEndState {
+                Image(systemName: "checkmark.circle.fill")
                     .foregroundStyle(.green)
                     .accessibilityHidden(true)
             }
             Text(statusLine)
                 .font(.callout)
-                .foregroundStyle(docStatus.isGreenEndState ? Color.green : Color.primary)
+                .foregroundStyle(Color.primary)
                 .lineLimit(2)
                 .help(statusLine)
                 .accessibilityLabel("Status")
@@ -192,8 +193,8 @@ extension DocStatus {
         }
     }
 
-    /// The status line as VoiceOver says it: the line itself, led by the outcome its colour
-    /// shows on screen, so success and failure never rest on colour alone.
+    /// The status line as VoiceOver says it: the line itself, led by the outcome the screen
+    /// shows with a check mark or in the wording, so success and failure are said in words.
     var spokenLabel: String {
         if isGreenEndState { return "Succeeded. " + label }
         if isFailureEndState { return "Failed. " + label }
