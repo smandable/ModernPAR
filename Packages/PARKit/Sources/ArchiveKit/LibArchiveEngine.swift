@@ -530,6 +530,12 @@ enum LibArchiveEngine {
         // An entry not written is passed over. In a solid 7z its data still has to be
         // decoded to reach the next entry; libarchive would do that inside the next read,
         // where Cancel cannot interrupt it, so 7z drains it here block by block instead.
+        // A non-solid 7z is no cheaper: libarchive 3.7.4 jumps over a folder without
+        // decoding it only while nothing has been read yet (its list-mode shortcut in
+        // skip_stream); once one entry has been extracted, archive_read_data_skip decodes
+        // every skipped byte too (measured: 0.10 s for 256 MiB of zeros after one read,
+        // 0.000 s before any). Draining costs the same CPU, writes nothing, and can be
+        // cancelled between blocks.
         func passOver() -> LoopResult? {
             format == .sevenZip ? drain(a, token: token, format: format) : nil
         }
