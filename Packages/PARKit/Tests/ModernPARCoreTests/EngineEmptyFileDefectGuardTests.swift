@@ -43,7 +43,7 @@ struct EngineEmptyFileDefectGuardTests {
         try FileManager.default.contentsOfDirectory(atPath: dir.path).sorted()
     }
 
-    @Test func aRepairRouteIsRunAsAVerify() async throws {
+    @Test func aRepairRouteEndsAsTheSetDoesAtOpen() async throws {
         let dir = try stage(try affectedFiles())
         defer { try? FileManager.default.removeItem(at: dir) }
         let before = try dataFiles(in: dir)
@@ -65,7 +65,39 @@ struct EngineEmptyFileDefectGuardTests {
             events.contains {
                 if case .logLine(let line) = $0 { line == explanation } else { false }
             })
-        // It still verified: the verdict on the shifted checksums is shown, as for a verify.
+        #expect(
+            events.contains {
+                if case .emptyFileDefectFound(let found) = $0 {
+                    found.explanation == explanation
+                } else {
+                    false
+                }
+            })
+        // The engine never ran: no verdict on the shifted checksums, which would call intact
+        // files damaged. The run ends with the status a window gives this set at open.
+        let statuses = events.compactMap {
+            if case .docStatusChanged(let status) = $0 { status } else { nil }
+        }
+        #expect(statuses.last == .unreliableChecksums)
+        #expect(!statuses.contains(.repairNeeded))
+        #expect(!statuses.contains(.checking))
+    }
+
+    @Test func aVerifyRouteStillVerifiesAndReportsTheDefect() async throws {
+        let dir = try stage(try affectedFiles())
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let anchor = dir.appendingPathComponent("data.par2")
+
+        let route = SessionRoute(
+            mode: .verifyRepair, anchorBookmark: try ScopedAccess.bookmark(for: anchor),
+            autoRepair: false)
+        var events: [EngineEvent] = []
+        for await event in EmbeddedEngine().run(route) { events.append(event) }
+
+        #expect(
+            events.contains {
+                if case .emptyFileDefectFound = $0 { true } else { false }
+            })
         #expect(
             events.contains {
                 if case .docStatusChanged(.repairNeeded) = $0 { true } else { false }
@@ -98,5 +130,10 @@ struct EngineEmptyFileDefectGuardTests {
 
         #expect(try dataFiles(in: dir) == before)
         #expect(!(try names(in: dir)).contains { $0.hasSuffix(".1") })
+        // And the window now shows what it shows for a set found defective at open: the
+        // banner (keyed on the defect), no Repair, and the same status.
+        #expect(session.emptyFileDefect != nil)
+        #expect(session.docStatus == .unreliableChecksums)
+        #expect(session.lastError == nil)
     }
 }

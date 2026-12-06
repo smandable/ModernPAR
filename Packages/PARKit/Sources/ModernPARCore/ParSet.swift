@@ -63,4 +63,14 @@ public struct ParSet: Identifiable, Sendable {
         self.baseName = baseName
         self.emptyFileDefect = emptyFileDefect
     }
+
+    /// This set, flagged with a defect found after it was read.
+    public func with(emptyFileDefect defect: Par2EmptyFileDefect) -> ParSet {
+        ParSet(
+            id: id, kind: kind, sliceSizeBytes: sliceSizeBytes,
+            sourceBlockCount: sourceBlockCount, recoveryBlocksAvailable: recoveryBlocksAvailable,
+            files: files, parFiles: parFiles, setIdentifier: setIdentifier,
+            setIdentifierVerified: setIdentifierVerified, baseName: baseName,
+            emptyFileDefect: defect)
+    }
 }

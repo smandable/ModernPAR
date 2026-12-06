@@ -19,6 +19,10 @@ public enum EngineEvent: Sendable {
     /// Extraction placed its output at this URL — feeds the session's `placedURL`, which powers
     /// the completion notification's "Show in Finder". (ROADMAP Phase 4)
     case extractionPlaced(URL)
+    /// The set as the engine read it for this run carries the empty-file checksum defect,
+    /// though it may not have when the window opened: the window then treats the set as it
+    /// does a set found defective at open (banner, no Repair).
+    case emptyFileDefectFound(Par2EmptyFileDefect)
     case finished(Result<OperationSummary, EngineError>)
 }
 

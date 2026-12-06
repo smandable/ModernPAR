@@ -99,7 +99,11 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
             continuation.yield(.finished(.failure(.launchFailed(rejection))))
             return
         }
-        let repairs = EngineRunSupport.repairs(repairs, roster: roster, continuation: continuation)
+        if EngineRunSupport.stopsForDefect(
+            repairing: repairs, roster: roster, continuation: continuation)
+        {
+            return
+        }
         continuation.yield(.docStatusChanged(.checking))
         EngineRunSupport.noteThreadLimit(
             threads, run: repairs ? .verifyAndRepair : .verify, continuation: continuation)

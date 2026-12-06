@@ -1152,6 +1152,8 @@ public final class OperationSession {
                 docStatus = status
             case .extractionPlaced(let url):
                 placedURL = url
+            case .emptyFileDefectFound(let defect):
+                if parSet?.kind == .par2 { parSet = parSet?.with(emptyFileDefect: defect) }
             case .finished(let result):
                 progress = 1
                 if case .failure(let error) = result {
