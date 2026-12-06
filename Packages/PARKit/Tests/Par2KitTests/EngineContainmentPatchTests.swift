@@ -309,6 +309,36 @@ struct EngineContainmentPatchTests {
         #expect(run.text.contains("All files are correct"))
     }
 
+    @Test func aLinkBackInThroughAFolderThatCannotBeOpenedSaysSo() async throws {
+        // x.bin links through `locked`, outside the set's folder and unreadable, to a link back
+        // into the set. The walk cannot tell whether it comes back in, and says why, rather
+        // than that it leads out.
+        guard getuid() != 0 else { return }  // root reads any folder
+        let staged = try stage("locked-hop", members: ["x.bin"])
+        let locked = staged.outside.appendingPathComponent("locked")
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: locked.path)
+            try? FileManager.default.removeItem(at: staged.root)
+        }
+        let data = staged.folder.appendingPathComponent("data")
+        try FileManager.default.createDirectory(at: data, withIntermediateDirectories: true)
+        let x = staged.folder.appendingPathComponent("x.bin")
+        try FileManager.default.moveItem(at: x, to: data.appendingPathComponent("real.bin"))
+        try FileManager.default.createDirectory(at: locked, withIntermediateDirectories: true)
+        try link(locked.appendingPathComponent("back"), to: staged.folder.path)
+        try link(x, to: locked.appendingPathComponent("back/data/real.bin").path)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: locked.path)
+
+        let run = Run()
+        let result = await shim(anchor: staged.par, repair: false, run: run)
+        #expect(result == PAR2SHIM_LOGIC_ERROR)
+        let reason = "a folder on the way could not be opened (Permission denied)"
+        #expect(
+            run.lines.contains { $0.contains("\"x.bin\", which cannot be used: \(reason)") },
+            "\(run.lines)")
+    }
+
     @Test func runningOutOfDescriptorsRefusesTheRunWithTheReason() throws {
         // Allowed 9 open files, the engine can read the recovery files but not walk down to the
         // member: it says why and stops before anything is moved, never calling it missing.

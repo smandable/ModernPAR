@@ -620,6 +620,9 @@ int DiskFile::ResolveContained(const std::string &path, bool followfinal, bool c
   // goes on, with the rest of the destination. 0 when it entered, else a refusal.
   std::function<int(std::string)> enter = [&](std::string destination) -> int
   {
+    // Why a folder on the way could not be opened, if one could not: then the destination may
+    // well come back in through it, and "leads out" would not be the reason.
+    int blocked = 0;
     for (;;)
     {
       std::deque<std::string> parts;
@@ -634,7 +637,11 @@ int DiskFile::ResolveContained(const std::string &path, bool followfinal, bool c
         prefix += "/" + clean[i];
         int fd = open(prefix.c_str(), O_SEARCH | O_DIRECTORY | O_CLOEXEC);
         if (fd < 0)
+        {
+          if (errno != ENOENT && errno != ENOTDIR)
+            blocked = errno;
           continue;
+        }
         // The folder itself, or one below it: climb with ".." looking for the root. Each level
         // climbed past is named as it is in its parent (its F_GETPATH leaf, checked there by
         // identity) and closed, to be reopened by name like any other level; only the folder
@@ -646,7 +653,10 @@ int DiskFile::ResolveContained(const std::string &path, bool followfinal, bool c
         {
           struct stat st;
           if (fstat(current, &st) != 0)
+          {
+            blocked = errno;
             break;
+          }
           if (isroot(st))
           {
             inside = true;
@@ -654,7 +664,10 @@ int DiskFile::ResolveContained(const std::string &path, bool followfinal, bool c
           }
           int parent = openat(current, "..", O_SEARCH | O_DIRECTORY | O_CLOEXEC);
           if (parent < 0)
+          {
+            blocked = errno;
             break;
+          }
           struct stat pst;
           if (fstat(parent, &pst) != 0 || (pst.st_dev == st.st_dev && pst.st_ino == st.st_ino))
           {
@@ -715,6 +728,8 @@ int DiskFile::ResolveContained(const std::string &path, bool followfinal, bool c
         destination = next;
         continue;
       }
+      if (blocked != 0)
+        return refuse("a folder on the way could not be opened", blocked);
       return refuse("a symbolic link on the way leads out of the set's folder", 0);
     }
   };
