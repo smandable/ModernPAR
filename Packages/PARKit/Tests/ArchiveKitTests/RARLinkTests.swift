@@ -5,8 +5,9 @@ import Testing
 @testable import ArchiveKit
 
 /// RAR symlink entries that cannot take their own name. A later link whose name an earlier
-/// entry uses is kept beside it under a number; a link whose name a folder holds cannot be
-/// made at all, and reads as skipped (the run partial, the volumes kept), never as extracted.
+/// entry uses is kept beside it under a number; a link whose name leads to no place of its own
+/// is not made at all, and reads as skipped (the run partial, the volumes kept), never as
+/// extracted. Nothing is ever written through a link.
 struct RARLinkTests {
 
     static let fixtures = URL(fileURLWithPath: #filePath)
@@ -75,7 +76,14 @@ struct RARLinkTests {
             return
         }
         #expect(!summary.payloadFullyDelivered)
-        #expect(rowStatuses(events) == [.ok, .notInSet, .notInSet, .notInSet, .ok])
+        // "." and "d/.." name no place of their own; "d/." is the folder "d", so that link is
+        // saved beside it.
+        #expect(rowStatuses(events) == [.ok, .notInSet, .notInSet, .ok, .ok])
+        #expect(
+            linkTarget(folder.appendingPathComponent("dot-links/d 2")) == "target.txt")
+        let lines = events.compactMap { if case .logLine(let line) = $0 { line } else { nil } }
+        #expect(
+            lines.contains("Skipped \"d/..\" (its name leads to no place inside the destination)."))
         // A partial run keeps the archive, even with permanent deletion chosen.
         #expect(
             FileManager.default.fileExists(
@@ -83,5 +91,25 @@ struct RARLinkTests {
         let out = folder.appendingPathComponent("dot-links")
         #expect(
             FileManager.default.fileExists(atPath: out.appendingPathComponent("after.txt").path))
+    }
+
+    /// An entry beneath a link's name goes to a folder of its own beside the link, never
+    /// through it (the link here points back at the destination).
+    @Test func nothingIsWrittenThroughALink() async throws {
+        let (events, folder) = try await extract("link-paths.rar")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        guard case .finished(.success(let summary)) = events.last else {
+            Issue.record("did not succeed: \(events.suffix(3))")
+            return
+        }
+        #expect(summary.payloadFullyDelivered)
+        let out = folder.appendingPathComponent("link-paths")
+        #expect(linkTarget(out.appendingPathComponent("lnk")) == ".")
+        #expect(
+            try String(contentsOf: out.appendingPathComponent("lnk 2/f.txt"), encoding: .utf8)
+                == "f\n")
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: out.path).sorted()
+                == ["after.txt", "lnk", "lnk 2"])
     }
 }

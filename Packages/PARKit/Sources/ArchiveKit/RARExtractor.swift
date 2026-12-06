@@ -162,8 +162,9 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
 
         // Where each entry lands in staging: names the Mac's disk treats as one (letter case,
         // Unicode form, a folder where a file is) must not land on each other, because the
-        // engine replaces whatever is in the way. Moved entries go through the same redirect
-        // as decoded legacy names.
+        // engine replaces whatever is in the way. Every entry is written to its planned place
+        // (decoded legacy names included); one with no place is withheld, never left to the
+        // engine.
         let outputPlan = RAROutputPlan.plan(
             entries.enumerated().map { index, entry in
                 RAROutputPlan.Entry(
@@ -171,7 +172,16 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                         ?? RAROutputPlan.enginePath(for: entry.name),
                     isDirectory: entry.isDirectory)
             })
-        let redirects = decodePlan.relativePaths.merging(outputPlan.paths) { _, moved in moved }
+        var withheld: [Int: String] = [:]
+        var placeless: Set<Int> = []
+        for (index, entry) in entries.enumerated() where outputPlan.paths[index] == nil {
+            // A folder entry with no place of its own is the destination itself.
+            if entry.isDirectory {
+                placeless.insert(index)
+            } else {
+                withheld[index] = "its name leads to no place inside the destination"
+            }
+        }
 
         // Rows and outcome bookkeeping key on the archive-order entry index (the shim's
         // entry_index): legacy mangled names collide or come out empty, so names cannot
@@ -222,11 +232,12 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
             continuation: continuation, idsByName: [:], legacyEncryptedNames: [],
             totalBytes: totalBytes, broker: broker, token: token,
             rowsByIndex: rowsByIndex, legacyEncryptedIndices: legacyEncryptedIndices,
-            // Redirects become absolute now that the staging folder exists.
-            overridePathsByIndex: redirects.mapValues {
+            // Planned places become absolute now that the staging folder exists.
+            overridePathsByIndex: outputPlan.paths.mapValues {
                 staging.appendingPathComponent($0).path
             },
-            notesByIndex: outputPlan.notes)
+            notesByIndex: outputPlan.notes,
+            withheldReasons: withheld, placelessFolders: placeless)
         let result = extractArchive(
             at: firstVolume, into: staging, keepBroken: keepBroken, bridge: bridge)
         bridge.endOpenEntries(
@@ -490,10 +501,11 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 .fileDone(String(cString: name), code: code, index: Int(index))
         }
         callbacks.destination_override = { context, index, _, buf, size in
-            guard let context else { return 0 }
+            // An entry without a planned place is withheld: never the engine's own path.
+            guard let context else { return -1 }
             let bridge = Unmanaged<ExtractBridge>.fromOpaque(context).takeUnretainedValue()
-            return RARExtractor.fill(
-                buffer: buf, size: size, with: bridge.overridePath(forEntry: Int(index)))
+            guard let path = bridge.overridePath(forEntry: Int(index)) else { return -1 }
+            return RARExtractor.fill(buffer: buf, size: size, with: path)
         }
         callbacks.bytes_extracted = { context, bytes in
             guard let context else { return }

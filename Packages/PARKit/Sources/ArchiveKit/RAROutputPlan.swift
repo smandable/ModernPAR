@@ -11,21 +11,24 @@ import Foundation
 /// taken is saved as "name 2" (the first number no entry of the archive uses, so a real entry
 /// never loses its own name to a renamed twin); a folder whose name a file already has is
 /// renamed the same way and takes everything in it along. UnRAR hands the names over byte for
-/// byte, so both Unicode forms arrive and both can be kept. Moved entries are written through
-/// the shim's per-entry redirect (`destination_override`).
+/// byte, so both Unicode forms arrive and both can be kept.
+///
+/// Every entry is written through the shim's per-entry redirect (`destination_override`) to
+/// the place planned for it, so UnRAR never picks a path of its own: an entry the plan has no
+/// place for is withheld and counted as not delivered, never left to land where it likes.
 enum RAROutputPlan {
 
     struct Plan {
-        /// Entry index (archive order) → the staging-relative path it is written to instead of
-        /// its own. Only entries that move are listed.
+        /// Entry index (archive order) → the staging-relative path it is written to. An entry
+        /// missing here has no place and must be withheld.
         var paths: [Int: String] = [:]
         /// Entry index → log lines about the renames that entry is the first to need.
         var notes: [Int: [String]] = [:]
     }
 
     struct Entry {
-        /// The staging-relative path the entry would be written to; nil when it would not be
-        /// written under a name of its own (left to the engine).
+        /// The staging-relative path the entry names; nil when it names no place inside the
+        /// destination (it is then withheld).
         var path: String?
         var isDirectory: Bool
     }
@@ -84,9 +87,10 @@ enum RAROutputPlan {
         }
 
         for (index, entry) in entries.enumerated() {
+            // Read the way the disk reads it; a path that still climbs out has no place.
             guard let path = entry.path else { continue }
-            let components = path.split(separator: "/")
-            guard let last = components.last else { continue }
+            let components = path.split(separator: "/").filter { $0 != "." }
+            guard let last = components.last, !components.contains("..") else { continue }
             let output: String
             if entry.isDirectory {
                 output = folder(components[...], index: index)
@@ -100,18 +104,18 @@ enum RAROutputPlan {
                 kinds[diskKey(candidate)] = .file
                 output = candidate
             }
-            // Byte for byte: Swift's == calls the two Unicode forms equal.
-            if !output.utf8.elementsEqual(path.utf8) { plan.paths[index] = output }
+            plan.paths[index] = output
         }
         return plan
     }
 
-    /// The staging-relative path UnRAR writes an entry name to on its own: its `ConvertPath`
-    /// (pathfn.cpp) as built for the Mac, where only `/` divides a path and there are no
-    /// drive letters. Only what follows the last `/../` is kept, then any leading `//server/
-    /// share/`, `./`, `../` and slashes go. nil when nothing is left, or when what is left
-    /// still has a `.` or `..` part (a bare `..`): such an entry is left to the engine, so a
-    /// redirect never holds one.
+    /// The staging-relative path an entry name stands for: UnRAR's `ConvertPath` (pathfn.cpp)
+    /// as built for the Mac, where only `/` divides a path and there are no drive letters,
+    /// then read the way the disk reads it. Only what follows the last `/../` is kept, then
+    /// any leading `//server/share/`, `./`, `../` and slashes go; of what is left, empty and
+    /// `.` parts name nothing (`a/./b` and `a//b` are `a/b` on disk). nil when no part is
+    /// left, or when a `..` part still is (a bare `..`): the entry names no place inside the
+    /// destination.
     static func enginePath(for name: String) -> String? {
         let s = Array(name.unicodeScalars)
         func at(_ i: Int) -> Unicode.Scalar? { i < s.count ? s[i] : nil }
@@ -148,13 +152,10 @@ enum RAROutputPlan {
             start = i
         }
         guard start < s.count else { return nil }
-        var path = String(String.UnicodeScalarView(s[start...]))
-        while path.hasSuffix("/") { path.removeLast() }
-        let parts = path.split(separator: "/")
-        guard !parts.isEmpty, !parts.contains(where: { $0 == "." || $0 == ".." }) else {
-            return nil
-        }
-        return path
+        let parts = String(String.UnicodeScalarView(s[start...]))
+            .split(separator: "/").filter { $0 != "." }
+        guard !parts.isEmpty, !parts.contains("..") else { return nil }
+        return parts.joined(separator: "/")
     }
 
     /// How the disk compares two relative paths: letter case does not count, and Swift's
@@ -168,7 +169,7 @@ enum RAROutputPlan {
         var names = Set<String>()
         for path in paths {
             var prefix = ""
-            for part in path.split(separator: "/") {
+            for part in path.split(separator: "/") where part != "." {
                 prefix = prefix.isEmpty ? String(part) : prefix + "/" + part
                 names.insert(diskKey(prefix))
             }

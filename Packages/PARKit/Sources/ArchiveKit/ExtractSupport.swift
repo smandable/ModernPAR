@@ -215,6 +215,11 @@ final class ExtractBridge: @unchecked Sendable {
     private let overridePathsByIndex: [Int: String]
     /// RAR only: log lines to write when an entry starts (renames it is the first to need).
     private let notesByIndex: [Int: [String]]
+    /// RAR only: entries withheld from the engine (nothing is written for them), with the
+    /// reason the log gives, and folder entries with no place of their own (the destination
+    /// itself), which are withheld without counting as undelivered.
+    private var withheldReasons: [Int: String]
+    private let placelessFolders: Set<Int>
     /// Encrypted entries in pre-RAR5 formats only — RAR5 verifies passwords up front (check
     /// value), so only legacy formats can masquerade a wrong password as a CRC failure.
     private let legacyEncryptedNames: Set<String>
@@ -247,7 +252,9 @@ final class ExtractBridge: @unchecked Sendable {
         rowsByIndex: [Int: ExtractRowRef] = [:],
         legacyEncryptedIndices: Set<Int> = [],
         overridePathsByIndex: [Int: String] = [:],
-        notesByIndex: [Int: [String]] = [:]
+        notesByIndex: [Int: [String]] = [:],
+        withheldReasons: [Int: String] = [:],
+        placelessFolders: Set<Int> = []
     ) {
         self.continuation = continuation
         self.idsByName = idsByName
@@ -259,6 +266,8 @@ final class ExtractBridge: @unchecked Sendable {
         self.legacyEncryptedIndices = legacyEncryptedIndices
         self.overridePathsByIndex = overridePathsByIndex
         self.notesByIndex = notesByIndex
+        self.withheldReasons = withheldReasons
+        self.placelessFolders = placelessFolders
     }
 
     /// Index-first row lookup (RAR); zip passes no index and keys by name.
@@ -268,8 +277,8 @@ final class ExtractBridge: @unchecked Sendable {
         return nil
     }
 
-    /// The absolute destination path this entry must be redirected to, or nil for the
-    /// engine's default placement. Served to the shim's `destination_override` callback.
+    /// The absolute path this entry is written to, served to the shim's
+    /// `destination_override` callback; nil withholds the entry.
     func overridePath(forEntry index: Int) -> String? {
         overridePathsByIndex[index]
     }
@@ -349,6 +358,10 @@ final class ExtractBridge: @unchecked Sendable {
         let legacyEncrypted =
             index.map { legacyEncryptedIndices.contains($0) } ?? legacyEncryptedNames.contains(name)
         let row = row(index: index, name: name)
+        if code == Int32(UNRARSHIM_WITHHELD.rawValue) {
+            withheldDone(name, index: index, row: row)
+            return
+        }
         lock.lock()
         if code == 0 {
             // RAR reports its folder entries too; they have no row and are not files.
@@ -382,6 +395,23 @@ final class ExtractBridge: @unchecked Sendable {
                         ? "Could not create \"\(row.displayName)\" in the destination (its name may be too long or not allowed on this disk)."
                         : "Failed to extract \"\(row.displayName)\" (code \(code))."))
         }
+    }
+
+    /// An entry the engine was told not to write: counted as skipped (not delivered, so the
+    /// archive is kept) unless it is a folder entry naming the destination itself.
+    private func withheldDone(_ name: String, index: Int?, row: (id: UUID, displayName: String)?) {
+        lock.lock()
+        if let row { openRows.remove(row.id) }
+        let reason = index.flatMap { withheldReasons[$0] }
+        let silent = index.map { placelessFolders.contains($0) } ?? false
+        if !silent { skippedCount += 1 }
+        lock.unlock()
+        guard !silent else { return }
+        if let row { continuation.yield(.fileStatusChanged(id: row.id, status: .notInSet)) }
+        continuation.yield(
+            .logLine(
+                "Skipped \"\(row?.displayName ?? name)\" (\(reason ?? "it was not in the archive's listing"))."
+            ))
     }
 
     func addBytes(_ bytes: UInt64) {

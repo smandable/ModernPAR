@@ -407,22 +407,33 @@ UnrarShimResult unrarshim_extract(const char *archive_path_utf8,
 
             // Optional caller redirect: a non-empty override becomes the
             // dll DestName (the full output path for this entry), which the
-            // engine honors verbatim — the lever for legacy-codepage names
-            // whose UTF-8 mangling would otherwise collide or fail creation.
+            // engine honors verbatim. A negative answer, or an override that
+            // cannot be passed on, withholds the entry: a redirect the
+            // caller asked for never falls back to the engine's own path.
             std::vector<wchar> destNameWide;
+            bool withheld = false;
             if (ctx.cb.destination_override != nullptr) {
                 char overrideUtf8[8192] = {0};
-                if (ctx.cb.destination_override(ctx.cb.context, current, nameUtf8.c_str(),
-                                                overrideUtf8, sizeof(overrideUtf8)) != 0 &&
-                    overrideUtf8[0] != 0) {
+                const int answer = ctx.cb.destination_override(
+                    ctx.cb.context, current, nameUtf8.c_str(), overrideUtf8, sizeof(overrideUtf8));
+                if (answer < 0) {
+                    withheld = true;
+                } else if (answer > 0) {
                     std::wstring overrideWide;
-                    if (UtfToWide(overrideUtf8, overrideWide) && !overrideWide.empty())
+                    if (overrideUtf8[0] != 0 && UtfToWide(overrideUtf8, overrideWide) &&
+                        !overrideWide.empty())
                         destNameWide = MutableWide(overrideWide);
+                    else
+                        withheld = true;
                 }
             }
 
-            int pc = RARProcessFileW(arc.handle, RAR_EXTRACT, destWideBuf.data(),
-                                     destNameWide.empty() ? nullptr : destNameWide.data());
+            // A withheld entry is skipped (in a solid archive the engine
+            // still unpacks it, to nowhere, to reach the next one).
+            int pc = withheld ? RARProcessFileW(arc.handle, RAR_SKIP, nullptr, nullptr)
+                              : RARProcessFileW(arc.handle, RAR_EXTRACT, destWideBuf.data(),
+                                                destNameWide.empty() ? nullptr
+                                                                     : destNameWide.data());
 
             if (ctx.cancelled.load(std::memory_order_relaxed) || ctx.volumeMissing ||
                 ctx.passwordDeclined) {
@@ -432,8 +443,12 @@ UnrarShimResult unrarshim_extract(const char *archive_path_utf8,
                 break;
             }
             if (ctx.cb.file_done != nullptr)
-                ctx.cb.file_done(ctx.cb.context, current, nameUtf8.c_str(), pc);
+                ctx.cb.file_done(ctx.cb.context, current, nameUtf8.c_str(),
+                                 withheld ? UNRARSHIM_WITHHELD : pc);
             if (pc == ERAR_SUCCESS) continue;
+            // Skipping a withheld entry can only meet per-file trouble in its
+            // (unwritten) data; the entry is already reported as withheld.
+            if (withheld && (IsPerFileWarning(pc) || IsPerFileError(pc))) continue;
             if (IsPerFileWarning(pc)) continue;  // skipped entry: warn, never fail the run
             if (IsPerFileError(pc)) {
                 if (result == UNRARSHIM_SUCCESS) result = MapResult(pc, ctx);

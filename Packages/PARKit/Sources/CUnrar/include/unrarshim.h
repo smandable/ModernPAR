@@ -57,7 +57,8 @@ typedef enum {
     UNRARSHIM_VOLUME_MISSING = 90,   // a required volume is absent (name via callback)
     UNRARSHIM_CXX_EXCEPTION = 100,   // unexpected C++ exception caught at the boundary
     UNRARSHIM_BAD_PARAMETER = 101,   // null/invalid argument
-    UNRARSHIM_CANCELLED = 102        // should_cancel returned nonzero
+    UNRARSHIM_CANCELLED = 102,       // should_cancel returned nonzero
+    UNRARSHIM_WITHHELD = 103         // per-file only: the caller withheld the entry
 } UnrarShimResult;
 
 // Archive-level facts, mirroring dll.hpp ROADF_* (static_asserted in the shim).
@@ -120,9 +121,13 @@ typedef struct {
     // the header read and the entry's processing. Fill utf8_buf with the FULL
     // destination path for this entry (NUL-terminated, buf_size bytes
     // capacity) and return 1 to redirect it; return 0 to keep the engine
-    // default (destination_dir + entry name). A redirected entry bypasses the
-    // engine's own path processing (dll DestName contract), so the caller
-    // owns path safety for the supplied path.
+    // default (destination_dir + entry name); return a negative value to
+    // withhold the entry: nothing is written for it, and file_done reports
+    // UNRARSHIM_WITHHELD. A path that cannot be passed on (not valid UTF-8)
+    // withholds the entry too, so a requested redirect never falls back to
+    // the engine default. A redirected entry bypasses the engine's own path
+    // processing (dll DestName contract), so the caller owns path safety for
+    // the supplied path.
     int (*destination_override)(void *context, uint64_t entry_index,
                                 const char *name_utf8, char *utf8_buf,
                                 size_t buf_size);
@@ -159,7 +164,8 @@ UnrarShimResult unrarshim_list(const char *archive_path_utf8,
 
 // Extracts every entry into destination_dir_utf8 (entry paths are created
 // beneath it; the engine sanitizes traversal attempts). Entries that arrive
-// "split before" (opening a non-first volume) are skipped. Per-file errors
+// "split before" (opening a non-first volume) are skipped, and entries the
+// caller withholds (destination_override) are skipped and reported. Per-file errors
 // (CRC, bad password, a file that cannot be created) are reported via
 // file_done and extraction continues; the first such error becomes the
 // overall result. Warning-class

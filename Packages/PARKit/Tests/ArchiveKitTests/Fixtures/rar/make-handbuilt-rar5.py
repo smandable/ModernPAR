@@ -80,12 +80,20 @@ def dir_entry(name, mode=DIR_MODE):
     return entry_header(name, 0x0003, 0, mode, data=b"")
 
 
-def link_entry(name, target):
-    """A Unix symlink: the target lives in a file system redirection record."""
+UNIX_SYMLINK = 1
+HARD_LINK = 4
+FILE_COPY = 5
+
+
+def link_entry(name, target, kind=UNIX_SYMLINK, copied=b""):
+    """A link: the target lives in a file system redirection record. A file
+    copy carries the size of the file it copies and no data; UnRAR checks it
+    against the CRC32 of that (empty) data."""
     encoded = target.encode("utf-8")
-    record = vint(0x05) + vint(1) + vint(0) + vint(len(encoded)) + encoded
+    record = vint(0x05) + vint(kind) + vint(0) + vint(len(encoded)) + encoded
     extra = vint(len(record)) + record
-    return entry_header(name, 0x0006, 0, LINK_MODE, crc=0, extra=extra, data=b"")
+    mode = LINK_MODE if kind == UNIX_SYMLINK else FILE_MODE
+    return entry_header(name, 0x0006, len(copied), mode, crc=0, extra=extra, data=b"")
 
 
 def archive(entries):
@@ -134,7 +142,7 @@ FIXTURES = {
         link_entry("link", "target.txt"),
     ],
     # Links whose names leave a folder where the link would go (".", "d/.",
-    # "d/.."): they cannot be created, and the file after them can.
+    # "d/.."): UnRAR cannot create them; the file after them can.
     "dot-links.rar": [
         file_entry("target.txt", "t\n"),
         dir_entry("d"),
@@ -149,6 +157,48 @@ FIXTURES = {
         file_entry("locked/f.txt", "x\n", mode=0o100000),
         dir_entry("locked", mode=0o040000),
         file_entry("b.txt", "b\n"),
+    ],
+    # Names with "." or empty parts inside, which UnRAR drops: each lands on
+    # the same place as an earlier entry's name, or takes a number a renamed
+    # twin would use; one is a symlink, which UnRAR writes by removing what
+    # is already there.
+    "dot-names.rar": [
+        file_entry("a/b", "first b\n"),
+        file_entry("a/./b", "second b\n"),
+        file_entry("dir/x", "first x\n"),
+        file_entry("DIR/./X", "second x\n"),
+        file_entry("x/./y 2", "dotted y 2\n"),
+        file_entry("x/y", "y\n"),
+        file_entry("x/Y", "Y\n"),
+        file_entry("e/f", "first f\n"),
+        file_entry("e//f", "second f\n"),
+        file_entry("s/t", "real t\n"),
+        link_entry("s/./t", "../a/b"),
+    ],
+    # Links and a copy whose target shares its name with a renamed twin: on
+    # this disk the target's name would reach the other twin.
+    "link-to-twin.rar": [
+        file_entry("Readme.txt", "first readme\n"),
+        file_entry("README.txt", "second readme\n"),
+        link_entry("hard", "README.txt", kind=HARD_LINK),
+        link_entry("copy", "README.txt", kind=FILE_COPY, copied=b"second readme\n"),
+        link_entry("soft", "README.txt"),
+        link_entry("hard-ok", "Readme.txt", kind=HARD_LINK),
+        link_entry("copy-ok", "Readme.txt", kind=FILE_COPY, copied=b"first readme\n"),
+        link_entry("soft-ok", "Readme.txt"),
+    ],
+    # Set-user-ID, set-group-ID and sticky modes.
+    "special-modes.rar": [
+        file_entry("suid", "u\n", mode=0o104755),
+        file_entry("sgid", "g\n", mode=0o102755),
+        file_entry("sticky/f.txt", "f\n"),
+        dir_entry("sticky", mode=0o041777),
+    ],
+    # A link to "." and a file written beneath the link's name.
+    "link-paths.rar": [
+        link_entry("lnk", "."),
+        file_entry("lnk/f.txt", "f\n"),
+        file_entry("after.txt", "a\n"),
     ],
 }
 

@@ -105,11 +105,48 @@ struct RARTwinNameTests {
         #expect(!lines.contains { $0.hasPrefix("Skipped") })
     }
 
+    /// Names with `.` or empty parts inside are the names the disk reads them as: each is
+    /// planned where it really lands, so none replaces an earlier entry, a symlink included.
+    @Test func namesWithDotOrEmptyPartsNeverReplaceAnEarlierEntry() async throws {
+        let (events, folder) = try await extract("dot-names.rar")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let summary = try #require(summary(events), "did not succeed: \(events.suffix(3))")
+        #expect(summary.payloadFullyDelivered)
+        let out = folder.appendingPathComponent("dot-names")
+
+        #expect(text(out.appendingPathComponent("a/b")) == "first b\n")
+        #expect(text(out.appendingPathComponent("a/b 2")) == "second b\n")
+        #expect(text(out.appendingPathComponent("dir/x")) == "first x\n")
+        #expect(text(out.appendingPathComponent("dir/X 2")) == "second x\n")
+        #expect(text(out.appendingPathComponent("x/y 2")) == "dotted y 2\n")
+        #expect(text(out.appendingPathComponent("x/y")) == "y\n")
+        #expect(text(out.appendingPathComponent("x/Y 3")) == "Y\n")
+        #expect(text(out.appendingPathComponent("e/f")) == "first f\n")
+        #expect(text(out.appendingPathComponent("e/f 2")) == "second f\n")
+        #expect(text(out.appendingPathComponent("s/t")) == "real t\n")
+        #expect(
+            try FileManager.default.destinationOfSymbolicLink(
+                atPath: out.appendingPathComponent("s/t 2").path) == "../a/b")
+        #expect(names(in: out) == ["a", "dir", "x", "e", "s"])
+        #expect(names(in: out.appendingPathComponent("x")) == ["y 2", "y", "Y 3"])
+
+        let statuses = rowStatuses(events)
+        #expect(statuses.count == 11)
+        #expect(statuses.allSatisfy { $0.status == .ok }, "got \(statuses)")
+    }
+
     // MARK: - The plan alone
 
+    /// The entries the plan writes somewhere other than the path they name.
     private func plan(_ entries: [(String, Bool)]) -> [Int: String] {
-        RAROutputPlan.plan(entries.map { RAROutputPlan.Entry(path: $0.0, isDirectory: $0.1) })
-            .paths
+        moved(
+            RAROutputPlan.plan(entries.map { RAROutputPlan.Entry(path: $0.0, isDirectory: $0.1) }),
+            entries.map(\.0))
+    }
+
+    private func moved(_ plan: RAROutputPlan.Plan, _ paths: [String]) -> [Int: String] {
+        // Byte for byte: Swift's == calls the two Unicode forms equal.
+        plan.paths.filter { !$0.value.utf8.elementsEqual(paths[$0.key].utf8) }
     }
 
     @Test func thePlanMovesOnlyWhatWouldLandOnSomethingElse() {
@@ -127,12 +164,30 @@ struct RARTwinNameTests {
             .init(path: "a", isDirectory: false), .init(path: "A/b", isDirectory: false),
             .init(path: "A/B/c", isDirectory: false),
         ])
-        #expect(nested.paths == [1: "A 2/b", 2: "A 2/B 2/c"])
+        #expect(moved(nested, ["a", "A/b", "A/B/c"]) == [1: "A 2/b", 2: "A 2/B 2/c"])
         #expect(nested.notes.mapValues(\.count) == [1: 1, 2: 1])
         // A number a real entry uses is passed over, folders included.
         #expect(
             plan([("b.txt", false), ("B.txt", false), ("B 2.txt/in", false)])
                 == [1: "B 3.txt"])
+        // Every entry with a place is listed, so the engine never picks one; an entry that
+        // names no place is not.
+        let all = RAROutputPlan.plan([
+            .init(path: "a", isDirectory: false), .init(path: nil, isDirectory: false),
+            .init(path: "d", isDirectory: true),
+        ])
+        #expect(all.paths == [0: "a", 2: "d"])
+    }
+
+    @Test func dotAndEmptyPartsAreReadTheWayTheDiskReadsThem() {
+        // `a/./b` and `a//b` are the file `a/b`: a twin of it, not a new name.
+        #expect(plan([("a/b", false), ("a/./b", false)]) == [1: "a/b 2"])
+        #expect(plan([("e/f", false), ("e//f", false)]) == [1: "e/f 2"])
+        #expect(plan([("dir/x", false), ("DIR/./X", false)]) == [1: "dir/X 2"])
+        // A number such a name uses is a real name, so a renamed twin passes it over.
+        #expect(
+            plan([("x/./y 2", false), ("x/y", false), ("x/Y", false)])
+                == [0: "x/y 2", 2: "x/Y 3"])
     }
 
     @Test func enginePathsFollowUnRARsOwnRewriting() {
@@ -144,6 +199,9 @@ struct RARTwinNameTests {
         #expect(RAROutputPlan.enginePath(for: "//server/share/f") == "f")
         #expect(RAROutputPlan.enginePath(for: ".hidden") == ".hidden")
         #expect(RAROutputPlan.enginePath(for: "...x") == "...x")
+        #expect(RAROutputPlan.enginePath(for: "a/./b") == "a/b")
+        #expect(RAROutputPlan.enginePath(for: "a//b/") == "a/b")
+        #expect(RAROutputPlan.enginePath(for: "a/./") == "a")
         #expect(RAROutputPlan.enginePath(for: "x/..") == nil)
         #expect(RAROutputPlan.enginePath(for: "..") == nil)
         #expect(RAROutputPlan.enginePath(for: ".") == nil)

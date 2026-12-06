@@ -83,7 +83,18 @@ each one as a check.
 - `link-twins.rar` — `target.txt`, a file `same`, a symlink `SAME`, and two
   symlinks both called `link` (all pointing at `target.txt`).
 - `dot-links.rar` — `target.txt`, a folder `d/`, symlinks named `.`, `d/..`
-  and `d/.`, then `after.txt`: the links cannot be made (a folder holds each
-  name), and must read as skipped, not extracted.
+  and `d/.`, then `after.txt`: `.` and `d/..` name no place of their own and
+  must read as skipped, not extracted; `d/.` is the folder `d`, so that link
+  is saved beside it as `d 2`.
 - `locked-folder.rar` — `locked/f.txt` with no permissions, then the folder
   entry `locked/` with none, then `b.txt`: the output must still open.
+- `dot-names.rar` — names with `.` or empty parts inside (`a/./b` after
+  `a/b`, `DIR/./X` after `dir/x`, `e//f` after `e/f`, a symlink `s/./t` after
+  the file `s/t`), and `x/./y 2` before the twins `x/y` / `x/Y`: each must
+  land in a place of its own, never on an earlier entry.
+- `link-to-twin.rar` — `Readme.txt` / `README.txt`, then a hard link, a file
+  copy and a symlink to `README.txt` and the same three to `Readme.txt`.
+- `special-modes.rar` — files with set-user-ID and set-group-ID modes, and a
+  sticky folder.
+- `link-paths.rar` — a symlink `lnk` to `.`, then `lnk/f.txt` and
+  `after.txt`: nothing may be written through the link.
