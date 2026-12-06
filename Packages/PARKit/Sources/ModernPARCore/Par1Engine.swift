@@ -16,10 +16,14 @@ public final class Par1Engine: PAR2Engine, Sendable {
     /// The most files a run of this engine held open at once, for the tests.
     let openFileStats = Par1OpenFileStats()
 
+    /// Test seams (`Par1TestHooks`); empty in the app.
+    let hooks: Par1TestHooks
+
     public convenience init() { self.init(openFileBudget: Par1FilePool.defaultBudget) }
 
-    init(openFileBudget: Int) {
+    init(openFileBudget: Int, hooks: Par1TestHooks = Par1TestHooks()) {
         self.openFileBudget = openFileBudget
+        self.hooks = hooks
     }
 
     private static let queue = DispatchQueue(
@@ -34,11 +38,14 @@ public final class Par1Engine: PAR2Engine, Sendable {
             continuation.onTermination = { _ in token.cancel() }
             let budget = openFileBudget
             let stats = openFileStats
+            let hooks = hooks
             Self.queue.async {
                 EngineDrainRegistry.shared.enter()
                 defer { EngineDrainRegistry.shared.leave() }
                 let pool = Par1FilePool(budget: budget, stats: stats)
-                Self.execute(route: route, pool: pool, token: token, continuation: continuation)
+                Self.execute(
+                    route: route, pool: pool, hooks: hooks, token: token,
+                    continuation: continuation)
                 continuation.finish()
             }
         }
@@ -49,6 +56,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
     private static func execute(
         route: SessionRoute,
         pool: Par1FilePool,
+        hooks: Par1TestHooks,
         token: Par1CancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) {
@@ -80,7 +88,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
             try verifyAndRepair(
                 set: set, autoRepair: route.autoRepair,
                 assumeVerified: Set(route.assumeVerifiedNames ?? []),
-                pool: pool, token: token, continuation: continuation)
+                pool: pool, hooks: hooks, token: token, continuation: continuation)
         } catch is CancellationError {
             continuation.yield(.finished(.failure(.cancelled)))
         } catch let error as EngineError {
@@ -100,6 +108,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
         autoRepair: Bool,
         assumeVerified: Set<String>,
         pool: Par1FilePool,
+        hooks: Par1TestHooks,
         token: Par1CancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) throws {
@@ -263,7 +272,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
             try repair(
                 set: set, outcomes: outcomes, decoder: decoder,
                 badInSet: badInSet.map(\.offset), committing: &committing,
-                pool: pool, token: token, continuation: continuation)
+                pool: pool, hooks: hooks, token: token, continuation: continuation)
         } catch is CancellationError {
             throw CancellationError()
         } catch {
@@ -392,6 +401,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
         badInSet: [Int],
         committing: inout Bool,
         pool: Par1FilePool,
+        hooks: Par1TestHooks,
         token: Par1CancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) throws {
@@ -480,7 +490,8 @@ public final class Par1Engine: PAR2Engine, Sendable {
                     .overallProgress(
                         fraction: 0.5 + Double(offset) / Double(max(1, paddedSize)) * 0.5))
             }
-            for (writer, file) in zip(writers, targets) where !writer.seal() {
+            for (writer, file) in zip(writers, targets) {
+                guard try !writer.seal(hooks: hooks) else { continue }
                 continuation.yield(
                     .logLine(
                         "Recovered data for \"\(file.name)\" failed its checksum — the parity volumes do not match these files."
@@ -921,10 +932,16 @@ private final class Par1RecoveryWriter {
         written += UInt64(take)
     }
 
-    /// True when every byte arrived and they hash to the roster MD5.
-    func seal() -> Bool {
+    /// True when every byte arrived, they hash to the roster MD5, and the file on disk —
+    /// flushed, closed with any deferred error reported, then read back — holds exactly
+    /// them. Throws when the disk reports an error.
+    func seal(hooks: Par1TestHooks) throws -> Bool {
         let md5 = MD5Digest(bytes: Data(hasher.finalize()))
-        return written == size && md5 == expectedMD5
+        guard written == size, md5 == expectedMD5 else { return false }
+        hooks.beforeCheckingRebuild?(tempURL)
+        try pool.finishWriting(tempURL)
+        let onDisk = try par1DigestOnDisk(tempURL)
+        return onDisk.size == size && onDisk.md5 == expectedMD5
     }
 
     /// Moves the sealed file to its roster name; the caller has moved any occupant aside.

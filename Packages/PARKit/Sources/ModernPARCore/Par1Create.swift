@@ -14,14 +14,14 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
     /// The most files a create of this engine held open at once, for the tests.
     let openFileStats = Par1OpenFileStats()
 
-    /// Runs between the hash pass and the parity pass (tests change a source here).
-    let afterHashing: (@Sendable () -> Void)?
+    /// Test seams (`Par1TestHooks`); empty in the app.
+    let hooks: Par1TestHooks
 
     public init() { self.init(openFileBudget: Par1FilePool.defaultBudget) }
 
-    init(openFileBudget: Int, afterHashing: (@Sendable () -> Void)? = nil) {
+    init(openFileBudget: Int, hooks: Par1TestHooks = Par1TestHooks()) {
         self.openFileBudget = openFileBudget
-        self.afterHashing = afterHashing
+        self.hooks = hooks
     }
 
     /// Our program id in the version field's high dword (the Intel par wrote 0x02000900).
@@ -36,13 +36,13 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
             continuation.onTermination = { _ in token.cancel() }
             let budget = openFileBudget
             let stats = openFileStats
-            let afterHashing = afterHashing
+            let hooks = hooks
             Self.queue.async {
                 EngineDrainRegistry.shared.enter()
                 defer { EngineDrainRegistry.shared.leave() }
                 let pool = Par1FilePool(budget: budget, stats: stats)
                 Self.execute(
-                    request: request, pool: pool, afterHashing: afterHashing, token: token,
+                    request: request, pool: pool, hooks: hooks, token: token,
                     continuation: continuation)
                 continuation.finish()
             }
@@ -54,7 +54,7 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
     private static func execute(
         request: CreateRequest,
         pool: Par1FilePool,
-        afterHashing: (@Sendable () -> Void)?,
+        hooks: Par1TestHooks,
         token: Par1CancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) {
@@ -104,7 +104,7 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
         do {
             try author(
                 sources: sources, volumeCount: volumeCount, parFile: parFile, targets: targets,
-                created: &created, pool: pool, afterHashing: afterHashing, token: token,
+                created: &created, pool: pool, hooks: hooks, token: token,
                 continuation: continuation)
             continuation.yield(.extractionPlaced(parFile))
             continuation.yield(.overallProgress(fraction: 1))
@@ -146,7 +146,7 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
         targets: [URL],
         created: inout [URL],
         pool: Par1FilePool,
-        afterHashing: (@Sendable () -> Void)?,
+        hooks: Par1TestHooks,
         token: Par1CancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) throws {
@@ -174,7 +174,7 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
         }
         continuation.yield(.scanningStarted(totalFiles: files.count))
         continuation.yield(.filesDiscovered(rows))
-        afterHashing?()
+        hooks.afterHashing?()
 
         // ── Wire bytes shared by index and volumes ──────────────────────────────────────
         let fileList = makeFileList(files)
@@ -204,7 +204,7 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
             finalURL: parFile, header: header(volume: 0, dataSize: 0), fileList: fileList,
             pool: pool)
         created.append(parFile)
-        try index.finish()
+        try index.finish(hooks: hooks)
 
         guard volumeCount > 0 else { return }
 
@@ -273,7 +273,7 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
             }
         }
         for (v, writer) in writers.enumerated() {
-            try writer.finish()
+            try writer.finish(hooks: hooks)
             continuation.yield(.logLine("Wrote \(targets[v + 1].lastPathComponent)."))
         }
     }
@@ -374,11 +374,21 @@ private final class Par1ArtifactWriter {
         hasher.update(data: data)
     }
 
-    func finish() throws {
+    /// Patches the control hash, then flushes and closes the file with every error the disk
+    /// reports, and checks it holds exactly what was written. The volume is not reported as
+    /// written before this returns. (Not read back: that would double a create's disk work.)
+    func finish(hooks: Par1TestHooks) throws {
         let digest = Data(hasher.finalize())
         try pool.withHandle(url, mode: .write) { handle in
             try handle.seek(toOffset: 0x10)
             try handle.write(contentsOf: digest)
+        }
+        hooks.beforeFinishingVolume?(url)
+        try pool.finishWriting(url)
+        var info = stat()
+        guard stat(url.path, &info) == 0, UInt64(info.st_size) == written else {
+            throw EngineError.engine(
+                code: 12, message: "\(url.lastPathComponent) was not written in full")
         }
     }
 }

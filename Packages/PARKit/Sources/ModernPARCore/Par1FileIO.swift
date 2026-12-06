@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Bounds how many files one PAR1 run holds open at once. A set may protect 255 files and
@@ -40,15 +41,87 @@ final class Par1FilePool {
             return try body(handle)
         }
         stats?.record(openCount: kept.count + 1)
-        defer { try? handle.close() }
-        return try body(handle)
+        let result: T
+        do {
+            result = try body(handle)
+        } catch {
+            try? handle.close()
+            throw error
+        }
+        // A write that the disk refuses late (a network volume, a quota) can surface only
+        // when the file is closed: that error is the write's.
+        if mode == .write { try handle.close() } else { try? handle.close() }
+        return result
     }
 
-    /// Closes every kept handle (before files are moved, and at the end of a run).
+    /// Makes everything written to `url` durable and reports any error the disk deferred:
+    /// flushes and closes its kept write handle (or a fresh one), errors propagated. Nothing
+    /// written is trusted before this returns.
+    func finishWriting(_ url: URL) throws {
+        let key = "w:" + url.path
+        if let handle = kept.removeValue(forKey: key) {
+            do {
+                try handle.synchronize()
+            } catch {
+                try? handle.close()
+                throw error
+            }
+            try handle.close()
+            return
+        }
+        let handle = try FileHandle(forWritingTo: url)
+        do {
+            try handle.synchronize()
+        } catch {
+            try? handle.close()
+            throw error
+        }
+        try handle.close()
+    }
+
+    /// Closes every kept handle without reporting errors: for readers, and for a run that is
+    /// failing anyway. A run that keeps what it wrote calls `finishWriting` first.
     func closeAll() {
         for handle in kept.values { try? handle.close() }
         kept = [:]
     }
+}
+
+/// Seams the tests use to reach the moments between a run's steps.
+struct Par1TestHooks: Sendable {
+    /// Create: between the hash pass and the parity pass.
+    var afterHashing: (@Sendable () -> Void)?
+    /// Create: each volume, after its last byte is handed to the disk and before it is
+    /// finished.
+    var beforeFinishingVolume: (@Sendable (URL) -> Void)?
+    /// Repair: each rebuilt temporary, after its last byte is handed to the disk and before
+    /// it is checked.
+    var beforeCheckingRebuild: (@Sendable (URL) -> Void)?
+
+    init(
+        afterHashing: (@Sendable () -> Void)? = nil,
+        beforeFinishingVolume: (@Sendable (URL) -> Void)? = nil,
+        beforeCheckingRebuild: (@Sendable (URL) -> Void)? = nil
+    ) {
+        self.afterHashing = afterHashing
+        self.beforeFinishingVolume = beforeFinishingVolume
+        self.beforeCheckingRebuild = beforeCheckingRebuild
+    }
+}
+
+/// MD5 and length of a file as the disk returns it, bypassing the cache where the file
+/// system allows: proof that what was written is what is there.
+func par1DigestOnDisk(_ url: URL) throws -> (size: UInt64, md5: MD5Digest) {
+    let handle = try FileHandle(forReadingFrom: url)
+    defer { try? handle.close() }
+    _ = fcntl(handle.fileDescriptor, F_NOCACHE, 1)
+    var hasher = Insecure.MD5()
+    var size: UInt64 = 0
+    while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+        hasher.update(data: chunk)
+        size += UInt64(chunk.count)
+    }
+    return (size, MD5Digest(bytes: Data(hasher.finalize()))!)
 }
 
 /// The most files any one pool of an engine held open at once (for the tests).

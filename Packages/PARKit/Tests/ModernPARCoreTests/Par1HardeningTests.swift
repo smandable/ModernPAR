@@ -560,9 +560,9 @@ struct Par1HardeningTests {
         let victim = urls[1]
         let engine = Par1CreateEngine(
             openFileBudget: Par1FilePool.defaultBudget,
-            afterHashing: {
+            hooks: Par1TestHooks(afterHashing: {
                 try? (grows ? Data([1, 0x01, 0x02]) : Data([0x77, 0x01])).write(to: victim)
-            })
+            }))
         let request = CreateRequest(
             parFile: folder.appendingPathComponent("set.par"), files: urls,
             options: CreateOptions(),
@@ -573,5 +573,57 @@ struct Par1HardeningTests {
         #expect(finalStatus(events) == .createFailed)
         #expect(logs(events).contains { $0.contains("“f001.bin” changed while the set") })
         #expect(try contents(of: folder) == ["f000.bin", "f001.bin", "f002.bin"])
+    }
+
+    /// A volume that does not hold on disk what was written to it fails the create, and
+    /// nothing is kept.
+    @Test func aVolumeTheDiskDidNotKeepFailsTheCreate() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = try makeFiles(3, in: folder)
+        let engine = Par1CreateEngine(
+            openFileBudget: Par1FilePool.defaultBudget,
+            hooks: Par1TestHooks(beforeFinishingVolume: { url in
+                guard url.pathExtension == "p02" else { return }
+                if let handle = try? FileHandle(forWritingTo: url) {
+                    try? handle.truncate(atOffset: 0x70)
+                    try? handle.close()
+                }
+            }))
+        let status = await create("set.par", files: urls, volumes: 2, in: folder, engine: engine)
+        #expect(status == .createFailed)
+        #expect(try contents(of: folder) == ["f000.bin", "f001.bin", "f002.bin"])
+    }
+
+    // MARK: - Writes the disk did not keep
+
+    /// A rebuilt file is read back from the disk before it is trusted: one that does not
+    /// hold what was written is never put in place, and the folder stays as it was.
+    @Test func aRebuildTheDiskDidNotKeepIsNeverPutInPlace() async throws {
+        let folder = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let target = folder.appendingPathComponent("three.dat")
+        var damaged = try Data(contentsOf: target)
+        damaged[5] ^= 0xFF
+        try damaged.write(to: target)
+        let before = try contents(of: folder)
+
+        let engine = Par1Engine(
+            openFileBudget: Par1FilePool.defaultBudget,
+            hooks: Par1TestHooks(beforeCheckingRebuild: { url in
+                guard let handle = try? FileHandle(forUpdating: url) else { return }
+                defer { try? handle.close() }
+                try? handle.seek(toOffset: 0)
+                let first = (try? handle.read(upToCount: 1)) ?? Data([0])
+                try? handle.seek(toOffset: 0)
+                try? handle.write(contentsOf: Data([first[first.startIndex] ^ 0xFF]))
+            }))
+        let events = try await run(
+            anchor: "fivefiles.par", in: folder, autoRepair: true, engine: engine)
+
+        #expect(finalStatus(events) == .cannotRestore)
+        #expect(logs(events).contains { $0.contains("Nothing in the folder was changed") })
+        #expect(try contents(of: folder) == before)
+        #expect(try Data(contentsOf: target) == damaged)
     }
 }
