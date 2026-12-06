@@ -157,20 +157,25 @@ public struct SettingsView: View {
     // MARK: - Post-processing (doc-01 §5.5)
 
     private func postProcessingTab(settings: Bindable<ModernPARCore.Settings>) -> some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Toggle(
-                "Automatically post-process files after repair",
-                isOn: settings.autoPostProcess
-            )
-            .toggleStyle(.switch)
-            Text(
-                "After a set verifies or repairs successfully, the first rule (top to bottom) whose pattern matches a file in the set fires — one rule per set. When off, use Operation ▸ Run Post-Processing."
-            )
-            .font(.caption)
-            .foregroundStyle(.secondary)
+        VStack(spacing: 0) {
+            // A grouped form of its own, so the switch is drawn like every other switch row
+            // in Settings; as tall as its two rows, the rule list taking the rest.
+            Form {
+                Toggle(
+                    "Automatically post-process files after repair",
+                    isOn: settings.autoPostProcess)
+                Text(
+                    "After a set verifies or repairs successfully, the first rule (top to bottom) whose pattern matches a file in the set fires — one rule per set. When off, use Operation ▸ Run Post-Processing."
+                )
+                .font(.caption)
+                .foregroundStyle(.secondary)
+            }
+            .formStyle(.grouped)
+            .scrollDisabled(true)
+            .fixedSize(horizontal: false, vertical: true)
             RuleEditorView()
+                .padding([.horizontal, .bottom], 20)
         }
-        .padding(20)
         .frame(width: Self.tabWidth)
     }
 
