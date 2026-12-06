@@ -1087,6 +1087,14 @@ bool DiskFile::Create(std::string _filename, u64 _filesize)
 
     return false;
   }
+  // MODERNPAR PATCH (see VENDORED.txt): remember which file this is, for Delete.
+  struct stat madest;
+  created = fstat(fd, &madest) == 0;
+  if (created)
+  {
+    createddev = (unsigned long long)madest.st_dev;
+    createdino = (unsigned long long)madest.st_ino;
+  }
 
   file = fdopen(fd, "wb");
   if (file == 0)
@@ -1583,11 +1591,22 @@ bool DiskFile::Delete(void)
   }
   else if (filename.size() > 0)
   {
-    // MODERNPAR PATCH (see VENDORED.txt): the entry itself, reached by the contained walk.
+    // MODERNPAR PATCH (see VENDORED.txt): the entry itself, reached by the contained walk;
+    // a file this run made is removed only while it is still that file, so a folder swapped
+    // for a link meanwhile cannot point the removal at another file of the same name.
     std::string leaf;
     int dirfd = ResolveContained(filename, false, false, leaf);
     if (dirfd >= 0)
     {
+      struct stat st;
+      if (created && fstatat(dirfd, leaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0 &&
+          ((unsigned long long)st.st_dev != createddev || (unsigned long long)st.st_ino != createdino))
+      {
+        close(dirfd);
+        std::lock_guard<std::mutex> lock(*serr_lock);
+        *serr << "Cannot delete " << filename << ": it is no longer the file this run made" << std::endl;
+        return false;
+      }
       deleted = 0 == unlinkat(dirfd, leaf.c_str(), 0);
       close(dirfd);
     }

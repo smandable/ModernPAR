@@ -448,6 +448,46 @@ struct EngineContainmentPatchTests {
         #expect(result != PAR2SHIM_SUCCESS)
     }
 
+    @Test func aFailedRepairDeletesOnlyTheFileItMadeWhenAFolderBecomesALinkInside() async throws {
+        // As above, but `sub` becomes a link to another folder of the set, `other`, holding
+        // its own x.bin that cannot be read. The walk may follow that link (it stays inside),
+        // but the file it reaches is not the one the run made, so it is left alone.
+        let staged = try stage("delete-inside", members: ["sub/x.bin"])
+        let other = staged.folder.appendingPathComponent("other")
+        let otherFile = other.appendingPathComponent("x.bin")
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o644], ofItemAtPath: otherFile.path)
+            try? FileManager.default.removeItem(at: staged.root)
+        }
+        let sub = staged.folder.appendingPathComponent("sub")
+        try FileManager.default.removeItem(at: sub.appendingPathComponent("x.bin"))
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        let decoy = random(20_000)
+        try decoy.write(to: otherFile)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: otherFile.path)
+        let aside = staged.folder.appendingPathComponent("sub-made")
+        let run = Run(onLine: { line in
+            guard line == "Verifying repaired files:" else { return }
+            try? FileManager.default.moveItem(at: sub, to: aside)
+            try? FileManager.default.createSymbolicLink(
+                atPath: sub.path, withDestinationPath: "other")
+        })
+
+        let result = await shim(anchor: staged.par, repair: true, run: run)
+        #expect(result != PAR2SHIM_SUCCESS)
+        #expect(isLink(sub))
+        #expect(
+            run.lines.contains {
+                $0.hasSuffix("/set/sub/x.bin: it is no longer the file this run made")
+            },
+            "\(run.lines)")
+        #expect(FileManager.default.fileExists(atPath: otherFile.path))
+        try FileManager.default.setAttributes(
+            [.posixPermissions: 0o644], ofItemAtPath: otherFile.path)
+        #expect(try Data(contentsOf: otherFile) == decoy)
+    }
+
     // MARK: - Patch 19: links that stay inside the folder work as before
 
     @Test func aMemberThatIsALinkInsideTheFolderVerifiesAndRepairs() async throws {

@@ -159,6 +159,9 @@ protected:
   std::string refusal;       // why the last contained walk refused, empty if it did not
   bool quietrefusal = false; // keep the refusal off serr (the caller reports it)
   bool openrefused = false;
+  // The device and inode of the file Create made, so Delete removes only that file.
+  bool created = false;
+  unsigned long long createddev = 0, createdino = 0;
 #ifndef _WIN32
   int ResolveContained(const std::string &path, bool followfinal, bool create, std::string &leaf);
 #endif

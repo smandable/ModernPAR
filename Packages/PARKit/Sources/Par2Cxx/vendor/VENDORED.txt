@@ -272,7 +272,10 @@ applied to 1.5.0 without conflicts.
    probe for the progress total (a stat by path, nothing is read). Par2Shim.cpp also ends an
    explicit base path with '/', as the CLI does for -B. When CreateTargetFiles fails after
    RenameTargetFiles, Process now removes the empty files it created so far
-   (DeleteIncompleteTargetFiles deletes only files this run created) instead of leaving them
+   (DeleteIncompleteTargetFiles deletes only files this run created, each only while the entry
+   at its name is still the file Create made, by device and inode; otherwise "Cannot delete …:
+   it is no longer the file this run made", so a folder swapped meanwhile for a link to
+   another folder of the set never removes a same-named file there) instead of leaving them
    standing in for the members. Regression tests: EngineContainmentPatchTests (links in and
    out of the folder in every spelling, swaps at each step, refusals before anything moves).
 20. src/par2repairer.{h,cpp} PlainTargetNames, called from VetTargetFiles — every target must
