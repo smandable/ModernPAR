@@ -137,9 +137,6 @@ public final class OperationSession {
     /// effects, so a green end does not arm the post-process chain (which extracts and can
     /// move volumes to the Trash).
     private var runIsVerifyOnly = false
-    /// The running extraction keeps what it can of a damaged file ("Keep incorrectly
-    /// expanded files").
-    private var runKeepsBrokenFiles = false
 
     /// What the file list holds: an archive's entries once the window opened or chained into
     /// an archive (the extractors list entries with their own status meanings), the files a
@@ -403,7 +400,6 @@ public final class OperationSession {
         stopRun()
         reset(keepingDocument: true, keepingLog: preservingHistory)
         runKind = .extract
-        runKeepsBrokenFiles = options.keepBrokenFiles
         lastExtractionFullyDelivered = false
         if let data = route.anchorBookmark, let resolved = try? ScopedAccess.resolve(data) {
             // Record what we're extracting for the title bar / re-runs; the extractor manages
@@ -1075,8 +1071,7 @@ public final class OperationSession {
         }
         guard extracted > 0 else { return nil }
         return ExtractTally(
-            extracted: extracted, failed: failed, skipped: skipped, notReached: notReached,
-            keptBroken: runKeepsBrokenFiles)
+            extracted: extracted, failed: failed, skipped: skipped, notReached: notReached)
     }
 
     private func recordRunEnd(wasCancelled: Bool, triggersPostProcess: Bool, willRetry: Bool) {

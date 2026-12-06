@@ -149,7 +149,7 @@ public struct CompletionNotices: Sendable {
             if case .extractedPartly(let tally) = end.status {
                 body =
                     tally.extracted == tally.total
-                    ? "Every file of “\(context.documentName)” was extracted, but the extraction ended with an error."
+                    ? "“\(context.documentName)” was extracted, but the extraction ended with an error, so some of it may be missing."
                     : "“\(context.documentName)” was only partly extracted."
             } else {
                 body = "“\(context.documentName)” could not be extracted."

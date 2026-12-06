@@ -94,39 +94,29 @@ public struct ExtractTally: Sendable, Hashable {
     public let skipped: Int
     /// Rows the run never reached.
     public let notReached: Int
-    /// Whether the run kept what it could of each failed file ("Keep incorrectly expanded
-    /// files"): the failed rows then have a damaged copy on disk.
-    public let keptBroken: Bool
-
     /// Every row the archive listed.
     public var total: Int { extracted + failed + skipped + notReached }
 
     public init(
-        extracted: Int, failed: Int = 0, skipped: Int = 0, notReached: Int = 0,
-        keptBroken: Bool = false
+        extracted: Int, failed: Int = 0, skipped: Int = 0, notReached: Int = 0
     ) {
         self.extracted = extracted
         self.failed = failed
         self.skipped = skipped
         self.notReached = notReached
-        self.keptBroken = keptBroken
     }
 
     /// The status line: what was extracted, then what happened to the rest, naming only the
-    /// counts that are not zero.
+    /// counts that are not zero. A failed run never says every file was extracted: an entry
+    /// without a row can fail while every row reads as extracted.
     public var statusLine: String {
         let files = total == 1 ? "file" : "files"
         let head =
             extracted == total
-            ? "Extracted all \(total) \(files), but the extraction ended with an error"
+            ? "Extracted \(extracted) \(files), but the extraction ended with an error, so some of the archive may be missing"
             : "Partly extracted: \(extracted) of \(total) \(files)"
         var rest: [String] = []
-        if failed > 0 {
-            rest.append(
-                keptBroken
-                    ? "\(failed) failed (damaged \(failed == 1 ? "copy" : "copies") kept)"
-                    : "\(failed) failed")
-        }
+        if failed > 0 { rest.append("\(failed) failed") }
         if skipped > 0 { rest.append("\(skipped) skipped") }
         if notReached > 0 { rest.append("\(notReached) not reached") }
         return rest.isEmpty ? head + "." : head + "; " + rest.joined(separator: ", ") + "."

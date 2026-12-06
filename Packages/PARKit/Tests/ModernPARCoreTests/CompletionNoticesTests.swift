@@ -235,7 +235,7 @@ struct CompletionNoticesTests {
             context: context(name: "movie.7z"))
         #expect(
             placedAll?.body
-                == "Every file of “movie.7z” was extracted, but the extraction ended with an error."
+                == "“movie.7z” was extracted, but the extraction ended with an error, so some of it may be missing."
         )
     }
 

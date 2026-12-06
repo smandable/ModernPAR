@@ -76,21 +76,24 @@ struct EmptyListPlaceholderTests {
         )
     }
 
-    /// Skipped entries are named apart from failed ones, and a failed file whose damaged copy
-    /// was kept says so.
-    @Test func skippedAndKeptFilesAreNamedApart() {
+    /// Skipped entries are named apart from failed ones.
+    @Test func skippedAndFailedFilesAreNamedApart() {
         #expect(
             DocStatus.extractedPartly(ExtractTally(extracted: 2, skipped: 1)).label
                 == "Partly extracted: 2 of 3 files; 1 skipped.")
         #expect(
-            DocStatus.extractedPartly(ExtractTally(extracted: 1, failed: 2, keptBroken: true))
-                .label == "Partly extracted: 1 of 3 files; 2 failed (damaged copies kept).")
+            DocStatus.extractedPartly(ExtractTally(extracted: 1, failed: 2)).label
+                == "Partly extracted: 1 of 3 files; 2 failed.")
     }
 
-    /// Every file placed, and the run still failed.
-    @Test func everyFilePlacedButFailedSaysSo() {
+    /// Every row extracted, and the run still failed: an entry without a row may be what
+    /// failed, so the line never says "all".
+    @Test func everyRowExtractedButFailedDoesNotSayAll() {
+        let line = DocStatus.extractedPartly(ExtractTally(extracted: 3)).label
         #expect(
-            DocStatus.extractedPartly(ExtractTally(extracted: 3)).label
-                == "Extracted all 3 files, but the extraction ended with an error.")
+            line
+                == "Extracted 3 files, but the extraction ended with an error, so some of the archive may be missing."
+        )
+        #expect(!line.contains("all"))
     }
 }

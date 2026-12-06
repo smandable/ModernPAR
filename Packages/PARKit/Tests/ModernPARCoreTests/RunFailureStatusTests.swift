@@ -213,7 +213,8 @@ struct RunFailureStatusTests {
     }
 
     /// Skipped entries (links, unsupported entries) are counted apart from failed ones, and
-    /// with "Keep incorrectly expanded files" on a failed file's damaged copy is kept.
+    /// "Keep incorrectly expanded files" changes nothing in the counts: whether a damaged copy
+    /// was kept is not something the extractors report.
     @Test func skippedAndKeptBrokenRowsAreCountedApart() {
         let session = OperationSession()
         defer { session.cancel() }
@@ -235,7 +236,7 @@ struct RunFailureStatusTests {
         #expect(
             session.docStatus
                 == .extractedPartly(
-                    ExtractTally(extracted: 2, failed: 1, skipped: 1, keptBroken: true)))
+                    ExtractTally(extracted: 2, failed: 1, skipped: 1)))
     }
 
     /// Every row extracted and placed, and the run still failed: not a bare failure.
