@@ -75,7 +75,21 @@ the corrupt one was silently dropped):
      call returns ERAR_UNKNOWN, which the shim reports as a skipped entry
      (the run stays green but partial and keeps its volumes). Reproduced with
      a hand-built RAR5 holding links named ".", "d/." and "d/.."
-     (ArchiveKitTests/Fixtures/rar/dot-links.rar).
+     (ArchiveKitTests/Fixtures/rar/dot-links.rar). ArchiveKit now plans or
+     withholds such names before they reach the engine; the patch stays as
+     the engine-side guarantee.
+  6. extract.cpp ExtrCreateFile and ExtrCreateDir: skip the corrected-name
+     retry (IsNameUsable / MakeNameUsable, which rewrites "?*<>|\":", control
+     characters and a space or dot before a "/" anywhere in the FULL path to
+     "_") when the caller set the whole destination name (DllDestName). That
+     retry wrote the entry to a path the caller never chose — possibly onto an
+     earlier entry, which it overwrote — while leaving ERAR_ECREATE set, so
+     the entry read as failed although its data had landed somewhere. With
+     the patch a create failure stays a plain per-file failure and nothing is
+     written for it. Reproduced with a hand-built RAR5 whose folder "lock?ed"
+     (mode 0000, stored before its file) made "lock?ed/f.txt" retry as
+     "lock_ed/f.txt" over an earlier entry of that name
+     (ArchiveKitTests/Fixtures/rar/retry-name.rar).
 Related (shim-side, not a vendor patch): UnrarShim.cpp calls ErrHandler.Clean()
 before each header read because the engine's global error state is sticky and
 both call tails convert it into per-call return codes; and treats per-call

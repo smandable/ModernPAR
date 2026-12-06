@@ -194,6 +194,15 @@ FIXTURES = {
         file_entry("sticky/f.txt", "f\n"),
         dir_entry("sticky", mode=0o041777),
     ],
+    # A folder named with "?" that nobody may open, stored before its file:
+    # creating the file fails, and UnRAR then retries under a name with "_"
+    # for "?", which is the name of an earlier entry.
+    "retry-name.rar": [
+        file_entry("lock_ed/f.txt", "real\n"),
+        dir_entry("lock?ed", mode=0o040000),
+        file_entry("lock?ed/f.txt", "locked\n"),
+        file_entry("z.txt", "z\n"),
+    ],
     # A link to "." and a file written beneath the link's name.
     "link-paths.rar": [
         link_entry("lnk", "."),
@@ -203,12 +212,49 @@ FIXTURES = {
 }
 
 
+def rar3_stored_entry(name, data):
+    """A RAR 1.5-4.x file header (stored, Unix host) and its data."""
+    encoded = name.encode("utf-8")
+    fields = (
+        bytes([0x74])
+        + struct.pack("<HH", 0x8000, 32 + len(encoded))
+        + struct.pack("<IIBIIBBH", len(data), len(data), 3,
+                      zlib.crc32(data) & 0xFFFFFFFF, 0x5B9A0000, 29, 0x30,
+                      len(encoded))
+        + struct.pack("<I", 0o100644)
+        + encoded
+    )
+    return struct.pack("<H", zlib.crc32(fields) & 0xFFFF) + fields + data
+
+
+def with_rar3_entry(original, entry):
+    """A RAR 3.x archive with one more entry before its end-of-archive block."""
+    end = original[-7:]
+    assert end[2] == 0x7B, "expected an end-of-archive block"
+    return original[:-7] + entry + end
+
+
+# Built from a fixture already in this folder (see README.md).
+DERIVED = {
+    # rar3-partly-encrypted.rar plus a stored entry whose name is longer than
+    # a Mac file name may be: a wrong password and a name the disk refuses in
+    # one run.
+    "rar3-partly-encrypted-long-name.rar": (
+        "rar3-partly-encrypted.rar",
+        rar3_stored_entry("n" * 296 + ".txt", b"too long\n"),
+    ),
+}
+
+
 def main():
     if len(sys.argv) != 2:
         sys.exit("usage: make-handbuilt-rar5.py <folder>")
     folder = Path(sys.argv[1])
     for name, entries in FIXTURES.items():
         (folder / name).write_bytes(archive(entries))
+        print(name)
+    for name, (source, entry) in DERIVED.items():
+        (folder / name).write_bytes(with_rar3_entry((folder / source).read_bytes(), entry))
         print(name)
 
 

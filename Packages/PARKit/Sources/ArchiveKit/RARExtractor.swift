@@ -580,7 +580,10 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
             return .badPassword
         case UNRARSHIM_VOLUME_MISSING:
             return .volumeMissing(missingVolume ?? "(unknown volume)")
-        case UNRARSHIM_BAD_DATA where passwordWasConsulted && wrongPasswordLikely:
+        case UNRARSHIM_BAD_DATA where passwordWasConsulted && wrongPasswordLikely,
+            // The first failure may be a file the disk refused, with the wrong-password
+            // signature in the data failures after it.
+            UNRARSHIM_CREATE_ERROR where passwordWasConsulted && wrongPasswordLikely:
             // RAR3 cannot distinguish a wrong password from corrupt data (no password check
             // value — decryption garbage just fails the CRC). When a password was asked for
             // and every failure was an encrypted entry, treat it as a wrong password so the

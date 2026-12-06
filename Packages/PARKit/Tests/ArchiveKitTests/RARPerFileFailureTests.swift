@@ -15,7 +15,8 @@ struct RARPerFileFailureTests {
         .appendingPathComponent("Fixtures/rar")
 
     private func extract(
-        _ archive: String, disposal: SegmentDisposal = .deletePermanently
+        _ archive: String, disposal: SegmentDisposal = .deletePermanently,
+        password: String? = nil, keepBroken: Bool = false
     ) async throws -> (events: [EngineEvent], folder: URL) {
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("rar-per-file-\(UUID().uuidString)")
@@ -28,8 +29,8 @@ struct RARPerFileFailureTests {
             folderBookmark: try? ScopedAccess.bookmark(for: folder),
             anchorBookmark: try ScopedAccess.bookmark(for: anchor))
         let stream = RARExtractor(trash: .unavailable).extract(
-            route, options: ExtractOptions(segmentDisposal: disposal),
-            password: CountingPasswordProvider(nil), conflicts: AutoConflictResolver(.cancel))
+            route, options: ExtractOptions(keepBrokenFiles: keepBroken, segmentDisposal: disposal),
+            password: CountingPasswordProvider(password), conflicts: AutoConflictResolver(.cancel))
         var events: [EngineEvent] = []
         for await event in stream { events.append(event) }
         return (events, folder)
@@ -75,6 +76,64 @@ struct RARPerFileFailureTests {
                 atPath: folder.appendingPathComponent("long-name.rar").path))
         let lines = events.compactMap { if case .logLine(let line) = $0 { line } else { nil } }
         #expect(lines.contains { $0.hasPrefix("Could not create \"nnnn") })
+    }
+
+    /// A file that cannot be created under its planned name is not written anywhere else:
+    /// UnRAR's retry under a "corrected" name (here `lock_ed` for `lock?ed`) would land on an
+    /// earlier entry and replace it.
+    @Test func aFileThatCannotBeCreatedIsNotWrittenUnderAnotherName() async throws {
+        let (events, folder) = try await extract("retry-name.rar")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        guard case .finished(.failure(.engine(let code, _))) = events.last else {
+            Issue.record("expected a failed run, got \(events.suffix(3))")
+            return
+        }
+        #expect(code == Int32(UNRARSHIM_CREATE_ERROR.rawValue))
+        let out = folder.appendingPathComponent("retry-name")
+        #expect(
+            try String(contentsOf: out.appendingPathComponent("lock_ed/f.txt"), encoding: .utf8)
+                == "real\n")
+        #expect(
+            try FileManager.default.contentsOfDirectory(
+                atPath: out.appendingPathComponent("lock_ed").path) == ["f.txt"])
+        #expect(
+            !FileManager.default.fileExists(
+                atPath: out.appendingPathComponent("lock?ed/f.txt").path))
+        #expect(
+            rowStatuses(events).map(\.status) == [.ok, .unrecoverableCorrupt, .ok],
+            "got \(rowStatuses(events))")
+    }
+
+    /// A file the disk refuses says nothing about the password: a wrong password on a RAR 3.x
+    /// archive still reads as one (the user is asked again, nothing is placed, not even the
+    /// garbage "keep broken files" would keep), and the right one delivers everything else.
+    @Test func aRefusedFileDoesNotHideAWrongPassword() async throws {
+        let (events, folder) = try await extract(
+            "rar3-partly-encrypted-long-name.rar", password: "wrong", keepBroken: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        guard case .finished(.failure(.badPassword)) = events.last else {
+            Issue.record("expected a wrong password, got \(events.suffix(3))")
+            return
+        }
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: folder.path)
+                == ["rar3-partly-encrypted-long-name.rar"])
+
+        let (good, goodFolder) = try await extract(
+            "rar3-partly-encrypted-long-name.rar", password: "12345678")
+        defer { try? FileManager.default.removeItem(at: goodFolder) }
+        guard case .finished(.failure(.engine(let code, _))) = good.last else {
+            Issue.record("expected a failed run, got \(good.suffix(3))")
+            return
+        }
+        #expect(code == Int32(UNRARSHIM_CREATE_ERROR.rawValue))
+        #expect(
+            rowStatuses(good).map(\.status) == [.ok, .ok, .unrecoverableCorrupt],
+            "got \(rowStatuses(good))")
+        let out = goodFolder.appendingPathComponent("rar3-partly-encrypted-long-name")
+        #expect(
+            try FileManager.default.contentsOfDirectory(atPath: out.path).sorted()
+                == ["bar.txt", "foo.txt"])
     }
 
     // MARK: - Runs that stop part-way

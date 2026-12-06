@@ -98,3 +98,12 @@ each one as a check.
   sticky folder.
 - `link-paths.rar` — a symlink `lnk` to `.`, then `lnk/f.txt` and
   `after.txt`: nothing may be written through the link.
+- `retry-name.rar` — `lock_ed/f.txt`, then a folder `lock?ed/` nobody may
+  open, stored before its file `lock?ed/f.txt`, then `z.txt`: the locked
+  file cannot be created, and must not be written as `lock_ed/f.txt` (over
+  the first entry) instead.
+
+The script also writes `rar3-partly-encrypted-long-name.rar`:
+`rar3-partly-encrypted.rar` (below) with one more stored entry, named with
+300 bytes, before its end-of-archive block — a wrong password and a name the
+disk refuses in one run. Its password is `12345678`.

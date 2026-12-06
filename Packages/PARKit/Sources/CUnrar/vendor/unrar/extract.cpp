@@ -1392,7 +1392,13 @@ void CmdExtract::ExtrCreateDir(Archive &Arc,const std::wstring &ArcFileName)
     {
       CreatePath(DestFileName,true,Cmd->DisableNames);
       MDCode=MakeDir(DestFileName,!Cmd->IgnoreGeneralAttr,Arc.FileHead.FileAttr);
+      // LOCAL PATCH (ModernPAR, see ../VENDORED.txt #6): no corrected-name
+      // retry when the caller set the whole destination name.
+#ifdef RARDLL
+      if (MDCode!=MKDIR_SUCCESS && Cmd->DllDestName.empty() && !IsNameUsable(DestFileName))
+#else
       if (MDCode!=MKDIR_SUCCESS && !IsNameUsable(DestFileName))
+#endif
       {
         uiMsg(UIMSG_CORRECTINGNAME,Arc.FileName);
         std::wstring OrigName=DestFileName;
@@ -1474,7 +1480,13 @@ bool CmdExtract::ExtrCreateFile(Archive &Arc,File &CurFile,bool WriteOnly)
 #ifdef RARDLL
         Cmd->DllError=ERAR_ECREATE;
 #endif
+        // LOCAL PATCH (ModernPAR, see ../VENDORED.txt #6): no corrected-name
+        // retry when the caller set the whole destination name.
+#ifdef RARDLL
+        if (Cmd->DllDestName.empty() && !IsNameUsable(DestFileName))
+#else
         if (!IsNameUsable(DestFileName))
+#endif
         {
           uiMsg(UIMSG_CORRECTINGNAME,Arc.FileName);
 

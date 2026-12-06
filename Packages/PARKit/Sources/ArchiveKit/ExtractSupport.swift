@@ -234,7 +234,10 @@ final class ExtractBridge: @unchecked Sendable {
     private var succeededCount = 0
     private var failedCount = 0
     private var skippedCount = 0
-    private var allFailuresWereLegacyEncrypted = true
+    /// Failures of an entry's data (not of creating its file), and whether every one of them
+    /// was a pre-RAR5 encrypted entry: the wrong-password signature.
+    private var dataFailedCount = 0
+    private var allDataFailuresWereLegacyEncrypted = true
     private var missingVolumeName: String?
     private var visitedVolumePaths: [String] = []
     /// Rows shown as extracting whose entry has not ended yet (started, not done or skipped).
@@ -374,9 +377,10 @@ final class ExtractBridge: @unchecked Sendable {
             skippedCount += 1
         } else {
             failedCount += 1
-            // A file that could not be created says nothing about the password.
-            if !legacyEncrypted || code == Int32(UNRARSHIM_CREATE_ERROR.rawValue) {
-                allFailuresWereLegacyEncrypted = false
+            // A file that could not be created says nothing about the password, either way.
+            if code != Int32(UNRARSHIM_CREATE_ERROR.rawValue) {
+                dataFailedCount += 1
+                if !legacyEncrypted { allDataFailuresWereLegacyEncrypted = false }
             }
         }
         if let row { openRows.remove(row.id) }
@@ -482,12 +486,14 @@ final class ExtractBridge: @unchecked Sendable {
         return skippedCount
     }
 
-    /// True when every per-file failure was a pre-RAR5 encrypted entry — combined with "a
-    /// password was asked for", that is the legacy wrong-password signature (RAR2/3 have no
-    /// password check value, so a wrong key only ever surfaces as a CRC failure).
+    /// True when every failure of an entry's data was a pre-RAR5 encrypted entry — combined
+    /// with "a password was asked for", that is the legacy wrong-password signature (RAR2/3
+    /// have no password check value, so a wrong key only ever surfaces as a CRC failure).
+    /// Files that could not be created are left out: they neither show nor rule out a wrong
+    /// password.
     var failuresLookLikeWrongPassword: Bool {
         lock.lock()
         defer { lock.unlock() }
-        return failedCount > 0 && allFailuresWereLegacyEncrypted
+        return dataFailedCount > 0 && allDataFailuresWereLegacyEncrypted
     }
 }
