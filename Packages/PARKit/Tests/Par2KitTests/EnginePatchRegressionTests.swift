@@ -48,41 +48,37 @@ struct EnginePatchRegressionTests {
         }
     }
 
-    /// Runs `par2shim_repair` on its own thread and waits for it. The wait is a hang detector
-    /// only (a deadlocked engine never returns): it is far longer than any honest run, even
-    /// one queued behind other suites' engine work.
+    /// Runs `par2shim_repair` on its own thread and resumes the caller when it returns. The
+    /// wait for it holds no Swift concurrency thread; the test step's watchdog is the hang
+    /// detector. Optional, as callers compare it with expected results.
     private func runShim(
         anchor: URL, extraFiles: [URL] = [], repair: Bool, threads: UInt32 = 0,
         controller: Controller
-    ) -> Par2ShimResult? {
-        final class Box: @unchecked Sendable { var result: Par2ShimResult? }
-        let box = Box()
-        let done = DispatchSemaphore(value: 0)
-        let thread = Thread {
-            let context = Unmanaged.passUnretained(controller).toOpaque()
-            let paths = extraFiles.map { strdup($0.path) }
-            defer { for path in paths { free(path) } }
-            let pointers: [UnsafePointer<CChar>?] = paths.map { UnsafePointer($0) }
-            box.result = pointers.withUnsafeBufferPointer { buffer in
-                par2shim_repair(
-                    anchor.path, nil, buffer.baseAddress, buffer.count, threads, 0,
-                    repair ? 1 : 0,
-                    { context, line, _ in
-                        guard let context, let line else { return }
-                        Unmanaged<Controller>.fromOpaque(context).takeUnretainedValue()
-                            .append(String(cString: line))
-                    }, context,
-                    { context in
-                        guard let context else { return 0 }
-                        return Unmanaged<Controller>.fromOpaque(context).takeUnretainedValue()
-                            .isCancelled ? 1 : 0
-                    }, context)
-            }
-            done.signal()
+    ) async -> Par2ShimResult? {
+        await withCheckedContinuation { (done: CheckedContinuation<Par2ShimResult?, Never>) in
+            Thread {
+                let context = Unmanaged.passUnretained(controller).toOpaque()
+                let paths = extraFiles.map { strdup($0.path) }
+                defer { for path in paths { free(path) } }
+                let pointers: [UnsafePointer<CChar>?] = paths.map { UnsafePointer($0) }
+                let result = pointers.withUnsafeBufferPointer { buffer in
+                    par2shim_repair(
+                        anchor.path, nil, buffer.baseAddress, buffer.count, threads, 0,
+                        repair ? 1 : 0,
+                        { context, line, _ in
+                            guard let context, let line else { return }
+                            Unmanaged<Controller>.fromOpaque(context).takeUnretainedValue()
+                                .append(String(cString: line))
+                        }, context,
+                        { context in
+                            guard let context else { return 0 }
+                            return Unmanaged<Controller>.fromOpaque(context)
+                                .takeUnretainedValue().isCancelled ? 1 : 0
+                        }, context)
+                }
+                done.resume(returning: result)
+            }.start()
         }
-        thread.start()
-        guard done.wait(timeout: .now() + .seconds(600)) == .success else { return nil }
-        return box.result
     }
 
     private func scratchDirectory(_ tag: String) throws -> URL {
@@ -113,7 +109,7 @@ struct EnginePatchRegressionTests {
     /// A real set over small random files (4 KiB slices), made by the embedded engine.
     private func makeSet(
         in dir: URL, files: [(name: String, size: Int)], recoveryBlocks: UInt32 = 32
-    ) throws -> (par: URL, files: [URL]) {
+    ) async throws -> (par: URL, files: [URL]) {
         var urls: [URL] = []
         for file in files {
             let url = dir.appendingPathComponent(file.name)
@@ -121,7 +117,7 @@ struct EnginePatchRegressionTests {
             urls.append(url)
         }
         let par = dir.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: urls, blockSize: 4096, recoveryBlockCount: recoveryBlocks)
         return (par, urls)
     }
@@ -158,36 +154,39 @@ struct EnginePatchRegressionTests {
             try writeDistinctFile(file, mebibytes: 32, seed: UInt8(index + 1))
         }
         let parPath = dir.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: parPath, files: files, blockSize: 65536, recoveryBlockCount: 8)
 
         let controller = Controller(cancelWhen: { $0.hasPrefix("Scanning: ") })
-        let result = runShim(anchor: parPath, repair: false, threads: 0, controller: controller)
+        let result = await runShim(
+            anchor: parPath, repair: false, threads: 0, controller: controller)
         let returned = try #require(result, "the cancelled verify never returned")
         #expect(returned == PAR2SHIM_CANCELLED)
 
         // The engine is usable again afterwards: an uncancelled verify of the same set passes.
-        let again = runShim(anchor: parPath, repair: false, controller: Controller())
+        let again = await runShim(anchor: parPath, repair: false, controller: Controller())
         #expect(again == PAR2SHIM_SUCCESS)
     }
 
     // MARK: - A Main packet that lists one File ID twice
 
     @Test(arguments: ["repeated", "listedInBoth"])
-    func mainPacketRepeatingAFileIDIsRefused(_ shape: String) throws {
+    func mainPacketRepeatingAFileIDIsRefused(_ shape: String) async throws {
         // The engine built one source-file object per Main packet ENTRY, so a repeated ID put
         // the same object at two indices: blocks counted twice, two file threads on one file,
         // and a repair that wrote past the end of its block lists. The engine now refuses the
         // set before it scans or touches anything.
         let dir = try scratchDirectory("dup-id")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
+        let set = try await makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
         try rewriteMain(in: dir) { recoverable, other in
             shape == "repeated"
                 ? (recoverable + [recoverable[0]], other) : (recoverable, other + [recoverable[0]])
         }
         let verify = Controller()
-        #expect(runShim(anchor: set.par, repair: false, controller: verify) == PAR2SHIM_LOGIC_ERROR)
+        #expect(
+            await runShim(anchor: set.par, repair: false, controller: verify)
+                == PAR2SHIM_LOGIC_ERROR)
         #expect(verify.lines.contains { $0.contains("more than once") })
 
         // A repair is refused the same way, and leaves the damaged file as it is.
@@ -195,7 +194,9 @@ struct EnginePatchRegressionTests {
         damaged.replaceSubrange(0..<8192, with: Data(count: 8192))
         try damaged.write(to: set.files[0])
         let repair = Controller()
-        #expect(runShim(anchor: set.par, repair: true, controller: repair) == PAR2SHIM_LOGIC_ERROR)
+        #expect(
+            await runShim(anchor: set.par, repair: true, controller: repair) == PAR2SHIM_LOGIC_ERROR
+        )
         #expect(try Data(contentsOf: set.files[0]) == damaged)
         #expect(!FileManager.default.fileExists(atPath: set.files[0].path + ".1"))
     }
@@ -248,7 +249,7 @@ struct EnginePatchRegressionTests {
         }
     }
 
-    @Test func twoMembersNamingOneFileAreReportedAsADuplicateEveryTime() throws {
+    @Test func twoMembersNamingOneFileAreReportedAsADuplicateEveryTime() async throws {
         // Two FileDesc packets with different IDs but the same name make two set members
         // whose target is one file. The duplicate check and the claim on the file were taken
         // under separate holds of one lock, around the file's open, so both file threads could
@@ -257,7 +258,7 @@ struct EnginePatchRegressionTests {
         // the name as taken. (Unpatched, both wait in the open and no duplicate is reported.)
         let dir = try scratchDirectory("dup-name")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
+        let set = try await makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
         try Par2Surgery.rewrite(folder: dir) { packet in
             guard packet.type == Par2Surgery.fileDescType,
                 Par2Surgery.fileDesc(packet.body).name == "b.bin"
@@ -274,25 +275,27 @@ struct EnginePatchRegressionTests {
         })
         // Only for the unpatched engine, which never reports the duplicate.
         gate.releaseContinually(after: .seconds(5))
-        #expect(runShim(anchor: set.par, repair: false, threads: 2, controller: controller) != nil)
+        #expect(
+            await runShim(anchor: set.par, repair: false, threads: 2, controller: controller) != nil
+        )
         let duplicates = controller.lines.filter { $0.hasSuffix("a.bin is a duplicate.") }
         #expect(duplicates.count == 1, "\(controller.lines)")
     }
 
-    @Test func anExtraFileListedTwiceIsScannedOnce() throws {
+    @Test func anExtraFileListedTwiceIsScannedOnce() async throws {
         // The extra-file scan had the same split check and claim. Both entries name one FIFO;
         // a thread that gets past the check waits in its open until the gate releases it, so
         // unpatched, both entries are scanned and the file is reported twice.
         let dir = try scratchDirectory("dup-extra")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let set = try makeSet(in: dir, files: [("a.bin", 40_000)])
+        let set = try await makeSet(in: dir, files: [("a.bin", 40_000)])
         try FileManager.default.removeItem(at: set.files[0])
         let gate = try FifoGate(dir.appendingPathComponent("extra.bin"))
         defer { gate.finish() }
         gate.releaseContinually(after: .seconds(2))
         let controller = Controller()
         #expect(
-            runShim(
+            await runShim(
                 anchor: set.par, extraFiles: [gate.url, gate.url], repair: false, threads: 2,
                 controller: controller) != nil)
         let reports = controller.lines.filter { $0.hasPrefix("File: \"extra.bin\"") }
@@ -301,7 +304,7 @@ struct EnginePatchRegressionTests {
 
     // MARK: - ".par2" in a folder name
 
-    @Test func renamedDataIsFoundInAFolderWhoseNameContainsPar2() throws {
+    @Test func renamedDataIsFoundInAFolderWhoseNameContainsPar2() async throws {
         // The engine decided whether an extra file was a PAR2 file by looking for ".par2"
         // anywhere in its full path, so in a folder such as "show.par2-files" every data file
         // was skipped by the scan and renamed data was never found.
@@ -309,13 +312,13 @@ struct EnginePatchRegressionTests {
         defer { try? FileManager.default.removeItem(at: parent) }
         let dir = parent.appendingPathComponent("show.par2-files")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let set = try makeSet(
+        let set = try await makeSet(
             in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)], recoveryBlocks: 4)
         let renamed = dir.appendingPathComponent("b-renamed.bin")
         try FileManager.default.moveItem(at: set.files[1], to: renamed)
 
         let controller = Controller()
-        let result = runShim(
+        let result = await runShim(
             anchor: set.par, extraFiles: [set.files[0], renamed], repair: false,
             controller: controller)
         #expect(result == PAR2SHIM_REPAIR_POSSIBLE)
@@ -324,14 +327,14 @@ struct EnginePatchRegressionTests {
 
     // MARK: - A file description with an empty name
 
-    @Test func descriptionWithAnEmptyNameIsIgnoredInsteadOfFailingTheRun() throws {
+    @Test func descriptionWithAnEmptyNameIsIgnoredInsteadOfFailingTheRun() async throws {
         // A name whose first byte is NUL reads as "" in the engine, and the filename
         // translation indexed its first character unchecked: std::out_of_range ended the whole
         // run (and would abort the CLI). The description is now rejected like any malformed
         // packet, and the rest of the set is still verified.
         let dir = try scratchDirectory("empty-name")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
+        let set = try await makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
         try Par2Surgery.rewrite(folder: dir) { packet in
             guard packet.type == Par2Surgery.fileDescType,
                 Par2Surgery.fileDesc(packet.body).name == "b.bin"
@@ -341,7 +344,7 @@ struct EnginePatchRegressionTests {
             return [Par2Surgery.Packet(type: packet.type, body: body)]
         }
         let controller = Controller()
-        let result = runShim(anchor: set.par, repair: false, controller: controller)
+        let result = await runShim(anchor: set.par, repair: false, controller: controller)
         #expect(result == PAR2SHIM_FILE_IO_ERROR)
         #expect(controller.lines.contains("Target: \"a.bin\" - found."))
         #expect(!controller.lines.contains { $0.hasPrefix("engine exception") })
@@ -349,33 +352,37 @@ struct EnginePatchRegressionTests {
 
     // MARK: - A set without slice checksums
 
-    @Test func intactSetWithoutSliceChecksumsVerifiesClean() throws {
+    @Test func intactSetWithoutSliceChecksumsVerifiesClean() async throws {
         // With no IFSC packets anywhere the engine can only compare whole-file hashes, but its
         // whole-file branch hashed into a shadowing local and compared the outer, never
         // computed, value: no file ever matched and an intact set read as damaged.
         let dir = try scratchDirectory("no-ifsc")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 9_000)])
+        let set = try await makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 9_000)])
         try Par2Surgery.rewrite(folder: dir) { $0.type == Par2Surgery.ifscType ? [] : [$0] }
         let controller = Controller()
-        #expect(runShim(anchor: set.par, repair: false, controller: controller) == PAR2SHIM_SUCCESS)
+        #expect(
+            await runShim(anchor: set.par, repair: false, controller: controller)
+                == PAR2SHIM_SUCCESS)
         #expect(controller.lines.filter { $0.contains(" is a perfect match for ") }.count == 2)
         #expect(controller.lines.contains { $0.hasPrefix("All files are correct") })
     }
 
     // MARK: - A non-recovery member with no description
 
-    @Test func undescribedNonRecoveryMemberDoesNotFailTheVerify() throws {
+    @Test func undescribedNonRecoveryMemberDoesNotFailTheVerify() async throws {
         // The loop that reports members without a description never advanced its file
         // number, so every one was reported as recoverable file 1 and failed the verify,
         // even when it was a non-recovery member that the set does not protect.
         let dir = try scratchDirectory("undescribed-other")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 9_000)])
+        let set = try await makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 9_000)])
         let unknownID = Data((0..<16).map { _ in UInt8.random(in: .min ... .max) })
         try rewriteMain(in: dir) { recoverable, other in (recoverable, other + [unknownID]) }
         let controller = Controller()
-        #expect(runShim(anchor: set.par, repair: false, controller: controller) == PAR2SHIM_SUCCESS)
+        #expect(
+            await runShim(anchor: set.par, repair: false, controller: controller)
+                == PAR2SHIM_SUCCESS)
         #expect(
             controller.lines.contains("No details available for non-recoverable file number 1"))
         #expect(!controller.lines.contains { $0.contains("for recoverable file number") })
@@ -386,13 +393,13 @@ struct EnginePatchRegressionTests {
     /// Adds `content` to the set in `dir` as a NON-recovery member called `name`: its FileDesc
     /// and IFSC packets come from a one-file set made beside it, its ID goes in the Main
     /// packet's non-recovery list, and the file itself is written into `dir`.
-    private func addNonRecoveryMember(_ name: String, content: Data, to dir: URL) throws {
+    private func addNonRecoveryMember(_ name: String, content: Data, to dir: URL) async throws {
         let side = try scratchDirectory("other-member")
         defer { try? FileManager.default.removeItem(at: side) }
         let file = side.appendingPathComponent(name)
         try content.write(to: file)
         let sidePar = side.appendingPathComponent("side.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: sidePar, files: [file], blockSize: 4096, recoveryBlockCount: 1)
         let sidePackets = try Par2Surgery.read(sidePar)
         let desc = try #require(sidePackets.first { $0.type == Par2Surgery.fileDescType })
@@ -411,41 +418,41 @@ struct EnginePatchRegressionTests {
         try content.write(to: dir.appendingPathComponent(name))
     }
 
-    @Test func repairNeverMovesANonRecoveryFileOntoARecoverableName() throws {
+    @Test func repairNeverMovesANonRecoveryFileOntoARecoverableName() async throws {
         // n.bin is a non-recovery member holding exactly a.bin's data, and a.bin is missing.
         // The scan of n.bin full-matched a.bin, gave a.bin n.bin's file as its complete copy,
         // and the repair then RENAMED n.bin to a.bin: the non-recovery file vanished. Its
         // blocks now count as a partial match, so the repair copies them and n.bin stays.
         let dir = try scratchDirectory("other-full-match")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
+        let set = try await makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
         let original = try Data(contentsOf: set.files[0])
-        try addNonRecoveryMember("n.bin", content: original, to: dir)
+        try await addNonRecoveryMember("n.bin", content: original, to: dir)
         try FileManager.default.removeItem(at: set.files[0])
         let other = dir.appendingPathComponent("n.bin")
 
         let controller = Controller()
-        let result = runShim(anchor: set.par, repair: true, controller: controller)
+        let result = await runShim(anchor: set.par, repair: true, controller: controller)
         #expect(result == PAR2SHIM_SUCCESS)
         #expect(try Data(contentsOf: set.files[0]) == original)
         #expect(try Data(contentsOf: other) == original, "the non-recovery file was moved")
         #expect(!controller.lines.contains { $0.contains("is a match for \"a.bin\"") })
     }
 
-    @Test func intactNonRecoveryFileHoldingARecoverableBlockIsConfirmedPresent() throws {
+    @Test func intactNonRecoveryFileHoldingARecoverableBlockIsConfirmedPresent() async throws {
         // 0n.bin is a non-recovery member whose first slice is also a slice of a.bin, and it
         // is scanned first (one file thread, sorted by name). Its scan found that slice and
         // returned early, so its own whole-file check never ran and the intact file was never
         // confirmed: the app reported it missing. It now still gets the whole-file check.
         let dir = try scratchDirectory("other-partial-match")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
+        let set = try await makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
         var content = try Data(contentsOf: set.files[0]).prefix(4096)
         content.append(Data((0..<5000).map { _ in UInt8.random(in: .min ... .max) }))
-        try addNonRecoveryMember("0n.bin", content: Data(content), to: dir)
+        try await addNonRecoveryMember("0n.bin", content: Data(content), to: dir)
 
         let controller = Controller()
-        _ = runShim(anchor: set.par, repair: false, threads: 1, controller: controller)
+        _ = await runShim(anchor: set.par, repair: false, threads: 1, controller: controller)
         #expect(
             controller.lines.contains {
                 $0.hasSuffix("/0n.bin is a perfect match for 0n.bin")
@@ -501,7 +508,7 @@ struct EnginePatchRegressionTests {
 
     // MARK: - Control bytes in printed names
 
-    @Test func aDescriptionNameWithLineBreaksCannotForgeEngineLines() throws {
+    @Test func aDescriptionNameWithLineBreaksCannotForgeEngineLines() async throws {
         // The whole-file match line printed the description's name untranslated, and the
         // translation's own notice printed the raw byte too, so a name holding line breaks
         // came out as lines of its own choosing. Every printed name now escapes them as %XX.
@@ -514,7 +521,7 @@ struct EnginePatchRegressionTests {
         let empty = dir.appendingPathComponent("e.bin")
         try Data().write(to: empty)
         let par = dir.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: [a, empty], blockSize: 4096, recoveryBlockCount: 4)
         try Par2Surgery.rewrite(folder: dir) { packet in
             guard packet.type == Par2Surgery.fileDescType,
@@ -530,7 +537,7 @@ struct EnginePatchRegressionTests {
             to: dir.appendingPathComponent(crafted.replacingOccurrences(of: "\n", with: "%0A")))
 
         let controller = Controller()
-        let result = runShim(anchor: par, repair: false, controller: controller)
+        let result = await runShim(anchor: par, repair: false, controller: controller)
         #expect(result == PAR2SHIM_SUCCESS)
         #expect(controller.lines.contains("Target: \"a.bin\" - found."))
         #expect(!controller.lines.contains(forged))
@@ -540,13 +547,13 @@ struct EnginePatchRegressionTests {
 
     // MARK: - Two descriptions of one file
 
-    @Test func aFileDescribedTwoWaysIsRefused() throws {
+    @Test func aFileDescribedTwoWaysIsRefused() async throws {
         // The index file's description of b.bin names another file; the volumes keep the real
         // one. The engine kept whichever it read first, so the name it used depended on the
         // order it found the files in, not on anything the app had checked.
         let dir = try scratchDirectory("two-descriptions")
         defer { try? FileManager.default.removeItem(at: dir) }
-        let set = try makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
+        let set = try await makeSet(in: dir, files: [("a.bin", 40_000), ("b.bin", 40_000)])
         let packets = try Par2Surgery.read(set.par)
         let main = try #require(packets.first { $0.type == Par2Surgery.mainType })
         let changed = packets.map { packet -> Par2Surgery.Packet in
@@ -560,7 +567,7 @@ struct EnginePatchRegressionTests {
         try Par2Surgery.encode(changed, setID: MD5Digest.hash(main.body).bytes).write(to: set.par)
 
         let controller = Controller()
-        let result = runShim(anchor: set.par, repair: true, controller: controller)
+        let result = await runShim(anchor: set.par, repair: true, controller: controller)
         #expect(result == PAR2SHIM_LOGIC_ERROR)
         #expect(controller.lines.contains { $0.contains("in two different ways") })
         #expect(!controller.lines.contains { $0.hasPrefix("Target: ") })

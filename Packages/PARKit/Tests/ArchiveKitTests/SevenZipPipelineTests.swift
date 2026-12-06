@@ -63,7 +63,7 @@ struct SevenZipPipelineTests {
                 at: Self.fixtures.appendingPathComponent(name), to: url)
         }
         let parFile = folder.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: parFile, files: payload, blockSize: 4096, recoveryBlockCount: 8)
 
         let session = OperationSession()

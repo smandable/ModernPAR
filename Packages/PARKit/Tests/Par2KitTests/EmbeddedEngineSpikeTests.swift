@@ -43,32 +43,34 @@ struct EmbeddedEngineSpikeTests {
         return dir
     }
 
-    private func runShim(anchor: URL, repair: Bool, sink: LogSink) -> Par2ShimResult {
-        let context = Unmanaged.passUnretained(sink).toOpaque()
-        return par2shim_repair(
-            anchor.path, nil, nil, 0, 0, 0, repair ? 1 : 0,
-            { context, line, _ in
-                guard let context, let line else { return }
-                Unmanaged<LogSink>.fromOpaque(context).takeUnretainedValue()
-                    .append(String(cString: line))
-            }, context, nil, nil)
+    private func runShim(anchor: URL, repair: Bool, sink: LogSink) async -> Par2ShimResult {
+        await runOnEngineQueue {
+            let context = Unmanaged.passUnretained(sink).toOpaque()
+            return par2shim_repair(
+                anchor.path, nil, nil, 0, 0, 0, repair ? 1 : 0,
+                { context, line, _ in
+                    guard let context, let line else { return }
+                    Unmanaged<LogSink>.fromOpaque(context).takeUnretainedValue()
+                        .append(String(cString: line))
+                }, context, nil, nil)
+        }
     }
 
     @Test func linkedEngineReportsPinnedVersion() {
         #expect(String(cString: par2shim_version()) == "par2cmdline-turbo 1.5.0")
     }
 
-    @Test func verifyIntactGoldenSetSucceeds() throws {
+    @Test func verifyIntactGoldenSetSucceeds() async throws {
         let dir = try stageFixture()
         defer { try? FileManager.default.removeItem(at: dir) }
         let sink = LogSink()
-        let result = runShim(
+        let result = await runShim(
             anchor: dir.appendingPathComponent("set.par2"), repair: false, sink: sink)
         #expect(result == PAR2SHIM_SUCCESS)
         #expect(sink.lines.contains { $0.contains("All files are correct") })
     }
 
-    @Test func damagedSetVerifiesAsRepairableThenRepairs() throws {
+    @Test func damagedSetVerifiesAsRepairableThenRepairs() async throws {
         let dir = try stageFixture()
         defer { try? FileManager.default.removeItem(at: dir) }
         let victim = dir.appendingPathComponent("file-a.bin")
@@ -78,21 +80,21 @@ struct EmbeddedEngineSpikeTests {
         try damaged.write(to: victim)
 
         let verifySink = LogSink()
-        let verdict = runShim(
+        let verdict = await runShim(
             anchor: dir.appendingPathComponent("set.par2"), repair: false, sink: verifySink)
         #expect(verdict == PAR2SHIM_REPAIR_POSSIBLE)
         #expect(verifySink.lines.contains { $0.contains("Repair is possible") })
 
         let repairSink = LogSink()
-        let outcome = runShim(
+        let outcome = await runShim(
             anchor: dir.appendingPathComponent("set.par2"), repair: true, sink: repairSink)
         #expect(outcome == PAR2SHIM_SUCCESS)
         #expect(try Data(contentsOf: victim) == original)  // byte-identical restoration
     }
 
-    @Test func missingPar2FileFailsCleanlyThroughTheCABI() {
+    @Test func missingPar2FileFailsCleanlyThroughTheCABI() async {
         let sink = LogSink()
-        let result = runShim(
+        let result = await runShim(
             anchor: FileManager.default.temporaryDirectory
                 .appendingPathComponent("does-not-exist-\(UUID().uuidString).par2"),
             repair: false, sink: sink)

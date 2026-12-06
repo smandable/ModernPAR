@@ -565,6 +565,26 @@ Four layers, all runnable in CI on `macos-26` (`swift test` headless + `xcodebui
 
 ## Post-1.0 maintenance
 
+> **v2.0.0 (shipped 2026-12-06) — the post-1.1 feature, safety and interface work, as one
+> release.** Seven PRs (#4–#10), held on `main` and released together; major rather than minor
+> for the size of the change, nothing is incompatible: settings, post-processing rules and
+> existing sets carry over.
+> - **Features:** Finder Services (verify/extract, create), recovery-file count and a recovery
+>   file preview in New PAR2 Set (#4); sortable file list, Quick Look / Show in Finder,
+>   completion notifications, the PAR2 CPU-core limit and VoiceOver (#5); 7z extraction via
+>   libarchive, SFV/MD5 checking, PAR2 sets that span subfolders, folder opens that open every
+>   set inside, and par2cmdline-turbo 1.5.0 (#7).
+> - **Safety (#6, #8):** four rounds of independent review across the engine, PAR1,
+>   extraction and windows. PAR2 member paths are confined to the set's folder, RAR entries
+>   and links each get a place of their own (the vendored trees now carry 21 turbo and 8 UnRAR
+>   local patches), PAR1 repair rebuilds and checks before it renames anything, and path text is
+>   split on Unicode scalars, never Characters.
+> - **Interface (#9, #10):** a 30-finding audit of the running app, all fixed: menu names
+>   (New PAR2 Set, Verify and Repair, Run Post-Processing), the output pane renamed the Log,
+>   File ▸ Open Recent, window titles, status line wording and icons, the Settings tab layout
+>   (Unrar → Extraction), file list column widths, and "canceled" spelled one way.
+> - 1,207 tests.
+
 > **v1.1.0 (shipped 2026-09-15) — data-safety fixes + the "Blocks needed" column.** Worked by
 > four parallel sessions in separate worktrees and integrated by a dedicated merge session
 > (linear replay, then one adversarial review of the whole integrated diff).

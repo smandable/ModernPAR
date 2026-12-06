@@ -53,7 +53,7 @@ struct EngineInputGuardTests {
         let empty = folder.appendingPathComponent("empty.bin")
         try Data().write(to: empty)
         let par = folder.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: [a, empty], blockSize: 4096, recoveryBlockCount: 4)
 
         let events = try await run(anchor: par)
@@ -65,7 +65,7 @@ struct EngineInputGuardTests {
     /// A set whose member `link/x.bin` is described ONLY in an extra file the engine reads
     /// packets from (`evil<suffix>`), with `link` a symbolic link out of the set's folder and
     /// x.bin missing, so a repair would write it there. Returns the set and the outside folder.
-    private func stageDescriptionOutsideTheSet(suffix: String) throws -> (
+    private func stageDescriptionOutsideTheSet(suffix: String) async throws -> (
         root: URL, par: URL, outside: URL
     ) {
         let root = try scratch("hidden-desc")
@@ -79,7 +79,7 @@ struct EngineInputGuardTests {
         try random(40_000).write(to: a)
         try random(20_000).write(to: x)
         let par = folder.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: [a, x], blockSize: 4096, recoveryBlockCount: 20)
 
         var hidden: Par2Surgery.Packet?
@@ -102,7 +102,7 @@ struct EngineInputGuardTests {
 
     @Test(arguments: [".par2.dat", ".PAR2.bin"])
     func aDescriptionTheGuardNeverSawIsNotUsed(suffix: String) async throws {
-        let staged = try stageDescriptionOutsideTheSet(suffix: suffix)
+        let staged = try await stageDescriptionOutsideTheSet(suffix: suffix)
         defer { try? FileManager.default.removeItem(at: staged.root) }
 
         _ = try await run(anchor: staged.par, repairs: true)
@@ -147,7 +147,7 @@ struct EngineInputGuardTests {
         try random(40_000).write(to: a)
         try random(40_000).write(to: b)
         let par = dir.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: par, files: [a, b], blockSize: 4096, recoveryBlockCount: 8)
         let packets = try Par2Surgery.read(par)
         let main = try #require(packets.first { $0.type == Par2Surgery.mainType })

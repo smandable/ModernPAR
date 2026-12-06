@@ -232,7 +232,7 @@ struct EmbeddedEngineTests {
         }
 
         let parPath = dir.appendingPathComponent("made.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: parPath,
             files: [dir.appendingPathComponent("one.bin"), dir.appendingPathComponent("two.bin")],
             blockSize: 1000,
@@ -266,7 +266,7 @@ struct EmbeddedEngineTests {
         try handle.close()
 
         let parPath = dir.appendingPathComponent("big.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: parPath, files: [big], blockSize: 65536, recoveryBlockCount: 16)
 
         /// Flips the cancel flag at the first engine output, recording when, so the test can
@@ -291,21 +291,22 @@ struct EmbeddedEngineTests {
             }
         }
         let controller = CancelAtFirstOutput()
-        let context = Unmanaged.passUnretained(controller).toOpaque()
 
-        let result = par2shim_repair(
-            parPath.path, nil, nil, 0, 0, 0, 0,
-            { context, _, _ in
-                guard let context else { return }
-                Unmanaged<CancelAtFirstOutput>.fromOpaque(context).takeUnretainedValue()
-                    .noteOutput()
-            }, context,
-            { context in
-                guard let context else { return 0 }
-                return Unmanaged<CancelAtFirstOutput>.fromOpaque(context).takeUnretainedValue()
-                    .isCancelled
-                    ? 1 : 0
-            }, context)
+        let result = await runOnEngineQueue {
+            let context = Unmanaged.passUnretained(controller).toOpaque()
+            return par2shim_repair(
+                parPath.path, nil, nil, 0, 0, 0, 0,
+                { context, _, _ in
+                    guard let context else { return }
+                    Unmanaged<CancelAtFirstOutput>.fromOpaque(context).takeUnretainedValue()
+                        .noteOutput()
+                }, context,
+                { context in
+                    guard let context else { return 0 }
+                    return Unmanaged<CancelAtFirstOutput>.fromOpaque(context)
+                        .takeUnretainedValue().isCancelled ? 1 : 0
+                }, context)
+        }
         let returnedAt = ContinuousClock.now
 
         #expect(result == PAR2SHIM_CANCELLED)
@@ -331,7 +332,7 @@ struct EmbeddedEngineTests {
         for _ in 0..<128 { try handle.write(contentsOf: chunk) }
         try handle.close()
         let parPath = dir.appendingPathComponent("big.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: parPath, files: [big], blockSize: 65536, recoveryBlockCount: 128)
         let original = try Data(contentsOf: big)
         var damaged = original
@@ -357,20 +358,21 @@ struct EmbeddedEngineTests {
             }
         }
         let controller = CancelAtRepairing()
-        let context = Unmanaged.passUnretained(controller).toOpaque()
-        let cancelled = par2shim_repair(
-            parPath.path, nil, nil, 0, 0, 0, 1,
-            { context, line, _ in
-                guard let context, let line else { return }
-                Unmanaged<CancelAtRepairing>.fromOpaque(context).takeUnretainedValue()
-                    .note(line: String(cString: line))
-            }, context,
-            { context in
-                guard let context else { return 0 }
-                return Unmanaged<CancelAtRepairing>.fromOpaque(context).takeUnretainedValue()
-                    .isCancelled
-                    ? 1 : 0
-            }, context)
+        let cancelled = await runOnEngineQueue {
+            let context = Unmanaged.passUnretained(controller).toOpaque()
+            return par2shim_repair(
+                parPath.path, nil, nil, 0, 0, 0, 1,
+                { context, line, _ in
+                    guard let context, let line else { return }
+                    Unmanaged<CancelAtRepairing>.fromOpaque(context).takeUnretainedValue()
+                        .note(line: String(cString: line))
+                }, context,
+                { context in
+                    guard let context else { return 0 }
+                    return Unmanaged<CancelAtRepairing>.fromOpaque(context)
+                        .takeUnretainedValue().isCancelled ? 1 : 0
+                }, context)
+        }
         #expect(cancelled == PAR2SHIM_CANCELLED)
 
         // The same set must repair to completion on a fresh run: the interrupted repair left
@@ -385,7 +387,7 @@ struct EmbeddedEngineTests {
 
     // MARK: - One engine operation per process
 
-    @Test func shimNeverRunsTwoEngineOperationsAtOnce() throws {
+    @Test func shimNeverRunsTwoEngineOperationsAtOnce() async throws {
         // Regression: turbo's process-global tables initialize lazily behind unsynchronized
         // first-use guards, and two operations racing through them corrupted the GF(2^16)
         // reciprocal table (in this unoptimized test build, for the life of the process —
@@ -465,18 +467,20 @@ struct EmbeddedEngineTests {
         }
 
         create(0)
-        guard gate.firstInside.wait(timeout: .now() + 300) == .success else {
+        // Every wait here is off the cooperative pool: the operations may queue behind other
+        // tests' engine work first.
+        guard await waitOffThePool(gate.firstInside, timeout: .now() + 300) == .success else {
             Issue.record("the first operation never produced engine output")
             gate.releaseFirst.signal()
             return
         }
         create(1)
         // Only once the second call is really being made does silence prove it is waiting.
-        #expect(gate.secondCalling.wait(timeout: .now() + 60) == .success)
-        Thread.sleep(forTimeInterval: 0.5)
+        #expect(await waitOffThePool(gate.secondCalling, timeout: .now() + 60) == .success)
+        try await Task.sleep(for: .milliseconds(500))
         #expect(!gate.secondStarted, "a second engine operation ran alongside the first")
         gate.releaseFirst.signal()
-        #expect(finished.wait(timeout: .now() + 300) == .success)
+        #expect(await waitOffThePool(finished, timeout: .now() + 300) == .success)
         #expect(gate.secondStarted)
         #expect(gate.result(0) == PAR2SHIM_SUCCESS)
         #expect(gate.result(1) == PAR2SHIM_SUCCESS)

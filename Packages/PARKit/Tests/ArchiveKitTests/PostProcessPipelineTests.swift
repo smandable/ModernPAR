@@ -19,20 +19,19 @@ struct PostProcessPipelineTests {
         .appendingPathComponent("Fixtures/zip")
 
     /// Builds a working folder holding the payload archive + a freshly created PAR2 set
-    /// over it (Par2Create — the same engine-level create the spike pinned). The create blocks
-    /// on the process-wide engine lock, so it must never run on the main actor these tests
-    /// share with every other @MainActor suite.
-    private nonisolated static func makeSet(payloadFixture: URL) throws -> (
+    /// over it (Par2Create — the same engine-level create the spike pinned). The create waits
+    /// for the process-wide engine lock on the engine's own queue, so awaiting it holds neither
+    /// the main actor nor a cooperative thread.
+    private nonisolated static func makeSet(payloadFixture: URL) async throws -> (
         folder: URL, parFile: URL
     ) {
-        #expect(!Thread.isMainThread, "a blocking create must not hold the main actor")
         let folder = FileManager.default.temporaryDirectory
             .appendingPathComponent("pipeline-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let payload = folder.appendingPathComponent(payloadFixture.lastPathComponent)
         try FileManager.default.copyItem(at: payloadFixture, to: payload)
         let parFile = folder.appendingPathComponent("set.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: parFile, files: [payload], blockSize: 4096, recoveryBlockCount: 8)
         return (folder, parFile)
     }
@@ -57,9 +56,7 @@ struct PostProcessPipelineTests {
     private func runPipeline(
         payloadFixture: URL, extractor: any ArchiveExtractor
     ) async throws -> (session: OperationSession, folder: URL) {
-        let (folder, parFile) = try await Task.detached {
-            try Self.makeSet(payloadFixture: payloadFixture)
-        }.value
+        let (folder, parFile) = try await Self.makeSet(payloadFixture: payloadFixture)
         let session = OperationSession()
 
         // Open → verify (the MacPAR loop) with the real embedded turbo engine.

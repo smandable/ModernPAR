@@ -34,7 +34,7 @@ struct Par2BlocksNeededTests {
     }
 
     @Test func verifyReportsEachDamagedVolumesBlocksNeeded() async throws {
-        let set = try DamagedVolumeSet.make()
+        let set = try await DamagedVolumeSet.make()
         defer { set.remove() }
         try set.applyReportedDamage()
 
@@ -49,7 +49,7 @@ struct Par2BlocksNeededTests {
     }
 
     @Test func blocksHeldByOtherFilesCountTowardTheirTarget() async throws {
-        let set = try DamagedVolumeSet.make()
+        let set = try await DamagedVolumeSet.make()
         defer { set.remove() }
         try set.applyForeignDamage()
 
@@ -61,7 +61,7 @@ struct Par2BlocksNeededTests {
     }
 
     @Test func interruptedRepairLeftoversCountOnce() async throws {
-        let set = try DamagedVolumeSet.make()
+        let set = try await DamagedVolumeSet.make()
         defer { set.remove() }
         try set.applyInterruptedRepairShape()
 
@@ -90,7 +90,7 @@ struct Par2BlocksNeededTests {
         try random(block * 20).write(to: a)
         try (random(block * 2) + Data(count: block) + random(block * 2)).write(to: b)
         let parFile = folder.appendingPathComponent("mixed.par2")
-        try Par2Create.createSet(
+        try await Par2Create.createSet(
             parFile: parFile, files: [a, b], blockSize: UInt64(block), recoveryBlockCount: 10)
         try FileManager.default.removeItem(at: b)
         var damaged = try Data(contentsOf: a)
@@ -140,7 +140,7 @@ struct Par2BlocksNeededTests {
             try volume(zeroFrom: 80).write(to: a)
             try volume(zeroFrom: 90).write(to: b)
             let parFile = folder.appendingPathComponent("zero.par2")
-            try Par2Create.createSet(
+            try await Par2Create.createSet(
                 parFile: parFile, files: [a, b], blockSize: UInt64(block), recoveryBlockCount: 30)
             let set = try Par2Parser.loadSet(anchor: parFile)
             let names = Dictionary(
@@ -174,7 +174,7 @@ struct Par2BlocksNeededTests {
     }
 
     @Test func insufficientRecoveryStillReportsPerFileCounts() async throws {
-        let set = try DamagedVolumeSet.make(recoveryBlocks: 20)
+        let set = try await DamagedVolumeSet.make(recoveryBlocks: 20)
         defer { set.remove() }
         try set.applyReportedDamage()
 
@@ -193,7 +193,7 @@ struct Par2BlocksNeededTests {
     @Test func zeroFilledVolumeIsRepairedAndCountedAsRepaired() async throws {
         // The engine reports a target holding none of its blocks as `File: "…" - no data
         // found.`, not a Target line: it must still go damaged → recovered and count.
-        let set = try DamagedVolumeSet.make()
+        let set = try await DamagedVolumeSet.make()
         defer { set.remove() }
         let victim = "movie.part10.rar"
         let original = try set.contents(victim)
@@ -218,7 +218,7 @@ struct Par2BlocksNeededTests {
 
     @MainActor
     @Test func sessionShowsCountsAfterVerifyAndClearsThemAfterRepair() async throws {
-        let set = try await Task.detached { try DamagedVolumeSet.make() }.value
+        let set = try await DamagedVolumeSet.make()
         defer { set.remove() }
         try set.applyReportedDamage()
         let session = OperationSession()

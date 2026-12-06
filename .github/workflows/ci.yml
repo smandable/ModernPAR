@@ -27,8 +27,10 @@ jobs:
       - name: Unit tests (PARKit package)
         timeout-minutes: 20
         # A PTY (script -q) makes test output line-flush — without it the runner block-
-        # buffers and a wedged run dies with an empty log, pointing at nothing.
-        run: script -q /dev/null swift test --package-path Packages/PARKit
+        # buffers and a wedged run dies with an empty log, pointing at nothing. The script
+        # runs the tests under that PTY and, if they are still running after 8 minutes,
+        # samples the test processes into the log before failing the step.
+        run: Scripts/test-watchdog.sh
 
       - name: Lint (swift-format)
         run: swift format lint --strict --recursive App Packages/PARKit/Sources

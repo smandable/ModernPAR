@@ -482,7 +482,10 @@ struct RARExtractorTests {
 
     // MARK: - Cancellation (cooperative, no leftovers)
 
-    @Test(.timeLimit(.minutes(1)))
+    // Five minutes, not one: CI runs every test target in one process on a three-core
+    // runner, so a test can wait well over a minute for its turn. The limit is there to
+    // stop a wedged test, not to measure speed.
+    @Test(.timeLimit(.minutes(5)))
     func cancellationWhileWaitingForAPasswordUnwindsCleanly() async throws {
         let folder = try stage(["rar5-psw.rar"])
         defer { try? FileManager.default.removeItem(at: folder) }
