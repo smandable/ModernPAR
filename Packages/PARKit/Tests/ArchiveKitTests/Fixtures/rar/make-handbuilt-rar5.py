@@ -81,19 +81,23 @@ def dir_entry(name, mode=DIR_MODE):
 
 
 UNIX_SYMLINK = 1
+WINDOWS_SYMLINK = 2
+JUNCTION = 3
 HARD_LINK = 4
 FILE_COPY = 5
 
 
-def link_entry(name, target, kind=UNIX_SYMLINK, copied=b""):
+def link_entry(name, target, kind=UNIX_SYMLINK, copied=b"", directory=False):
     """A link: the target lives in a file system redirection record. A file
     copy carries the size of the file it copies and no data; UnRAR checks it
-    against the CRC32 of that (empty) data."""
+    against the CRC32 of that (empty) data. `directory` also sets the entry's
+    directory flag, which RAR 5 keeps apart from the redirection record."""
     encoded = target.encode("utf-8")
     record = vint(0x05) + vint(kind) + vint(0) + vint(len(encoded)) + encoded
     extra = vint(len(record)) + record
-    mode = LINK_MODE if kind == UNIX_SYMLINK else FILE_MODE
-    return entry_header(name, 0x0006, len(copied), mode, crc=0, extra=extra, data=b"")
+    mode = LINK_MODE if kind in (UNIX_SYMLINK, WINDOWS_SYMLINK, JUNCTION) else FILE_MODE
+    flags = 0x0007 if directory else 0x0006
+    return entry_header(name, flags, len(copied), mode, crc=0, extra=extra, data=b"")
 
 
 def archive(entries):
@@ -226,22 +230,112 @@ FIXTURES = {
         file_entry("lnk/f.txt", "f\n"),
         file_entry("after.txt", "a\n"),
     ],
+    # Symlinks that also carry the directory flag, with a file written beneath
+    # one of them: "d/l2" leads through "d/e/f/l1" to the folder above the
+    # output, so "d/l2/victim.txt" would land beside the archive.
+    "dir-link-escape.rar": [
+        link_entry("d/e/f/l1", "../../.."),
+        link_entry("d/l2", "e/f/l1/..", directory=True),
+        file_entry("d/l2/victim.txt", "written through links\n"),
+        file_entry("after.txt", "a\n"),
+    ],
+    # A symlink "a" to the folder "sub", marked as a folder, then "a/x": it
+    # would land on the earlier "sub/x".
+    "dir-link-inside.rar": [
+        file_entry("sub/x", "first x\n"),
+        link_entry("a", "sub", directory=True),
+        file_entry("a/x", "second x\n"),
+    ],
+    # Link targets written with backslashes, which UnRAR reads as "/": a hard
+    # link, a file copy, a Windows symlink (absolute form too) and a junction
+    # to "d\A.txt", whose twin "d/a.txt" came first.
+    "link-backslash.rar": [
+        file_entry("d/a.txt", "first a\n"),
+        file_entry("d/A.txt", "second a\n"),
+        link_entry("hard", "d\\A.txt", kind=HARD_LINK),
+        link_entry("copy", "d\\A.txt", kind=FILE_COPY, copied=b"second a\n"),
+        link_entry("win", "d\\A.txt", kind=WINDOWS_SYMLINK),
+        link_entry("win-abs", "\\??\\d\\A.txt", kind=WINDOWS_SYMLINK),
+        link_entry("junction", "d\\A.txt", kind=JUNCTION),
+        link_entry("hard-ok", "d\\a.txt", kind=HARD_LINK),
+    ],
+    # Folders whose names differ only in letter case or Unicode form are one
+    # folder on a Mac disk; links name the file in the second spelling.
+    "twin-folders.rar": [
+        file_entry("Dir/a.txt", "first a\n"),
+        file_entry("dir/a.txt", "second a\n"),
+        link_entry("hard", "dir/a.txt", kind=HARD_LINK),
+        link_entry("copy", "dir/a.txt", kind=FILE_COPY, copied=b"second a\n"),
+        link_entry("soft", "dir/a.txt"),
+        file_entry(unicodedata.normalize("NFC", "café") + "/b.txt", "nfc b\n"),
+        file_entry(unicodedata.normalize("NFD", "café") + "/b.txt", "nfd b\n"),
+        link_entry("hard-nfd", unicodedata.normalize("NFD", "café") + "/b.txt",
+                   kind=HARD_LINK),
+        link_entry("hard-ok", "Dir/a.txt", kind=HARD_LINK),
+    ],
+    # Links whose target leads through another link: "s" is a symlink to the
+    # folder "t", whose twins "t/a.txt" and "t/A.txt" are one name here.
+    "link-through-link.rar": [
+        file_entry("t/a.txt", "first a\n"),
+        file_entry("t/A.txt", "second a\n"),
+        link_entry("s", "t"),
+        link_entry("hard", "s/A.txt", kind=HARD_LINK),
+        link_entry("copy", "s/A.txt", kind=FILE_COPY, copied=b"second a\n"),
+        link_entry("soft", "s/A.txt"),
+    ],
+    # The same chain as dir-link-escape.rar without the directory flag, and a
+    # hard link and a file copy whose target leads through it to a file beside
+    # the archive.
+    "link-escape-target.rar": [
+        link_entry("d/e/f/l1", "../../.."),
+        link_entry("d/l2", "e/f/l1/.."),
+        link_entry("hard", "d/l2/somefile", kind=HARD_LINK),
+        link_entry("copy", "d/l2/somefile", kind=FILE_COPY, copied=b"user data\n"),
+        file_entry("after.txt", "a\n"),
+    ],
 }
 
 
-def rar3_stored_entry(name, data):
-    """A RAR 1.5-4.x file header (stored, Unix host) and its data."""
+def rar3_stored_entry(name, data, mode=0o100644, directory=False):
+    """A RAR 1.5-4.x file header (stored, Unix host) and its data. A symlink
+    (mode 0o120777) keeps its target as its data; `directory` sets the
+    dictionary bits that mark a folder."""
+    if isinstance(data, str):
+        data = data.encode("utf-8")
     encoded = name.encode("utf-8")
     fields = (
         bytes([0x74])
-        + struct.pack("<HH", 0x8000, 32 + len(encoded))
+        + struct.pack("<HH", 0x8000 | (0x00E0 if directory else 0), 32 + len(encoded))
         + struct.pack("<IIBIIBBH", len(data), len(data), 3,
                       zlib.crc32(data) & 0xFFFFFFFF, 0x5B9A0000, 29, 0x30,
                       len(encoded))
-        + struct.pack("<I", 0o100644)
+        + struct.pack("<I", mode)
         + encoded
     )
     return struct.pack("<H", zlib.crc32(fields) & 0xFFFF) + fields + data
+
+
+def rar3_block(kind, flags, body):
+    fields = bytes([kind]) + struct.pack("<HH", flags, 7 + len(body)) + body
+    return struct.pack("<H", zlib.crc32(fields) & 0xFFFF) + fields
+
+
+def rar3_archive(entries):
+    """A RAR 1.5-4.x archive: marker, main header, entries, end of archive."""
+    return (b"Rar!\x1a\x07\x00" + rar3_block(0x73, 0, bytes(6)) + b"".join(entries)
+            + rar3_block(0x7B, 0x4000, b""))
+
+
+RAR3_FIXTURES = {
+    # dir-link-escape.rar in RAR 1.5-4.x form: symlinks whose folder bits are
+    # set too.
+    "rar3-dir-link-escape.rar": [
+        rar3_stored_entry("d/e/f/l1", "../../..", mode=0o120777),
+        rar3_stored_entry("d/l2", "e/f/l1/..", mode=0o120777, directory=True),
+        rar3_stored_entry("d/l2/victim.txt", "written through links\n"),
+        rar3_stored_entry("after.txt", "a\n"),
+    ],
+}
 
 
 def with_rar3_entry(original, entry):
@@ -269,6 +363,9 @@ def main():
     folder = Path(sys.argv[1])
     for name, entries in FIXTURES.items():
         (folder / name).write_bytes(archive(entries))
+        print(name)
+    for name, entries in RAR3_FIXTURES.items():
+        (folder / name).write_bytes(rar3_archive(entries))
         print(name)
     for name, (source, entry) in DERIVED.items():
         (folder / name).write_bytes(with_rar3_entry((folder / source).read_bytes(), entry))

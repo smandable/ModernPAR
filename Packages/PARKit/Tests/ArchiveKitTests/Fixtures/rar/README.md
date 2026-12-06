@@ -97,9 +97,28 @@ each one as a check.
 - `special-modes.rar` — files with set-user-ID and set-group-ID modes, and a
   sticky folder.
 - `link-paths.rar` — a symlink `lnk` to `.`, then `lnk/f.txt` and
-  `after.txt`: nothing may be written through the link.
+  `after.txt`: nothing may be written through the link, and a link to the
+  top of the output is not made.
 - `link-chain.rar` — symlinks `dir/lnk1` → `..` and `dir/lnk1/lnk2` → `..`,
   then `dir/lnk1/lnk2/poc.txt`: nothing may land outside the output.
+- `dir-link-escape.rar` — symlinks `d/e/f/l1` → `../../..` and `d/l2` →
+  `e/f/l1/..`, the second also marked as a folder, then
+  `d/l2/victim.txt` and `after.txt`: the file would land beside the
+  archive. `rar3-dir-link-escape.rar` is the same in RAR 1.5–4.x form
+  (symlinks whose folder bits are set too, the target in their data).
+- `dir-link-inside.rar` — `sub/x`, a symlink `a` → `sub` marked as a
+  folder, then `a/x`: it would land on `sub/x`.
+- `link-backslash.rar` — `d/a.txt`, `d/A.txt`, then a hard link, a file
+  copy, a Windows symlink (also in its absolute `\??\` form) and a junction
+  to `d\A.txt`, and a hard link to `d\a.txt`: UnRAR reads `\` as `/`.
+- `twin-folders.rar` — `Dir/a.txt` and `dir/a.txt`, and the two Unicode
+  forms of `café/b.txt`, with links naming the second of each; and a hard
+  link to `Dir/a.txt`.
+- `link-through-link.rar` — `t/a.txt`, `t/A.txt`, a symlink `s` → `t`, then
+  a hard link, a file copy and a symlink to `s/A.txt`.
+- `link-escape-target.rar` — the chain of `dir-link-escape.rar` without
+  the folder mark, then a hard link and a file copy to `d/l2/somefile`,
+  which would be a file beside the archive.
 - `retry-name.rar` — `lock_ed/f.txt`, then a folder `lock?ed/` nobody may
   open, stored before its file `lock?ed/f.txt`, then `z.txt`: the locked
   file cannot be created, and must not be written as `lock_ed/f.txt` (over

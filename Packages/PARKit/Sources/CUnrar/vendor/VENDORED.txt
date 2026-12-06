@@ -90,6 +90,22 @@ the corrupt one was silently dropped):
      (mode 0000, stored before its file) made "lock?ed/f.txt" retry as
      "lock_ed/f.txt" over an earlier entry of that name
      (ArchiveKitTests/Fixtures/rar/retry-name.rar).
+  7. extract.cpp ExtractCurrentFile, where DllDestName replaces the
+     destination name: keep CurConvertSymlinkPaths (UnRAR's LinksToDirs
+     check, which replaces a link met on the way to an entry by a real
+     folder) when DllDestName lies inside the extraction path given with it
+     (Cmd->ExtrPath, the shim's staging folder) and has no ".." part.
+     Upstream turns the check off for every redirected entry, because it
+     cannot know which part of a caller's path is the caller's own; the
+     extraction path is that part, and LinksToDirs never looks above it.
+     ArchiveKit redirects every RAR entry, so without the patch the check
+     was off for all of them, and a symlink unpacked earlier could carry a
+     later entry outside the staging folder (a symlink marked as a folder,
+     with a file beneath its name). ArchiveKit now plans nothing beneath a
+     link and checks the staging folder before placing it; the patch stays
+     as the engine-side guarantee. Reproduced by
+     ArchiveKitTests RARLinkTests.theEngineNeverWritesThroughALinkInStaging
+     (a symlink placed in staging, then an entry redirected beneath it).
 Related (shim-side, not a vendor patch): UnrarShim.cpp calls ErrHandler.Clean()
 before each header read because the engine's global error state is sticky and
 both call tails convert it into per-call return codes; and treats per-call

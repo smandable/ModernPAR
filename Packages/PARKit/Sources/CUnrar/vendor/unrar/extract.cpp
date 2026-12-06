@@ -662,7 +662,13 @@ bool CmdExtract::ExtractCurrentFile(Archive &Arc,size_t HeaderSize,bool &Repeat)
       // risk converting important user or system symlinks in this case.
       // If DllDestName is set, it turns off our path processing and app
       // invoking the library cares about everything including safety.
-      CurConvertSymlinkPaths=false;
+      // LOCAL PATCH (ModernPAR, see ../VENDORED.txt #7): keep the check when
+      // the destination name lies inside the extraction path passed with it,
+      // so a link already unpacked there is still never followed; the check
+      // below never looks above that path.
+      CurConvertSymlinkPaths=ConvertSymlinkPaths && !Cmd->ExtrPath.empty() &&
+        starts_with(DestFileName,Cmd->ExtrPath) &&
+        (DestFileName+L"/").find(L"/../")==std::wstring::npos;
     }
 #endif
 

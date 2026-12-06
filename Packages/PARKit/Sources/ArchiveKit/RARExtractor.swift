@@ -193,7 +193,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
             // A folder entry with no place of its own is the destination itself.
             if cutNames.contains(index) {
                 withheld[index] = "its name is too long to be read whole"
-            } else if entry.isDirectory {
+            } else if entry.isDirectory && entry.redirectKind == 0 {
                 placeless.insert(index)
             } else {
                 withheld[index] = "its name leads to no place inside the destination"
@@ -209,7 +209,9 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         // Hostile headers can declare absurd sizes; the sum is only a progress denominator,
         // so saturate instead of trapping the whole app.
         var totalBytes: UInt64 = 0
-        for (index, entry) in entries.enumerated() where !entry.isDirectory {
+        // A link is one item whatever its directory flag says, so it has a row.
+        for (index, entry) in entries.enumerated()
+        where !entry.isDirectory || entry.redirectKind != 0 {
             let row = FileEntry(
                 name: decodePlan.relativePaths[index] ?? entry.name,
                 sizeBytes: entry.unpackedSize)
@@ -280,6 +282,21 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         // A wrong-password run must not deliver output: the UI re-prompts and re-runs, and
         // this run's leftovers would collide with the retry (plus "placed" looks like success).
         let placementAllowed = !aborted && completedLoop && terminalError != .badPassword
+
+        if placementAllowed,
+            let problem = checkStaging(
+                staging, entries: entries, plan: outputPlan, bridge: bridge)
+        {
+            continuation.yield(.logLine(problem))
+            bridge.withdrawUndelivered()
+            yieldExtractFailure(
+                .engine(
+                    code: Int32(UNRARSHIM_WRITE_ERROR.rawValue),
+                    message:
+                        "The extracted items were not where they were planned, so nothing was placed."
+                ), continuation: continuation)
+            return
+        }
 
         if placementAllowed {
             switch ExtractPlacement.place(
@@ -503,7 +520,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         }
     }
 
-    private static func extractArchive(
+    static func extractArchive(
         at url: URL, into staging: URL, keepBroken: Bool, bridge: ExtractBridge
     ) -> UnrarShimResult {
         let context = Unmanaged.passUnretained(bridge).toOpaque()
@@ -557,6 +574,66 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         return withUnsafePointer(to: callbacks) { pointer in
             unrarshim_extract(url.path, staging.path, keepBroken ? 1 : 0, pointer, nil)
         }
+    }
+
+    /// Checks the staging folder before anything is placed, looking at each item itself and
+    /// never through a link: every delivered entry must be at its planned place, of its own
+    /// kind, with only real folders on the way. Then every written symlink's text must lead,
+    /// through the planned layout, to a delivered entry the archive names that way (or a
+    /// folder it names with that one spelling); one that does not is removed and reads as
+    /// skipped. Returns what was wrong when the layout is not as planned (nothing may then be
+    /// placed), nil when it is.
+    static func checkStaging(
+        _ staging: URL, entries: [RAREntry], plan: RAROutputPlan.Plan, bridge: ExtractBridge
+    ) -> String? {
+        // A folder unpacked with no permissions could not be looked into otherwise. (This
+        // never follows a link.)
+        ExtractPlacement.settleModes(staging)
+        let delivered = bridge.deliveredEntries
+        let root = staging.path
+        var symlinks: [Int] = []
+        for index in delivered.sorted() {
+            let entry = entries[index]
+            let link = RAROutputPlan.Link(kind: entry.redirectKind, target: entry.redirectTarget)
+            guard let path = plan.paths[index] else {
+                return "\"\(entry.name)\" was written although it had no planned place."
+            }
+            let expected: mode_t
+            if let link {
+                expected = link.isSymlink ? S_IFLNK : S_IFREG
+                if link.isSymlink { symlinks.append(index) }
+            } else {
+                expected = entry.isDirectory ? S_IFDIR : S_IFREG
+            }
+            guard StagingCheck.mode(of: path, under: root) == expected else {
+                return "\"\(entry.name)\" is not where it was planned, or not what it should be."
+            }
+        }
+        for index in symlinks {
+            guard let path = plan.paths[index] else { continue }
+            let full = root + "/" + path
+            let reach =
+                (try? FileManager.default.destinationOfSymbolicLink(atPath: full))
+                .map { plan.symlinkReach(index, writtenTarget: $0) } ?? .nothing
+            let reaches: Bool
+            switch reach {
+            case .entry(let target): reaches = delivered.contains(target)
+            case .folder(let folder):
+                reaches = StagingCheck.mode(of: folder, under: root) == S_IFDIR
+            default: reaches = false
+            }
+            guard !reaches else { continue }
+            guard unlink(full) == 0 else {
+                return "A link that may not stay, \"\(entries[index].name)\", could not be removed."
+            }
+            switch reach {
+            case .entry, .folder:
+                bridge.revoke(index, reason: "a link whose target was not extracted")
+            default:
+                bridge.revoke(index, reason: RAROutputPlan.reason(reach))
+            }
+        }
+        return nil
     }
 
     /// Whether the disk holding `folder` tells names that differ only in letter case apart;

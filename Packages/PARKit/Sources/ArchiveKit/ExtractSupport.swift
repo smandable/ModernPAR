@@ -245,6 +245,8 @@ final class ExtractBridge: @unchecked Sendable {
     /// Rows shown as extracted. They only reach the user's folder if the run places its
     /// staging output; see `withdrawUndelivered()`.
     private var extractedRows: Set<UUID> = []
+    /// RAR only: entries (by index) the engine reported written, folders included.
+    private var delivered: Set<Int> = []
 
     let broker: PasswordBroker
     let token: ExtractCancelToken
@@ -379,6 +381,7 @@ final class ExtractBridge: @unchecked Sendable {
         }
         lock.lock()
         if code == 0 {
+            if let index { delivered.insert(index) }
             // RAR reports its folder entries too; they have no row and are not files.
             if row != nil || index == nil { succeededCount += 1 }
         } else if code == Int32(UNRARSHIM_UNKNOWN_ERROR.rawValue) {
@@ -410,6 +413,34 @@ final class ExtractBridge: @unchecked Sendable {
                     code == Int32(UNRARSHIM_CREATE_ERROR.rawValue)
                         ? "Could not create \"\(row.displayName)\" in the destination (its name may be too long or not allowed on this disk)."
                         : "Failed to extract \"\(row.displayName)\" (code \(code))."))
+        }
+    }
+
+    /// RAR only: entries (by index) the engine reported written.
+    var deliveredEntries: Set<Int> {
+        lock.lock()
+        defer { lock.unlock() }
+        return delivered
+    }
+
+    /// An entry that was written but may not stay (it was removed from staging before
+    /// anything was placed): it reads as skipped, not extracted.
+    func revoke(_ index: Int, reason: String) {
+        let row = row(index: index, name: "")
+        lock.lock()
+        guard delivered.remove(index) != nil else {
+            lock.unlock()
+            return
+        }
+        skippedCount += 1
+        if let row {
+            succeededCount -= 1
+            extractedRows.remove(row.id)
+        }
+        lock.unlock()
+        if let row {
+            continuation.yield(.fileStatusChanged(id: row.id, status: .notInSet))
+            continuation.yield(.logLine("Skipped \"\(row.displayName)\" (\(reason))."))
         }
     }
 
