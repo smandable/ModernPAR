@@ -691,6 +691,47 @@ struct EngineContainmentPatchTests {
         #expect(try Data(contentsOf: x) == original)
     }
 
+    @Test(arguments: ["fileInTheWay", "folderCannotBeSearched"])
+    func aFolderOnTheWayThatCannotBeUsedStopsTheRepairBeforeAnythingIsMoved(
+        what: String
+    ) async throws {
+        // sub/x.bin is missing and a.bin is damaged; `sub` is a file, or a folder without
+        // search permission, so sub/x.bin can never be made. The repair must say so before it
+        // moves a.bin aside.
+        if what == "folderCannotBeSearched" && getuid() == 0 { return }
+        let staged = try stage("folder-on-the-way", members: ["sub/x.bin"])
+        let sub = staged.folder.appendingPathComponent("sub")
+        defer {
+            chmod(sub.path, 0o755)
+            try? FileManager.default.removeItem(at: staged.root)
+        }
+        try FileManager.default.removeItem(at: sub.appendingPathComponent("x.bin"))
+        if what == "fileInTheWay" {
+            try FileManager.default.removeItem(at: sub)
+            try Data("not a folder".utf8).write(to: sub)
+        } else {
+            #expect(chmod(sub.path, 0o600) == 0)
+        }
+        let a = staged.folder.appendingPathComponent("a.bin")
+        let damaged = try damage(a)
+        let before = try contents(staged.folder)
+        let run = Run()
+
+        let result = await shim(anchor: staged.par, repair: true, run: run)
+
+        #expect(result == PAR2SHIM_FILE_IO_ERROR, "\(run.lines)")
+        let reason =
+            what == "fileInTheWay"
+            ? "something that is not a folder is in the way of a folder it goes in"
+            : "a folder on the way could not be opened (Permission denied)"
+        #expect(
+            run.lines.contains {
+                $0.contains("\"sub/x.bin\", which cannot be made in the set's folder: \(reason)")
+            }, "\(run.lines)")
+        #expect(try contents(staged.folder) == before)
+        #expect(try Data(contentsOf: a) == damaged)
+    }
+
     @Test func aDamagedMemberInASubfolderIsStillRepairedInPlace() async throws {
         let staged = try stage("repair-in-place", members: ["sub/x.bin"])
         defer { try? FileManager.default.removeItem(at: staged.root) }

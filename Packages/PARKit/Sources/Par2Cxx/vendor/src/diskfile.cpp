@@ -955,6 +955,16 @@ bool DiskFile::CheckCreatable(const std::string &path, std::string &reason)
       reason = std::string("this volume cannot hold the name of a folder on the way (") + strerror(error) + ")";
       return false;
     }
+    if (error == ENOTDIR)
+    {
+      reason = "something that is not a folder is in the way of a folder it goes in";
+      return false;
+    }
+    if (error != ENOENT)
+    {
+      reason = std::string("a folder on the way could not be opened (") + strerror(error) + ")";
+      return false;
+    }
     return true; // a folder on the way is missing: the repair makes it
   }
   struct stat st;

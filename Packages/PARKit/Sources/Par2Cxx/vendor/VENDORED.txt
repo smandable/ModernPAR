@@ -242,8 +242,12 @@ applied to 1.5.0 without conflicts.
    refuses only when it is made), an O_EXCL create that fails with one, refuses the repair
    (eFileIOError, "…cannot be made in the set's folder: this volume cannot hold its name (…).
    Nothing was changed."); the probe file is removed at once, only if it is still the one
-   made. An entry already there under the name of a target the run counts missing (a file it
-   cannot read, a folder) refuses the repair the same way ("…a file is already there under its
+   made. A folder on the way that cannot be used refuses it too: a file where a folder should
+   be ("something that is not a folder is in the way of a folder it goes in") or a folder that
+   cannot be opened, such as one without search permission ("a folder on the way could not be
+   opened (…)"); only a missing folder passes, for the repair to make. An entry already there
+   under the name of a target the run counts missing (a file it cannot read, a folder) refuses
+   the repair the same way ("…a file is already there under its
    name that cannot be read (…)"), since making the file would never replace it. Upstream
    moved the damaged files aside first and then failed the rename or create ("File exists"),
    leaving them only as "name.1". A member whose open fails with any other answer (EIO,
