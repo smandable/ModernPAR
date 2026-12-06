@@ -109,49 +109,60 @@ struct CreateSetView: View {
             guard status == .createdSuccessfully, let placed = session.placedURL else { return }
             NSWorkspace.shared.activateFileViewerSelecting([placed])
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    addFilesAction.perform()
-                } label: {
-                    Label("Add Files", systemImage: "plus")
-                }
-                .help(
-                    isPar1
-                        ? "Add source files to protect (all must be in one folder)"
-                        : "Add files or folders to protect (a folder adds everything inside it)"
-                )
-                .disabled(!addFilesAction.isEnabled)
+        .toolbar(id: "create-window") { createToolbar }
+    }
 
-                Button {
-                    showOutput.toggle()
-                } label: {
-                    Label(ParOutputPane.name, systemImage: "text.alignleft")
-                }
-                .help(LogPaneTitles.toggle(isShown: showOutput))
-
-                if session.placedURL != nil && session.docStatus == .createdSuccessfully {
-                    Button {
-                        if let placed = session.placedURL {
-                            NSWorkspace.shared.activateFileViewerSelecting([placed])
-                        }
-                    } label: {
-                        Label("Show in Finder", systemImage: "magnifyingglass")
-                    }
-                    .help("Reveal the created recovery set in Finder")
-                }
-
-                // Operation ▸ Create Set (⌘↩) does the same; ⇧⌘S stays File ▸ New PAR2 Set.
-                Button {
-                    createAction.perform()
-                } label: {
-                    Label("Create", systemImage: "shield.lefthalf.filled")
-                }
-                .disabled(!createAction.isEnabled)
-                .help(
-                    isPar1
-                        ? "Create the PAR1 recovery set (⌘↩)" : "Create the PAR2 recovery set (⌘↩)")
+    /// The window's toolbar. It has an id, so it can be customized and shown as icons and
+    /// text; Create, the window's main action, shows its title either way.
+    @ToolbarContentBuilder private var createToolbar: some CustomizableToolbarContent {
+        ToolbarItem(id: "add-files", placement: .primaryAction) {
+            Button {
+                addFilesAction.perform()
+            } label: {
+                Label("Add Files", systemImage: "plus")
             }
+            .help(
+                isPar1
+                    ? "Add source files to protect (all must be in one folder)"
+                    : "Add files or folders to protect (a folder adds everything inside it)"
+            )
+            .disabled(!addFilesAction.isEnabled)
+        }
+
+        ToolbarItem(id: "log", placement: .primaryAction) {
+            Button {
+                showOutput.toggle()
+            } label: {
+                Label(ParOutputPane.name, systemImage: "text.alignleft")
+            }
+            .help(LogPaneTitles.toggle(isShown: showOutput))
+        }
+
+        if session.placedURL != nil && session.docStatus == .createdSuccessfully {
+            ToolbarItem(id: "show-in-finder", placement: .primaryAction) {
+                Button {
+                    if let placed = session.placedURL {
+                        NSWorkspace.shared.activateFileViewerSelecting([placed])
+                    }
+                } label: {
+                    Label("Show in Finder", systemImage: "magnifyingglass")
+                }
+                .help("Reveal the created recovery set in Finder")
+            }
+        }
+
+        // Operation ▸ Create Set (⌘↩) does the same; ⇧⌘S stays File ▸ New PAR2 Set.
+        ToolbarItem(id: "create", placement: .primaryAction) {
+            Button {
+                createAction.perform()
+            } label: {
+                Label("Create", systemImage: "shield.lefthalf.filled")
+            }
+            .labelStyle(.titleAndIcon)
+            .disabled(!createAction.isEnabled)
+            .help(
+                isPar1
+                    ? "Create the PAR1 recovery set (⌘↩)" : "Create the PAR2 recovery set (⌘↩)")
         }
     }
 

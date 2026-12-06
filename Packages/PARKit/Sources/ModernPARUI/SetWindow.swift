@@ -78,7 +78,7 @@ public struct SetWindow: View {
     private var verifyExtractBody: some View {
         sessionEventHandlers
             .onDisappear { windowClosed() }
-            .toolbar { windowToolbar }
+            .toolbar(id: "set-window") { windowToolbar }
             .background(
                 OpenFilesClaimant(
                     model: model, route: route, owner: place.owner, canClaim: { canClaimOpen },
@@ -356,8 +356,10 @@ public struct SetWindow: View {
             set: { asking in if !asking { pendingOtherSets = nil } })
     }
 
-    @ToolbarContentBuilder private var windowToolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
+    /// The window's toolbar. It has an id, so it can be customized and shown as icons and
+    /// text; the principal action (Verify, Repair or Extract) shows its title either way.
+    @ToolbarContentBuilder private var windowToolbar: some CustomizableToolbarContent {
+        ToolbarItem(id: "open", placement: .primaryAction) {
             Button {
                 if let url = OpenSetPanel.present() { openUserInitiated(url) }
             } label: {
@@ -365,52 +367,63 @@ public struct SetWindow: View {
             }
             .help("Open a .par2 / .par file, an .sfv / .md5 file, or a folder containing a set")
             .disabled(session.isBusy)
+        }
 
+        ToolbarItem(id: "log", placement: .primaryAction) {
             Button {
                 toggleLog()
             } label: {
                 Label(ParOutputPane.name, systemImage: "text.alignleft")
             }
             .help(LogPaneTitles.toggle(isShown: isOutputShown))
+        }
 
-            if isArchiveSession {
-                Button {
-                    extractAction?.perform()
-                } label: {
-                    Label("Extract", systemImage: "archivebox")
-                }
-                .disabled(extractAction?.isEnabled != true)
-                .help("Extract the open archive")
-            } else if session.docStatus == .repairNeeded, session.emptyFileDefect == nil {
-                Button {
-                    session.requestVerify(using: model.par2Engine, autoRepair: true)
-                } label: {
-                    Label("Repair", systemImage: "bandage")
-                }
-                .disabled(session.isBusy)
-                .help("Repair the damaged files using the available recovery data")
-            } else {
-                // A set with the empty-file checksum defect gets a verify-only button:
-                // its damage report is an artifact of its own checksums, so repairing
-                // would overwrite intact files. (`Par2EmptyFileDefect`)
-                // A checksum file (SFV, MD5) verifies only: there is nothing to repair with.
-                let isChecksumFile = session.checksumFormat != nil
-                let repairs =
-                    model.settings.autoRepair && session.emptyFileDefect == nil
-                    && !isChecksumFile
-                Button {
-                    session.requestVerify(using: model.par2Engine, autoRepair: repairs)
-                } label: {
-                    Label("Verify", systemImage: "checkmark.shield")
-                }
-                .disabled(session.isBusy || session.anchorURL == nil)
-                .help(
-                    isChecksumFile
-                        ? "Check the files against the checksum file"
-                        : repairs
-                            ? "Verify the open set (repairs automatically if damage is found)"
-                            : "Verify the open set")
+        ToolbarItem(id: "principal", placement: .primaryAction) {
+            principalAction
+                .labelStyle(.titleAndIcon)
+        }
+    }
+
+    /// The window's main action, named in the toolbar: Extract in an archive window, Repair
+    /// when a verify found damage it did not repair, Verify otherwise.
+    @ViewBuilder private var principalAction: some View {
+        if isArchiveSession {
+            Button {
+                extractAction?.perform()
+            } label: {
+                Label("Extract", systemImage: "archivebox")
             }
+            .disabled(extractAction?.isEnabled != true)
+            .help("Extract the open archive")
+        } else if session.docStatus == .repairNeeded, session.emptyFileDefect == nil {
+            Button {
+                session.requestVerify(using: model.par2Engine, autoRepair: true)
+            } label: {
+                Label("Repair", systemImage: "bandage")
+            }
+            .disabled(session.isBusy)
+            .help("Repair the damaged files using the available recovery data")
+        } else {
+            // A set with the empty-file checksum defect gets a verify-only button:
+            // its damage report is an artifact of its own checksums, so repairing
+            // would overwrite intact files. (`Par2EmptyFileDefect`)
+            // A checksum file (SFV, MD5) verifies only: there is nothing to repair with.
+            let isChecksumFile = session.checksumFormat != nil
+            let repairs =
+                model.settings.autoRepair && session.emptyFileDefect == nil
+                && !isChecksumFile
+            Button {
+                session.requestVerify(using: model.par2Engine, autoRepair: repairs)
+            } label: {
+                Label("Verify", systemImage: "checkmark.shield")
+            }
+            .disabled(session.isBusy || session.anchorURL == nil)
+            .help(
+                isChecksumFile
+                    ? "Check the files against the checksum file"
+                    : repairs
+                        ? "Verify the open set (repairs automatically if damage is found)"
+                        : "Verify the open set")
         }
     }
 
