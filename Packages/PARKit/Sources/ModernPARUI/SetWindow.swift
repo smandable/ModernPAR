@@ -552,7 +552,12 @@ public struct SetWindow: View {
     private func autoRunFromRoute() {
         guard let route, session.parSet == nil, session.anchorURL == nil, !session.isBusy
         else { return }
-        guard let bookmark = route.anchorBookmark ?? route.folderBookmark else { return }
+        guard let bookmark = route.anchorBookmark ?? route.folderBookmark else {
+            // No bookmark could be made for what was opened: nothing will run here, and a
+            // claim kept on its set would leave every later open of that set out.
+            place.release()
+            return
+        }
         let isFresh = model.consumeFreshness(of: route.id)
         // A restored folder window — one a folder-open fanned out, or a folder opened plainly:
         // reopen the set it showed, or what the folder holds now when that set is gone. Before
