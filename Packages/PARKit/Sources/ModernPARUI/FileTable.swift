@@ -192,9 +192,15 @@ public struct FileTable: View {
         .customizationID("status")
         .disabledCustomizationBehavior(.visibility)
 
+        // Usenet names differ at the end (part01, part02), so a name too long for the column
+        // loses its middle, not its end; the tooltip has it whole.
         TableColumn("Name", sortUsing: FileEntryComparator(.name, kind: kind)) { row in
             Text(row.name)
+                .lineLimit(1)
+                .truncationMode(.middle)
+                .help(row.name)
         }
+        .width(min: 120, ideal: 320)
         .customizationID("name")
 
         TableColumn("Size", sortUsing: FileEntryComparator(.size, kind: kind)) { row in
@@ -202,8 +208,8 @@ public struct FileTable: View {
                 .monospacedDigit()
                 .foregroundStyle(.secondary)
         }
-        // A maximum, so a wide window gives its slack to Name.
-        .width(min: 80, ideal: 90, max: 140)
+        // Narrow, with a maximum, so the window's width goes to Name.
+        .width(min: 70, ideal: 80, max: 120)
         .customizationID("size")
     }
 
@@ -217,7 +223,7 @@ public struct FileTable: View {
                 .accessibilityLabel(FileEntry.blocksNeededText(row.blocksNeeded))
                 .accessibilityHidden(row.blocksNeeded == 0)
         }
-        .width(min: 90, ideal: 100, max: 140)
+        .width(min: 90, ideal: 100, max: 120)
         .customizationID("blocksNeeded")
     }
 
@@ -323,6 +329,12 @@ enum FileTableColumnStore {
     /// Checksum (SFV, MD5) lists, which have no Blocks needed column.
     static let checksumListKey = "ChecksumTableColumns"
 
+    /// The column layout the stored widths were written for. Released versions gave Name,
+    /// Size and Blocks needed a third of the list each, and a table restores stored widths
+    /// as they are, so without a reset an upgraded copy would keep the narrow Name.
+    static let layoutVersionKey = "FileTableColumnLayoutVersion"
+    static let layoutVersion = 1
+
     private static var repaired = false
 
     /// Discards a damaged stored value once per launch, before a list first reads it.
@@ -330,6 +342,34 @@ enum FileTableColumnStore {
         guard !repaired else { return }
         repaired = true
         discardTwoColumnState(in: defaults)
+        resetWidthsForNewLayout(in: defaults)
+    }
+
+    /// Once, for a value written before Name took the width: forgets the stored widths and
+    /// keeps the column order and which columns are hidden.
+    static func resetWidthsForNewLayout(in defaults: UserDefaults) {
+        guard defaults.integer(forKey: layoutVersionKey) < layoutVersion else { return }
+        defaults.set(layoutVersion, forKey: layoutVersionKey)
+        guard let data = defaults.data(forKey: setListKey) else { return }
+        if let stripped = withoutWidths(data) {
+            defaults.set(stripped, forKey: setListKey)
+        } else {
+            defaults.removeObject(forKey: setListKey)
+        }
+    }
+
+    /// The stored column state with every column's width taken out; nil when it is not
+    /// the shape SwiftUI writes.
+    nonisolated static func withoutWidths(_ data: Data) -> Data? {
+        guard var root = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let states = root["perColumnState"] as? [Any]
+        else { return nil }
+        root["perColumnState"] = states.map { entry -> Any in
+            guard var state = entry as? [String: Any] else { return entry }
+            state.removeValue(forKey: "currentWidth")
+            return state
+        }
+        return try? JSONSerialization.data(withJSONObject: root, options: [.sortedKeys])
     }
 
     /// Removes the set lists' stored state when a two-column list wrote it; the lists then
