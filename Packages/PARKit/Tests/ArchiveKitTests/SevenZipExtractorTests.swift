@@ -178,6 +178,19 @@ struct SevenZipExtractorTests {
         expectDigests(Self.handBuiltDigests, under: folder.appendingPathComponent(name))
     }
 
+    /// BCJ2 (four-stream x86 filter) behind LZMA2, from libarchive's own test suite: a
+    /// FreeBSD i386 executable, x86exe, 27 328 bytes.
+    @Test func extractsBCJ2ByteForByte() async throws {
+        let (events, folder) = try await runFixture("libarchive-bcj2-lzma2.7z")
+        #expect(
+            summary(events)?.payloadFullyDelivered == true,
+            "got \(String(describing: finalResult(events)))")
+        #expect(placed(events)?.lastPathComponent == "x86exe")
+        expectDigests(
+            ["x86exe": "9f24006793ce80bfb91dd66d8f65a3241cfc2c24155ec9073856cd450ae46088"],
+            under: folder)
+    }
+
     @Test func entriesWithoutAUnixModeAreNotWorldWritable() async throws {
         // The hand-built entries carry Windows attributes only; libarchive gives them 0666.
         let (events, folder) = try await runFixture("nonsolid.7z")
@@ -326,7 +339,12 @@ struct SevenZipExtractorTests {
 
     // MARK: - Encryption and unsupported methods (refused up front)
 
-    @Test(arguments: ["aes-data", "aes-header", "aes-partial"])
+    /// The hand-built ones only declare the AES coder; the libarchive ones are real 7-Zip
+    /// AES-256 archives (password "password").
+    @Test(arguments: [
+        "aes-data", "aes-header", "aes-partial", "libarchive-encryption-data",
+        "libarchive-encryption-header", "libarchive-encryption-partially",
+    ])
     func encryptedArchivesAreRefusedWithoutPromptingOrOutput(name: String) async throws {
         let password = CountingPasswordProvider("password")
         let (events, folder) = try await runFixture("\(name).7z", password: password)
