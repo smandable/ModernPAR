@@ -81,7 +81,9 @@ struct RARPerFileFailureTests {
     /// A file that cannot be created under its planned name is not written anywhere else:
     /// UnRAR's retry under a "corrected" name (here `lock_ed` for `lock?ed`) would land on an
     /// earlier entry and replace it.
-    @Test func aFileThatCannotBeCreatedIsNotWrittenUnderAnotherName() async throws {
+    /// (Root opens a folder with no permissions, so the file could be created.)
+    @Test(.enabled(if: getuid() != 0, "permissions do not stop root"))
+    func aFileThatCannotBeCreatedIsNotWrittenUnderAnotherName() async throws {
         let (events, folder) = try await extract("retry-name.rar")
         defer { try? FileManager.default.removeItem(at: folder) }
         guard case .finished(.failure(.engine(let code, _))) = events.last else {

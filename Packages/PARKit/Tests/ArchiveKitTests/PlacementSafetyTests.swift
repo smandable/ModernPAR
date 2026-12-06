@@ -209,7 +209,9 @@ struct PlacementSafetyTests {
         return nil
     }
 
-    @Test func anItemReplacedForAnOutputThatCannotMoveInIsPutBack() async throws {
+    /// (Root moves into a read-only folder, so the move would not fail.)
+    @Test(.enabled(if: getuid() != 0, "permissions do not stop root"))
+    func anItemReplacedForAnOutputThatCannotMoveInIsPutBack() async throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }
         let archive = folder.appendingPathComponent("stored.zip")
@@ -229,7 +231,9 @@ struct PlacementSafetyTests {
                 == ["file1.txt", "stored.zip"])
     }
 
-    @Test func anItemThatCannotBePutBackIsSaidToBeInTheTrash() async throws {
+    /// (Root moves into a read-only folder, so the move would not fail.)
+    @Test(.enabled(if: getuid() != 0, "permissions do not stop root"))
+    func anItemThatCannotBePutBackIsSaidToBeInTheTrash() async throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }
         let archive = folder.appendingPathComponent("stored.zip")
