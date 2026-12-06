@@ -99,16 +99,17 @@ public struct SetWindow: View {
                     linkedFile: session.checksumOpenedLink == nil ? nil : session.anchorURL)
                 Divider()
             }
-            // The Log pane sits under a divider the user can drag.
-            VSplitView {
+            // The Log opens at its own height under a divider the user can drag; the file
+            // list takes the rest and never starts shorter than four rows.
+            LogSplit(
+                showsLog: isOutputShown, lines: session.log,
+                contentMinimum: LogSplitLayout.fileListMinimum, heightKey: "LogPaneHeight"
+            ) {
                 FileTable(
                     rows: session.rows, selection: $selection,
                     setFolder: session.fileListKind == .archive
                         ? nil : session.anchorURL?.deletingLastPathComponent(),
                     kind: session.fileListKind, log: session.note, placeholder: listPlaceholder)
-                if isOutputShown {
-                    ParOutputPane(lines: session.log)
-                }
             }
 
             if session.docStatus == .folderAccessNeeded, !session.isBusy {
@@ -1269,10 +1270,22 @@ final class WindowReference {
         window.makeKeyAndOrderFront(nil)
         AppActivation.activate()
     }
+
+    /// Makes the window taller by `points`, its top edge staying where it is as far as the
+    /// screen allows (`WindowGrowth`). Not in full screen.
+    func growHeight(by points: CGFloat) {
+        guard let window, points > 0, !window.styleMask.contains(.fullScreen),
+            let screen = window.screen
+        else { return }
+        let frame = WindowGrowth.frame(
+            growing: window.frame, by: points, within: screen.visibleFrame)
+        guard frame != window.frame else { return }
+        window.setFrame(frame, display: true, animate: true)
+    }
 }
 
 /// An invisible view that records the window it is placed in.
-private struct WindowReader: NSViewRepresentable {
+struct WindowReader: NSViewRepresentable {
     let reference: WindowReference
 
     func makeNSView(context: Context) -> ReaderView {

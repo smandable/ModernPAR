@@ -20,6 +20,11 @@ struct CreateSetView: View {
     @State private var seededFromSettings = false
     /// The "PAR set created" notification.
     @State private var completionNotifier = CompletionNotifier()
+    /// The summary's height as drawn, part of what must stay in view above the Log.
+    @State private var summaryHeight: CGFloat = 0
+
+    /// The file list's smallest height: a header row and about two rows.
+    private static let fileListMinimum: CGFloat = 84
 
     /// The window's route id — the key for files a Finder service staged for this window
     /// (`CreateSourcesInbox`).
@@ -49,20 +54,28 @@ struct CreateSetView: View {
         // the options outside their scroll view so it is always in view, and the output pane
         // stays out of the way until a run has written something to it.
         VStack(spacing: 0) {
-            // The Log pane sits under a divider the user can drag.
-            VSplitView {
+            // The Log opens at its own height under a divider the user can drag. The list,
+            // the whole form and the summary keep their room: when they and the Log do not
+            // both fit, showing the Log makes the window taller.
+            LogSplit(
+                showsLog: showOutput && !session.log.isEmpty, lines: session.log,
+                contentMinimum: Self.fileListMinimum + 1 + optionsHeight + summaryHeight,
+                growsWindow: true, heightKey: "CreateLogPaneHeight"
+            ) {
                 VStack(spacing: 0) {
                     fileList
-                        .frame(minHeight: 84, idealHeight: 160)
+                        .frame(minHeight: Self.fileListMinimum, idealHeight: 160)
                     Divider()
                     optionsForm
                         .frame(minHeight: min(120, optionsHeight), idealHeight: optionsHeight)
                         .frame(maxHeight: optionsHeight)
                         .layoutPriority(1)
-                    summary
-                }
-                if showOutput && !session.log.isEmpty {
-                    ParOutputPane(lines: session.log)
+                    VStack(spacing: 0) { summary }
+                        .onGeometryChange(for: CGFloat.self) {
+                            $0.size.height
+                        } action: {
+                            summaryHeight = $0
+                        }
                 }
             }
             Divider()
