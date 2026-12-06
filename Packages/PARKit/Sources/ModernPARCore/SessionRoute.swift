@@ -26,6 +26,10 @@ public struct SessionRoute: Codable, Hashable, Sendable, Identifiable {
     /// A `.createSet` window authoring PAR1 instead of PAR2 (the File ▸ New PAR 1 Set route).
     /// Optional for pre-Phase 8 route decoding.
     public var createsPar1: Bool?
+    /// The path the user opened when it was a symlink to a checksum file (`.sfv`, `.md5`):
+    /// the security-scoped bookmark resolves the link, so this is the one place the name
+    /// they opened survives. Only a fresh open passes it on; a restored window shows no link.
+    public var openedLinkPath: String?
 
     public init(
         id: UUID = UUID(),

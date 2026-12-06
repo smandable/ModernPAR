@@ -179,6 +179,14 @@ struct StatusAnnouncementTests {
 
     /// A checksum check's status line says files do not match only when something is damaged
     /// or missing; otherwise it says the check could not cover every file.
+    /// The checksum header's link fact names the real file and says its folder is checked.
+    @Test func checksumHeaderSaysWhereALinkedListIs() {
+        let file = URL(fileURLWithPath: "/Volumes/Media/sub/master.sfv")
+        #expect(
+            ChecksumHeader.linkFact(for: file)
+                == "Link to /Volumes/Media/sub/master.sfv: files beside it are checked")
+    }
+
     @Test func checksumStatusLineSaysWhatHappened() {
         #expect(
             DocStatus.checksumMismatch(ChecksumTally(damaged: 1, missing: 2)).label
