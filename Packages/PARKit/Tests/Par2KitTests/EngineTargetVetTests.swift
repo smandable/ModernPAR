@@ -243,6 +243,56 @@ struct EngineTargetVetTests {
         #expect(try contents(outside).isEmpty)
     }
 
+    @Test func aSetSwappedInAfterTheParseIsRefusedByTheVet() async throws {
+        // The app reads set A (a.bin, b.bin) and paints it; just before the engine starts,
+        // the anchor is replaced by set B, whose one member is a plain name in the folder that
+        // A never had. Nothing about B's path is unsafe: only the vet's comparison with the
+        // set the app read can tell that the engine is about to repair a different set.
+        let root = try scratch("swapped-set")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let folder = root.appendingPathComponent("set")
+        let other = root.appendingPathComponent("other")
+        for dir in [folder, other] {
+            try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        let a = folder.appendingPathComponent("a.bin")
+        let b = folder.appendingPathComponent("b.bin")
+        let c = other.appendingPathComponent("c.bin")
+        try random(40_000).write(to: a)
+        try random(20_000).write(to: b)
+        try random(20_000).write(to: c)
+        let par = folder.appendingPathComponent("set.par2")
+        try Par2Create.createSet(
+            parFile: par, files: [a, b], blockSize: 4096, recoveryBlockCount: 4)
+        try Par2Create.createSet(
+            parFile: other.appendingPathComponent("c.par2"), files: [c], blockSize: 4096,
+            recoveryBlockCount: 10)
+        let setB = try par2Files(in: other).reduce(into: Data()) {
+            $0.append(try Data(contentsOf: $1))
+        }
+        let before = try contents(folder)
+
+        let route = SessionRoute(
+            mode: .verifyRepair,
+            folderBookmark: try ScopedAccess.bookmark(for: folder),
+            anchorBookmark: try ScopedAccess.bookmark(for: par))
+        let engine = EmbeddedEngine(
+            repairsAutomatically: true, threadLimit: EngineThreadLimit(threadCount: 0),
+            shimCallObserver: { _ in try? setB.write(to: par) })
+        var events: [EngineEvent] = []
+        for await event in engine.run(route) { events.append(event) }
+
+        // The roster painted was A's...
+        let painted = events.compactMap {
+            if case .filesDiscovered(let files) = $0 { files.map(\.name) } else { nil }
+        }
+        #expect(painted.first?.sorted() == ["a.bin", "b.bin"])
+        // ...and the engine, holding B, was stopped by the vet before it made c.bin.
+        let reason = try #require(refusal(events))
+        #expect(reason.contains("disagree about which files belong to the set"))
+        #expect(try contents(folder) == before)
+    }
+
     // MARK: - (c) the engine's description is not the native parser's
 
     @Test func theDescriptionTheEngineChoosesIsTheOneVetted() async throws {
