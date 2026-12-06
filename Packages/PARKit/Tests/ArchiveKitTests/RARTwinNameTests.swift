@@ -30,7 +30,7 @@ struct RARTwinNameTests {
             mode: .extractArchive,
             folderBookmark: try? ScopedAccess.bookmark(for: folder),
             anchorBookmark: try ScopedAccess.bookmark(for: anchor))
-        let stream = RARExtractor(trash: .unavailable).extract(
+        let stream = RARExtractor(trash: .unavailable, nameRules: { _ in .caseBlind }).extract(
             route, options: ExtractOptions(), password: CountingPasswordProvider(nil),
             conflicts: AutoConflictResolver(.cancel))
         var events: [EngineEvent] = []
@@ -196,7 +196,7 @@ struct RARTwinNameTests {
             moved(
                 RAROutputPlan.plan(
                     entries.map { RAROutputPlan.Entry(path: $0.0, isDirectory: $0.1) },
-                    caseSensitive: true),
+                    rules: .init(caseSensitive: true)),
                 entries.map(\.0))
         }
         #expect(moves([("Makefile", false), ("makefile", false)]).isEmpty)
@@ -204,7 +204,7 @@ struct RARTwinNameTests {
         #expect(moves([(Self.nfc, false), (Self.nfd, false)]) == [1: "cafe\u{301} 2.txt"])
         let notes = RAROutputPlan.plan(
             [.init(path: Self.nfc, isDirectory: false), .init(path: Self.nfd, isDirectory: false)],
-            caseSensitive: true
+            rules: .init(caseSensitive: true)
         ).notes
         #expect(
             notes[1]?.first?.hasSuffix(
@@ -214,8 +214,56 @@ struct RARTwinNameTests {
             [
                 .init(path: "a", isDirectory: false), .init(path: "A", isDirectory: false),
                 .init(path: "s", isDirectory: false, link: .init(.symlink, target: "A")),
-            ], caseSensitive: true)
+            ], rules: .init(caseSensitive: true))
         #expect(linked.withheld.isEmpty)
+    }
+
+    /// Letter case tells names apart only where a local disk of a format that can do so says
+    /// it does; a network share's word for it is not taken.
+    @Test func onlyALocalMacDiskIsTakenAtItsWordAboutLetterCase() {
+        func rules(_ format: String, local: Bool, says: Bool) -> Bool {
+            DiskNameRules.rules(format: format, isLocal: local, reportsCaseSensitive: says)
+                .caseSensitive
+        }
+        #expect(rules("apfs", local: true, says: true))
+        #expect(rules("hfs", local: true, says: true))
+        #expect(!rules("apfs", local: true, says: false))
+        #expect(!rules("smbfs", local: false, says: true))
+        #expect(!rules("nfs", local: false, says: true))
+        #expect(!rules("apfs", local: false, says: true))
+        #expect(!rules("exfat", local: true, says: true))
+        #expect(!rules("msdos", local: true, says: true))
+        // The test runs' own disk can be read.
+        _ = DiskNameRules.of(FileManager.default.temporaryDirectory)
+    }
+
+    /// Mac OS Extended passes over zero-width and direction characters when it compares
+    /// names, so names that differ only by them are twins on every disk.
+    @Test func invisibleFormattingCharactersDoNotTellNamesApart() {
+        for scalar in [
+            "\u{200B}", "\u{200F}", "\u{202A}", "\u{202E}", "\u{206A}", "\u{206F}", "\u{FEFF}",
+        ] {
+            let twin = "a\(scalar)b.txt"
+            for caseSensitive in [false, true] {
+                let plan = RAROutputPlan.plan(
+                    [
+                        .init(path: "ab.txt", isDirectory: false),
+                        .init(path: twin, isDirectory: false),
+                    ],
+                    rules: .init(caseSensitive: caseSensitive))
+                #expect(
+                    plan.paths[1] == "a\(scalar)b 2.txt", "\(scalar.unicodeScalars.first!.value)")
+            }
+            // A link naming the twin reaches the other name, so it is not made.
+            let linked = RAROutputPlan.plan([
+                .init(path: "ab.txt", isDirectory: false), .init(path: twin, isDirectory: false),
+                .init(path: "s", isDirectory: false, link: .init(.symlink, target: twin)),
+            ])
+            #expect(Set(linked.withheld.keys) == [2])
+        }
+        #expect(!RAROutputPlan.ignoredByMacOSExtended("\u{2010}"))
+        #expect(!RAROutputPlan.ignoredByMacOSExtended("\u{2029}"))
+        #expect(!RAROutputPlan.ignoredByMacOSExtended("\u{2070}"))
     }
 
     @Test func enginePathsFollowUnRARsOwnRewriting() {

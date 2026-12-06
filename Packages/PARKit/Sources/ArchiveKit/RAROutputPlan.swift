@@ -184,11 +184,10 @@ enum RAROutputPlan {
 
     static let throughLinkReason = "its path leads through a link"
 
-    /// `caseSensitive`: the destination's disk tells names that differ only in letter case
-    /// apart (a case-sensitive volume); the Unicode form never tells two names apart on a Mac
-    /// disk. When that cannot be read, the plan takes the disk to be case-blind, which at
-    /// worst renames a twin it did not have to.
-    static func plan(_ entries: [Entry], caseSensitive: Bool = false) -> Plan {
+    /// `rules`: how the destination's disk compares names (`DiskNameRules`); the Unicode form
+    /// never tells two names apart on a Mac disk.
+    static func plan(_ entries: [Entry], rules: DiskNameRules = .caseBlind) -> Plan {
+        let caseSensitive = rules.caseSensitive
         func note(_ original: String, _ renamed: String) -> String {
             Self.note(original, renamed, caseSensitive: caseSensitive)
         }
@@ -404,9 +403,27 @@ enum RAROutputPlan {
 
     /// How the disk compares two relative paths: Swift's `String` equality and hashing already
     /// ignore the Unicode form, as every Mac disk does; letter case counts only on a
-    /// case-sensitive one.
+    /// case-sensitive one. Mac OS Extended also passes over some invisible formatting
+    /// characters (`ignoredByMacOSExtended`), so they are left out of every key: two names
+    /// that differ only by them are one name (on APFS that renames a twin it did not have
+    /// to, the safe side).
     fileprivate static func diskKey(_ path: some StringProtocol, caseSensitive: Bool) -> String {
-        caseSensitive ? String(path) : path.folding(options: .caseInsensitive, locale: nil)
+        var scalars = String.UnicodeScalarView()
+        for scalar in path.unicodeScalars where !ignoredByMacOSExtended(scalar) {
+            scalars.append(scalar)
+        }
+        let visible = String(scalars)
+        return caseSensitive ? visible : visible.folding(options: .caseInsensitive, locale: nil)
+    }
+
+    /// Characters a case-insensitive Mac OS Extended disk skips when it compares names: zero
+    /// width spaces and joiners, direction marks and embeddings, the deprecated format
+    /// characters, and the byte order mark.
+    static func ignoredByMacOSExtended(_ scalar: Unicode.Scalar) -> Bool {
+        switch scalar.value {
+        case 0x200B...0x200F, 0x202A...0x202E, 0x206A...0x206F, 0xFEFF: return true
+        default: return false
+        }
     }
 
     /// Every path an entry uses, its parent folders included.

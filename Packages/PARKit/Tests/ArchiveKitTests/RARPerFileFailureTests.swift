@@ -28,7 +28,7 @@ struct RARPerFileFailureTests {
             mode: .extractArchive,
             folderBookmark: try? ScopedAccess.bookmark(for: folder),
             anchorBookmark: try ScopedAccess.bookmark(for: anchor))
-        let stream = RARExtractor(trash: .unavailable).extract(
+        let stream = RARExtractor(trash: .unavailable, nameRules: { _ in .caseBlind }).extract(
             route, options: ExtractOptions(keepBrokenFiles: keepBroken, segmentDisposal: disposal),
             password: CountingPasswordProvider(password), conflicts: AutoConflictResolver(.cancel))
         var events: [EngineEvent] = []

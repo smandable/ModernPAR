@@ -29,7 +29,7 @@ struct RARLinkTests {
             mode: .extractArchive,
             folderBookmark: try? ScopedAccess.bookmark(for: folder),
             anchorBookmark: try ScopedAccess.bookmark(for: anchor))
-        let stream = RARExtractor(trash: .unavailable).extract(
+        let stream = RARExtractor(trash: .unavailable, nameRules: { _ in .caseBlind }).extract(
             route, options: ExtractOptions(segmentDisposal: .deletePermanently),
             password: CountingPasswordProvider(nil), conflicts: AutoConflictResolver(.cancel))
         var events: [EngineEvent] = []

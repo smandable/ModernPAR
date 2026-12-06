@@ -18,10 +18,19 @@ import ModernPARCore
 ///     user's folder, and "keep both" is a simple rename.
 public final class RARExtractor: ArchiveExtractor, Sendable {
     private let trash: ExtractTrash
+    private let nameRules: @Sendable (URL) -> DiskNameRules
 
     /// `trash` moves replaced output and disposed volumes to the Trash (tests pass their own).
     public init(trash: ExtractTrash = .system) {
         self.trash = trash
+        self.nameRules = DiskNameRules.of
+    }
+
+    /// `nameRules` reads how the destination folder's disk compares names (tests fix them, so
+    /// the result does not depend on the disk they run on).
+    init(trash: ExtractTrash = .system, nameRules: @escaping @Sendable (URL) -> DiskNameRules) {
+        self.trash = trash
+        self.nameRules = nameRules
     }
 
     /// All RAR runs serialize here — see the type comment.
@@ -35,6 +44,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         conflicts: any ConflictResolver
     ) -> AsyncStream<EngineEvent> {
         let trash = trash
+        let nameRules = nameRules
         return AsyncStream { continuation in
             let token = ExtractCancelToken(gate: options.commitGate)
             continuation.onTermination = { _ in token.cancel() }
@@ -45,7 +55,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 defer { EngineDrainRegistry.shared.leave() }
                 Self.execute(
                     route: archive, options: options, password: password,
-                    conflicts: conflicts, trash: trash,
+                    conflicts: conflicts, trash: trash, nameRules: nameRules,
                     token: token, continuation: continuation)
                 continuation.finish()
             }
@@ -60,6 +70,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         password: any PasswordProvider,
         conflicts: any ConflictResolver,
         trash: ExtractTrash,
+        nameRules: (URL) -> DiskNameRules,
         token: ExtractCancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) {
@@ -185,7 +196,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                     isDirectory: entry.isDirectory,
                     link: RAROutputPlan.Link(kind: entry.redirectKind, target: entry.redirectTarget)
                 )
-            }, caseSensitive: Self.namesDifferByCase(in: destFolder))
+            }, rules: nameRules(destFolder))
         var withheld = outputPlan.withheld
         var placeless: Set<Int> = []
         for (index, entry) in entries.enumerated()
@@ -634,13 +645,6 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
             }
         }
         return nil
-    }
-
-    /// Whether the disk holding `folder` tells names that differ only in letter case apart;
-    /// false when that cannot be read (the plan then renames such twins, the safe side).
-    static func namesDifferByCase(in folder: URL) -> Bool {
-        (try? folder.resourceValues(forKeys: [.volumeSupportsCaseSensitiveNamesKey]))?
-            .volumeSupportsCaseSensitiveNames ?? false
     }
 
     /// The characters of an entry name UnRAR's library hands over (`RARHeaderDataEx.FileNameW`
