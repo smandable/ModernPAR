@@ -302,6 +302,7 @@ enum LibArchiveEngine {
             let reserved = Set(volumes.map { $0.standardizedFileURL.path.lowercased() })
             switch ExtractPlacement.place(
                 staging: staging, destFolder: destFolder, fallbackName: archiveBase,
+                archiveVolumes: volumes,
                 isReservedTarget: { reserved.contains($0.standardizedFileURL.path.lowercased()) },
                 conflicts: ConflictBroker(resolver: conflicts, token: token),
                 trash: trash,

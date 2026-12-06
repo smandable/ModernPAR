@@ -96,14 +96,17 @@ public enum ExtractPlacement {
         case failed(String)
     }
 
-    /// Moves the staged output into the destination. `isReservedTarget` names items that must
-    /// NEVER be trashed by the overwrite policy (the source archive and its sibling volumes) —
-    /// a colliding output is renamed instead. `commit` is the run's point of no return, asked
-    /// after every prompt and before anything in `destFolder` changes: false = cancelled first.
+    /// Moves the staged output into the destination. Overwrite never replaces what the run
+    /// reads from: `isReservedTarget` names the source archive and its sibling volumes, and
+    /// any folder that holds one of `archiveVolumes` (the archive's own folder, or one above
+    /// it) is reserved too. A colliding output is renamed instead. `commit` is the run's point
+    /// of no return, asked after every prompt and before anything in `destFolder` changes:
+    /// false = cancelled first.
     static func place(
         staging: URL,
         destFolder: URL,
         fallbackName: String,
+        archiveVolumes: [URL],
         isReservedTarget: (URL) -> Bool,
         conflicts: ConflictBroker,
         trash: ExtractTrash,
@@ -127,16 +130,16 @@ public enum ExtractPlacement {
             target = destFolder.appendingPathComponent(items[0].lastPathComponent)
         } else {
             source = staging
-            target = destFolder.appendingPathComponent(fallbackName)
+            target = destFolder.appendingPathComponent(outputFolderName(fallbackName))
         }
 
-        // Never let the conflict dialog put the SOURCE archive (or a sibling volume of its
-        // set) in the Trash because an output name collides with it — rename instead.
-        if isReservedTarget(target) {
+        // Never let the conflict dialog put the SOURCE archive (a volume of its set, or the
+        // folder it is in) in the Trash because an output name collides with it — rename.
+        if isReservedTarget(target) || holdsArchive(target, volumes: archiveVolumes) {
             let safe = RARVolumes.uniqueDestination(for: target)
             continuation.yield(
                 .logLine(
-                    "Output name \(target.lastPathComponent) collides with the archive — extracting as \(safe.lastPathComponent)."
+                    "Output name \(target.lastPathComponent) collides with the archive or its folder — extracting as \(safe.lastPathComponent)."
                 ))
             target = safe
         }
@@ -161,13 +164,19 @@ public enum ExtractPlacement {
         guard commit() else { return .cancelledBeforePlacing }
 
         if replacesExisting {
+            // Overwrite means "to the Trash", never "delete": where the Trash refuses the
+            // item (a volume without one), it stays and the output is kept beside it.
             do {
-                try trashOrRemove(target, trash: trash)
+                try trash(target)
+                continuation.yield(.logLine("Replaced existing \(target.lastPathComponent)."))
             } catch {
-                return .failed(
-                    "Could not replace \(target.lastPathComponent): \(error.localizedDescription)")
+                let existing = target.lastPathComponent
+                target = RARVolumes.uniqueDestination(for: target)
+                continuation.yield(
+                    .logLine(
+                        "Could not move the existing \(existing) to the Trash, so it was left in place — extracting as \(target.lastPathComponent)."
+                    ))
             }
-            continuation.yield(.logLine("Replaced existing \(target.lastPathComponent)."))
         }
 
         do {
@@ -179,13 +188,41 @@ public enum ExtractPlacement {
         return .placed(target)
     }
 
-    /// Prefer the Trash (recoverable) for "overwrite"; fall back to deletion where the Trash
-    /// is unavailable (some network volumes).
-    private static func trashOrRemove(_ url: URL, trash: ExtractTrash) throws {
-        do {
-            try trash(url)
-        } catch {
-            try FileManager.default.removeItem(at: url)
+    /// The name of the folder a multi-item output goes in: the archive's base name, unless
+    /// that cannot name a folder of its own — empty, only dots (an archive called
+    /// `..part1.rar` or `...zip` would otherwise name the destination or the folder above
+    /// it), a path, or the staging prefix.
+    static func outputFolderName(_ base: String) -> String {
+        let usable =
+            !base.isEmpty && !base.allSatisfy { $0 == "." } && !base.contains("/")
+            && !base.hasPrefix(stagingPrefix)
+        return usable ? base : "Extracted Files"
+    }
+
+    /// Whether replacing `target` would take one of `volumes` with it: `target` is a volume, or
+    /// the folder a volume is in, or a folder above that. Paths are compared fully resolved
+    /// (symlinks, `/var` vs `/private/var`) and without regard to letter case or Unicode form,
+    /// so a case-sensitive volume at worst renames an output it did not have to.
+    static func holdsArchive(_ target: URL, volumes: [URL]) -> Bool {
+        guard let resolvedTarget = resolvedComponents(target) else { return false }
+        for volume in volumes {
+            guard let resolvedVolume = resolvedComponents(volume) else { continue }
+            if resolvedVolume.count >= resolvedTarget.count,
+                Array(resolvedVolume.prefix(resolvedTarget.count)) == resolvedTarget
+            {
+                return true
+            }
+        }
+        return false
+    }
+
+    /// `url`'s path through POSIX `realpath` (nil when nothing is there), split into
+    /// components folded the way the disk compares names.
+    private static func resolvedComponents(_ url: URL) -> [String]? {
+        guard let resolved = realpath(url.path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved).split(separator: "/").map {
+            $0.folding(options: .caseInsensitive, locale: nil)
         }
     }
 }

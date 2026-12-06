@@ -242,6 +242,8 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         if placementAllowed {
             switch ExtractPlacement.place(
                 staging: staging, destFolder: destFolder, fallbackName: archiveBase,
+                archiveVolumes: [firstVolume]
+                    + bridge.visitedVolumes.map { URL(fileURLWithPath: $0) },
                 isReservedTarget: { RARVolumes.belongsToSet($0, firstVolume: firstVolume) },
                 conflicts: ConflictBroker(resolver: conflicts, token: token),
                 trash: trash,
