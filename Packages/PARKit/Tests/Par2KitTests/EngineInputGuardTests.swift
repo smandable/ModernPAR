@@ -135,4 +135,38 @@ struct EngineInputGuardTests {
         // The engine's first line for any set it opens.
         #expect(!logLines(events).contains { $0.hasPrefix("Loading \"") })
     }
+
+    @Test func aSetTheEngineRefusesShowsTheEnginesReason() async throws {
+        // The index file describes b.bin under another name; the volumes keep the real one.
+        // The engine refuses the set (patch 17) and says why on its error stream; the window
+        // gets that line, not a bare "par2 engine failed".
+        let dir = try scratch("engine-reason")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let a = dir.appendingPathComponent("a.bin")
+        let b = dir.appendingPathComponent("b.bin")
+        try random(40_000).write(to: a)
+        try random(40_000).write(to: b)
+        let par = dir.appendingPathComponent("set.par2")
+        try Par2Create.createSet(
+            parFile: par, files: [a, b], blockSize: 4096, recoveryBlockCount: 8)
+        let packets = try Par2Surgery.read(par)
+        let main = try #require(packets.first { $0.type == Par2Surgery.mainType })
+        let changed = packets.map { packet -> Par2Surgery.Packet in
+            guard packet.type == Par2Surgery.fileDescType,
+                Par2Surgery.fileDesc(packet.body).name == "b.bin"
+            else { return packet }
+            var body = Data(packet.body.prefix(56))
+            body.append(Data("c.bin".utf8))
+            return Par2Surgery.Packet(type: packet.type, body: body)
+        }
+        try Par2Surgery.encode(changed, setID: MD5Digest.hash(main.body).bytes).write(to: par)
+
+        let events = try await run(anchor: par)
+        guard case .finished(.failure(.engine(_, let message)))? = events.last else {
+            Issue.record("expected an engine failure, got \(String(describing: events.last))")
+            return
+        }
+        #expect(message.contains("in two different ways"))
+    }
+
 }
