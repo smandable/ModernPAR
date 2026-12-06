@@ -503,8 +503,8 @@ private struct Par1SetContext {
     let volumes: [Volume]
 
     init(anchor: URL, continuation: AsyncStream<EngineEvent>.Continuation) throws {
-        let anchorData = try Data(contentsOf: anchor)
-        let archive = try Par1Parser.parse(anchorData)
+        // Streamed: a `.pNN` anchor is as large as the largest protected file.
+        let archive = try Par1Parser.parse(fileURL: anchor)
         guard archive.controlHashVerified || archive.setHashVerified else {
             continuation.yield(.docStatusChanged(.notValid))
             continuation.yield(

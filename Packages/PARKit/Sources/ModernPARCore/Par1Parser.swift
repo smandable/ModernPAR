@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Pure-Swift, read-only PAR1 reader for `.par` index files and `.pXX` parity volumes.
@@ -77,62 +78,134 @@ public enum Par1Parser {
     /// 1.0 in the low dword of the version field.
     static let version1 = UInt32(0x0001_0000)
 
+    /// A file list larger than this is refused: 255 protected entries with the longest names
+    /// a disk allows take well under a megabyte, and the list is read into memory whole.
+    static let maxFileListBytes: UInt64 = 32 << 20
+
+    /// Reads one PAR1 file from disk. Only the header, the file list and (for the index) the
+    /// comment are held in memory; the control hash streams over the rest in chunks, so a
+    /// parity volume the size of the largest protected file never loads whole. Plain reads,
+    /// not a mapping: a file that shrinks mid-parse (a downloader still writing) must throw,
+    /// not SIGBUS.
     public static func parse(fileURL url: URL) throws -> Par1Archive {
-        // Plain read, not .mappedIfSafe: PAR1 headers/lists are small, and a mapped file that
-        // shrinks mid-parse (e.g. a downloader still writing) would SIGBUS instead of throwing.
-        let data = try Data(contentsOf: url)
-        return try parse(data)
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let size = try handle.seekToEnd()
+        let source = Source(
+            count: size,
+            read: { offset, length in
+                try handle.seek(toOffset: offset)
+                guard let data = try handle.read(upToCount: length), data.count == length else {
+                    return nil
+                }
+                return data
+            },
+            controlDigest: {
+                try handle.seek(toOffset: 0x20)
+                var hasher = Insecure.MD5()
+                while let chunk = try handle.read(upToCount: 1 << 20), !chunk.isEmpty {
+                    hasher.update(data: chunk)
+                }
+                return MD5Digest(bytes: Data(hasher.finalize()))
+            })
+        return try parse(source)
     }
 
     /// Every header integer below is untrusted input. They are validated against the actual
     /// byte count BEFORE any `Int(_:)` conversion — a trap here would crash the app on exactly
     /// the damaged files it exists to inspect.
     public static func parse(_ data: Data) throws -> Par1Archive {
-        guard data.count >= 8, data.field(at: 0, count: 8) == magic else {
-            throw ParseError.notPar1
-        }
-        guard data.count >= headerLength else { throw ParseError.truncatedHeader }
-        guard let version = data.leUInt32(at: 0x08) else { throw ParseError.truncatedHeader }
+        let source = Source(
+            count: UInt64(data.count),
+            read: { offset, length in data.field(at: Int(offset), count: length) },
+            controlDigest: {
+                data.hashSlice(at: 0x20, count: data.count - 0x20).map(MD5Digest.hash)
+            })
+        return try parse(source)
+    }
+
+    /// Byte access to one PAR1 file, in memory or on disk. `read` returns exactly `length`
+    /// bytes at `offset` or nil; callers only ask for ranges inside `count`.
+    private struct Source {
+        let count: UInt64
+        let read: (_ offset: UInt64, _ length: Int) throws -> Data?
+        /// MD5 of bytes 0x20…EOF (nil when the file is shorter than 0x20).
+        let controlDigest: () throws -> MD5Digest?
+    }
+
+    private static func parse(_ source: Source) throws -> Par1Archive {
+        let headerBytes = try source.read(0, Int(min(source.count, UInt64(headerLength))))
+        guard let header = headerBytes, header.count >= 8, header.field(at: 0, count: 8) == magic
+        else { throw ParseError.notPar1 }
+        guard header.count >= headerLength else { throw ParseError.truncatedHeader }
+        guard let version = header.leUInt32(at: 0x08) else { throw ParseError.truncatedHeader }
         guard version == version1 else { throw ParseError.unsupportedVersion(version) }
-        guard let clientID = data.leUInt32(at: 0x0C),
-            let controlHash = data.field(at: 0x10, count: 16).flatMap(MD5Digest.init),
-            let setHash = data.field(at: 0x20, count: 16).flatMap(MD5Digest.init),
-            let volumeNumber = data.leUInt64(at: 0x30),
-            let numFiles = data.leUInt64(at: 0x38),
-            let fileListOffset = data.leUInt64(at: 0x40),
-            let fileListSize = data.leUInt64(at: 0x48),
-            let dataOffset = data.leUInt64(at: 0x50),
-            let dataSize = data.leUInt64(at: 0x58)
+        guard let clientID = header.leUInt32(at: 0x0C),
+            let controlHash = header.field(at: 0x10, count: 16).flatMap(MD5Digest.init),
+            let setHash = header.field(at: 0x20, count: 16).flatMap(MD5Digest.init),
+            let volumeNumber = header.leUInt64(at: 0x30),
+            let numFiles = header.leUInt64(at: 0x38),
+            let fileListOffset = header.leUInt64(at: 0x40),
+            let fileListSize = header.leUInt64(at: 0x48),
+            let dataOffset = header.leUInt64(at: 0x50),
+            let dataSize = header.leUInt64(at: 0x58)
         else { throw ParseError.truncatedHeader }
 
         // Control hash covers everything from the set hash (0x20) to EOF. (03 §6)
-        let controlVerified =
-            data.hashSlice(at: 0x20, count: data.count - 0x20).map {
-                MD5Digest.hash($0) == controlHash
-            } ?? false
+        let controlVerified = try source.controlDigest() == controlHash
 
         // File list: consecutive entries, each self-sized. Bound every untrusted integer by the
         // real byte count before converting to Int (a minimum entry is 0x38 bytes, so numFiles
         // can never legitimately exceed fileListSize / 0x38).
-        guard fileListOffset <= UInt64(data.count), fileListSize <= UInt64(data.count),
-            fileListOffset + fileListSize <= UInt64(data.count),
-            numFiles <= fileListSize / 0x38
+        guard fileListOffset <= source.count, fileListSize <= source.count - fileListOffset,
+            fileListSize <= maxFileListBytes, numFiles <= fileListSize / 0x38,
+            let list = try source.read(fileListOffset, Int(fileListSize))
         else { throw ParseError.malformedFileList }
-        let expectedFiles = Int(numFiles)
+        let files = try parseFileList(list, expectedFiles: Int(numFiles))
+
+        // Set hash = MD5 of the concatenated full-file MD5s of in-set files. (03 §6)
+        let inSetHashes = files.filter(\.isInParitySet).map(\.fileMD5.bytes)
+        let setVerified = MD5Digest.hash(parts: inSetHashes) == setHash
+
+        // The index file's data area holds a UTF-16 comment; parity volumes hold parity bytes.
+        // Bounds-check the untrusted offsets before any Int conversion.
+        var comment: String?
+        if volumeNumber == 0, dataSize > 0, dataSize < 1 << 20,
+            dataOffset <= source.count, dataSize <= source.count - dataOffset,
+            let raw = try source.read(dataOffset, Int(dataSize))
+        {
+            comment = String(data: trimTrailingZeroPairs(raw), encoding: .utf16LittleEndian)
+            if comment?.isEmpty == true { comment = nil }
+        }
+
+        return Par1Archive(
+            clientID: clientID,
+            controlHash: controlHash,
+            controlHashVerified: controlVerified,
+            setHash: setHash,
+            setHashVerified: setVerified,
+            volumeNumber: volumeNumber,
+            files: files,
+            comment: comment
+        )
+    }
+
+    /// The entries of a file list already bounded by the header checks.
+    private static func parseFileList(_ list: Data, expectedFiles: Int) throws -> [Par1FileEntry] {
         var files: [Par1FileEntry] = []
         files.reserveCapacity(expectedFiles)
-        var cursor = Int(fileListOffset)
-        let listEnd = Int(fileListOffset + fileListSize)
+        var cursor = 0
+        let listEnd = list.count
         while files.count < expectedFiles, cursor + 0x38 <= listEnd {
-            guard let entrySize64 = data.leUInt64(at: cursor),
+            guard let entrySize64 = list.leUInt64(at: cursor),
                 entrySize64 >= 0x38, entrySize64 <= UInt64(listEnd - cursor),
-                let status = data.leUInt64(at: cursor + 0x08),
-                let fileSize = data.leUInt64(at: cursor + 0x10),
-                let fileMD5 = data.field(at: cursor + 0x18, count: 16).flatMap(MD5Digest.init),
-                let md5of16k = data.field(at: cursor + 0x28, count: 16).flatMap(MD5Digest.init)
+                let status = list.leUInt64(at: cursor + 0x08),
+                let fileSize = list.leUInt64(at: cursor + 0x10),
+                let fileMD5 = list.field(at: cursor + 0x18, count: 16).flatMap(MD5Digest.init),
+                let md5of16k = list.field(at: cursor + 0x28, count: 16).flatMap(MD5Digest.init)
             else { throw ParseError.malformedFileList }
             let entrySize = Int(entrySize64)
-            let nameBytes = data.field(at: cursor + 0x38, count: entrySize - 0x38) ?? Data()
+            let nameBytes = list.field(at: cursor + 0x38, count: entrySize - 0x38) ?? Data()
             let decoded =
                 String(data: trimTrailingZeroPairs(nameBytes), encoding: .utf16LittleEndian) ?? ""
             // Spec says the name carries no path; never trust that on disk-bound input. Strip any
@@ -167,32 +240,7 @@ public enum Par1Parser {
         for file in files where !seenNames.insert(collisionKey(file.name)).inserted {
             throw ParseError.duplicateName(file.name)
         }
-
-        // Set hash = MD5 of the concatenated full-file MD5s of in-set files. (03 §6)
-        let inSetHashes = files.filter(\.isInParitySet).map(\.fileMD5.bytes)
-        let setVerified = MD5Digest.hash(parts: inSetHashes) == setHash
-
-        // The index file's data area holds a UTF-16 comment; parity volumes hold parity bytes.
-        // Bounds-check the untrusted offsets before any Int conversion.
-        var comment: String?
-        if volumeNumber == 0, dataSize > 0, dataSize < 1 << 20,
-            dataOffset <= UInt64(data.count), dataSize <= UInt64(data.count) - dataOffset,
-            let raw = data.field(at: Int(dataOffset), count: Int(dataSize))
-        {
-            comment = String(data: trimTrailingZeroPairs(raw), encoding: .utf16LittleEndian)
-            if comment?.isEmpty == true { comment = nil }
-        }
-
-        return Par1Archive(
-            clientID: clientID,
-            controlHash: controlHash,
-            controlHashVerified: controlVerified,
-            setHash: setHash,
-            setHashVerified: setVerified,
-            volumeNumber: volumeNumber,
-            files: files,
-            comment: comment
-        )
+        return files
     }
 
     /// The file's data area: parity bytes for a `.pNN` volume, the Unicode comment for the
