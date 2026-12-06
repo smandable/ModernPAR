@@ -10,7 +10,7 @@ import Testing
 /// run here simply waits for its stream to end.
 @MainActor
 struct SubfolderSetTests {
-    static let referencePar2 = "/opt/homebrew/bin/par2"
+    nonisolated static let referencePar2 = "/opt/homebrew/bin/par2"
 
     private func pattern(_ size: Int, seed: UInt32) -> Data {
         var state = seed
@@ -148,10 +148,10 @@ struct SubfolderSetTests {
         #expect(statuses(events).count == 3)
     }
 
-    @Test func theReferenceToolVerifiesASetMadeHere() async throws {
-        try #require(
-            FileManager.default.isExecutableFile(atPath: Self.referencePar2),
-            "Homebrew par2 is not installed")
+    /// Runs only where the reference tool is installed (a developer Mac with Homebrew par2);
+    /// the CI runner has none, and the next test covers the same conventions without it.
+    @Test(.enabled(if: FileManager.default.isExecutableFile(atPath: referencePar2)))
+    func theReferenceToolVerifiesASetMadeHere() async throws {
         let tree = try makeTree()
         defer { try? FileManager.default.removeItem(at: tree.root) }
         let anchor = try await createThroughTheWindowModel(tree.root)
