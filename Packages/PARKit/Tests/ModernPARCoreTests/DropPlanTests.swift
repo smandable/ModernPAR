@@ -4,8 +4,8 @@ import Testing
 @testable import ModernPARCore
 
 /// A drop of several items on a set window is planned as a whole: each set once, folders
-/// scanned for their sets, one question past the folder-open threshold, and a refusal past
-/// the item limit. The paths are never read: `isDirectory` and the scan are given.
+/// scanned for their sets, and a refusal past the item limit. The paths are never read:
+/// `isDirectory` and the scan are given.
 struct DropPlanTests {
     private let folder = URL(fileURLWithPath: "/Volumes/Downloads/show", isDirectory: true)
     private func file(_ name: String) -> URL { folder.appendingPathComponent(name) }
@@ -38,20 +38,6 @@ struct DropPlanTests {
         #expect(items([file("notes.txt"), file("b.txt")]) == [.open(file("notes.txt"))])
     }
 
-    /// Up to the folder-open threshold the drop opens without a question; past it, once.
-    @Test func manyItemsAskOnce() throws {
-        let limit = FolderSetScanner.windowsWithoutAsking
-        let few = try DropPlan.make(
-            (0..<limit).map { file("s\($0).par2") }, isDirectory: notDirectory, scan: noScan
-        ).get()
-        #expect(!few.needsConfirmation)
-        let many = try DropPlan.make(
-            (0...limit).map { file("s\($0).par2") }, isDirectory: notDirectory, scan: noScan
-        ).get()
-        #expect(many.needsConfirmation)
-        #expect(many.question.title == "Open \(limit + 1) Items?")
-    }
-
     /// Past the item limit nothing opens, and the refusal says why.
     @Test func tooManyItemsAreRefusedWithAReason() {
         let count = FinderServiceRouting.maxItems + 1
@@ -64,7 +50,7 @@ struct DropPlanTests {
     }
 
     /// Several dropped folders: their sets are counted together, in place of the folders,
-    /// and one question covers them all; a folder with no set opens as it always has.
+    /// and a folder with no set opens as it always has.
     @Test func droppedFoldersAreCountedTogether() throws {
         let a = folder.appendingPathComponent("a")
         let b = folder.appendingPathComponent("b")
@@ -82,6 +68,6 @@ struct DropPlanTests {
         #expect(plan.items.first == .set(FolderOpenPlan.FoundSet(folder: a, anchor: setsIn[a]![0])))
         #expect(plan.items[6] == .open(file("x.zip")))
         #expect(plan.items.last == .open(empty))
-        #expect(plan.needsConfirmation)
+        #expect(plan.notes.isEmpty)
     }
 }

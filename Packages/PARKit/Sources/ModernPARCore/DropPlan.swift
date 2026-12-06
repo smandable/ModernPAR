@@ -1,10 +1,9 @@
 import Foundation
 
-/// What a drop of several items on a set window opens, decided as a whole: each set once
-/// (folders scanned for their sets, as a Finder open of folders is), one question when the
-/// drop would open more windows than `FolderSetScanner.windowsWithoutAsking`, and a refusal
-/// with a reason when it holds more than `FinderServiceRouting.maxItems` items. The window
-/// that took the drop opens the first item; every other item opens in a window of its own.
+/// What a drop of several items on a set window holds, decided as a whole: each set once
+/// (folders scanned for their sets, as a Finder open of folders is), or a refusal with a
+/// reason when it holds more than `FinderServiceRouting.maxItems` items. `DropOpening` then
+/// decides what of it opens where.
 public struct DropPlan: Sendable, Equatable {
     /// One window's worth.
     public enum Item: Sendable, Equatable {
@@ -20,25 +19,6 @@ public struct DropPlan: Sendable, Equatable {
     public var notes: [String] = []
     /// Sets left out because the drop reached `FolderOpenPlan.maxWindows`.
     public var setsLeftOut = 0
-
-    /// Whether to ask before opening: more windows than open without asking, or a scan
-    /// that stopped early.
-    public var needsConfirmation: Bool {
-        items.count > FolderSetScanner.windowsWithoutAsking || !notes.isEmpty || setsLeftOut > 0
-    }
-
-    /// The question's text, for `needsConfirmation`.
-    public var question: (title: String, message: String) {
-        let count = items.count
-        var message =
-            "The items you dropped would open \(count.formatted()) \(count == 1 ? "window" : "windows"): this one shows the first, and each of the others opens in its own window."
-        if setsLeftOut > 0 {
-            message +=
-                " Only the first \(FolderOpenPlan.maxWindows.formatted()) sets open; \(setsLeftOut.formatted()) more were found."
-        }
-        for note in notes { message += " " + note }
-        return ("Open \(count.formatted()) \(count == 1 ? "Item" : "Items")?", message)
-    }
 
     /// Why a drop opens nothing.
     public enum Refusal: Error, Equatable, Sendable {
@@ -85,5 +65,103 @@ public struct DropPlan: Sendable, Equatable {
         make(urls, isDirectory: FinderServiceRouting.isDirectory) {
             FolderSetScanner.scan($0, includingSubfolders: includingSubfolders)
         }
+    }
+}
+
+extension DropPlan.Item {
+    /// The file a window opening this item claims in `OpeningSets`: the item itself, or the
+    /// set's own file.
+    public var claimURL: URL {
+        switch self {
+        case .open(let url): return url
+        case .set(let found): return found.anchor
+        }
+    }
+}
+
+/// What a planned drop opens, once every item is checked against the sets other windows hold
+/// (`OpeningSets`) and given a route: the first item that opens goes into the window that
+/// took the drop when that window is free, the others into windows of their own. Items whose
+/// set another window holds open nothing; that window comes forward instead. The question,
+/// when one is needed, counts what will actually open.
+@MainActor
+public struct DropOpening {
+    /// An item that opens in a window of its own, with that window's route.
+    public struct Opening {
+        public let item: DropPlan.Item
+        public let route: SessionRoute
+
+        public init(item: DropPlan.Item, route: SessionRoute) {
+            self.item = item
+            self.route = route
+        }
+    }
+
+    /// The item the window that took the drop opens itself, if any.
+    public var here: DropPlan.Item?
+    public var elsewhere: [Opening] = []
+    /// Windows holding sets the drop left out, to bring forward.
+    public var heldBy: [UUID] = []
+    /// How many items were left out because another window holds their set.
+    public var heldCount = 0
+    public var notes: [String] = []
+    public var setsLeftOut = 0
+
+    /// Windows the drop opens or fills, this one included.
+    public var windowCount: Int { elsewhere.count + (here == nil ? 0 : 1) }
+
+    /// Whether to ask first: more windows than open without asking, or a folder scan that
+    /// stopped early.
+    public var needsConfirmation: Bool {
+        windowCount > 0
+            && (windowCount > FolderSetScanner.windowsWithoutAsking || !notes.isEmpty
+                || setsLeftOut > 0)
+    }
+
+    /// The question's title and text, for `needsConfirmation`.
+    public var question: (title: String, message: String) {
+        let count = windowCount
+        var message: String
+        if here != nil {
+            message =
+                "The items you dropped would open in \(count.formatted()) windows: this one shows the first, and each of the others opens in a new window."
+        } else {
+            message =
+                "The items you dropped would open \(count.formatted()) new \(count == 1 ? "window" : "windows"), one for each."
+        }
+        if heldCount > 0 {
+            message +=
+                " \(heldCount.formatted()) more \(heldCount == 1 ? "is" : "are") already open in another window, which comes forward instead."
+        }
+        if setsLeftOut > 0 {
+            message +=
+                " Only the first \(FolderOpenPlan.maxWindows.formatted()) sets open; \(setsLeftOut.formatted()) more were found."
+        }
+        for note in notes { message += " " + note }
+        return ("Open \(count.formatted()) \(count == 1 ? "Window" : "Windows")?", message)
+    }
+
+    /// Decides the drop. `windowIsFree`: the window that took it can open an item itself;
+    /// `makeRoute` gives an item's window its route, or nil when it cannot be opened.
+    public static func make(
+        _ plan: DropPlan, openingSets: OpeningSets, windowIsFree: Bool,
+        isDirectory: (URL) -> Bool = FinderServiceRouting.isDirectory,
+        makeRoute: (DropPlan.Item) -> SessionRoute?
+    ) -> DropOpening {
+        var opening = DropOpening(notes: plan.notes, setsLeftOut: plan.setsLeftOut)
+        var byPath: [String: DropPlan.Item] = [:]
+        for item in plan.items { byPath[item.claimURL.standardizedFileURL.path] = item }
+        let sorted = openingSets.sort(plan.items.map(\.claimURL), isDirectory: isDirectory)
+        opening.heldBy = sorted.heldBy
+        opening.heldCount = plan.items.count - sorted.admitted.count
+        for url in sorted.admitted {
+            guard let item = byPath[url.standardizedFileURL.path] else { continue }
+            if opening.here == nil, opening.elsewhere.isEmpty, windowIsFree {
+                opening.here = item
+            } else if let route = makeRoute(item) {
+                opening.elsewhere.append(Opening(item: item, route: route))
+            }
+        }
+        return opening
     }
 }

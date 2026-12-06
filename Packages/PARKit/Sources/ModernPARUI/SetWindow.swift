@@ -399,7 +399,8 @@ public struct SetWindow: View {
     /// body's modifier chain too slow to type-check on the CI toolchain.
     private func windowClosed() {
         session.cancel()
-        place.release()
+        // Also cancels a drop still being planned, so nothing opens for a closed window.
+        place.close()
         let scopes = scopes
         let session = session
         let release: @MainActor @Sendable () async -> Void = {
@@ -445,6 +446,7 @@ public struct SetWindow: View {
     /// the extraction flow; PAR files parse, then auto-verify — the MacPAR open → verify →
     /// repair loop.
     private func openUserInitiated(_ url: URL) {
+        guard !place.isClosed else { return }
         // The user took this window over — withdraw any queued auto-run so it can never
         // fire later and cancel this run, and drop a stale auto-close from prior content.
         // (Phase 7 review) A Finder-opened URL still waiting for this window moves to a
@@ -457,25 +459,41 @@ public struct SetWindow: View {
     }
 
     /// Items dropped on the window. One item opens here, as it always has. Several are
-    /// planned as a whole (`DropPlan`, folders scanned off the main thread): each set once,
-    /// one question when they would open many windows, a reason when there are too many. The
-    /// first opens here, every other one in a window of its own, as opening them from Finder
-    /// would.
+    /// planned as a whole (`DropPlan`, folders scanned off the main thread), then checked
+    /// against the sets other windows hold (`DropOpening`): each set once, one question when
+    /// they would open many windows, a reason when there are too many. The first that opens
+    /// goes into this window when it is free, every other one into a window of its own, as
+    /// opening them from Finder would.
+    ///
+    /// Each dropped item is bookmarked the moment the drop arrives (`DropGrants`): its access
+    /// is not certain to last through the scan and the question. The planning is the window's
+    /// own work, cancelled if the window closes.
     private func openDropped(_ urls: [URL]) {
         guard urls.count > 1 else {
             if let url = urls.first { openUserInitiated(url) }
             return
         }
+        guard urls.count <= FinderServiceRouting.maxItems else {
+            // After the drop has finished: an alert inside the drop handler holds the drag.
+            let refusal = DropPlan.Refusal.tooManyItems(urls.count)
+            Task { @MainActor in DropQuestions.refuse(refusal) }
+            return
+        }
+        let grants = DropGrants(urls)
         let includingSubfolders = model.settings.scanSubfoldersForSets
-        Task { @MainActor in
+        let task = Task { @MainActor in
+            defer { grants.end() }
             let result = await Task.detached {
                 DropPlan.make(urls, includingSubfolders: includingSubfolders)
             }.value
-            openDropPlan(result)
+            guard !Task.isCancelled else { return }
+            openDropPlan(result, grants: grants)
         }
+        place.track(task)
     }
 
-    private func openDropPlan(_ result: Result<DropPlan, DropPlan.Refusal>) {
+    private func openDropPlan(_ result: Result<DropPlan, DropPlan.Refusal>, grants: DropGrants) {
+        guard !place.isClosed else { return }
         let plan: DropPlan
         switch result {
         case .failure(let refusal):
@@ -483,34 +501,60 @@ public struct SetWindow: View {
             return
         case .success(let planned): plan = planned
         }
-        guard !plan.items.isEmpty, !plan.needsConfirmation || DropQuestions.confirm(plan)
+        let model = model
+        let opening = DropOpening.make(
+            plan, openingSets: model.openingSets, windowIsFree: !session.isBusy,
+            makeRoute: { Self.route(for: $0, model: model, grants: grants) })
+        model.openingSets.bringForward(opening.heldBy)
+        guard opening.windowCount > 0 else { return }
+        // The question is modal, and a run may start in the meantime, or the window close.
+        guard !opening.needsConfirmation || DropQuestions.confirm(opening), !place.isClosed
         else { return }
-        var items = plan.items[...]
-        // A run that started while the folders were scanned keeps the window.
-        if !session.isBusy, let first = items.popFirst() {
-            switch first {
-            case .open(let url): openUserInitiated(url)
-            case .set(let found): openSetHere(found)
-            }
-        }
-        let files = items.compactMap { if case .open(let url) = $0 { url } else { nil } }
-        let sorted = model.openingSets.sort(files)
-        model.openingSets.bringForward(sorted.heldBy)
-        let admitted = Set(sorted.admitted)
-        for item in items {
-            switch item {
-            case .open(let url) where admitted.contains(url):
-                let route = model.makeRoute(opening: url)
-                model.openingSets.claim(url, owner: route.id)
-                openWindow(value: route)
-            case .open:
-                continue
-            case .set(let found):
-                if let route = model.makeRoute(openingSet: found.anchor, inFolder: found.folder) {
-                    openWindow(value: route)
+        if let here = opening.here {
+            if session.isBusy {
+                if let route = Self.route(for: here, model: model, grants: grants) {
+                    openElsewhere(DropOpening.Opening(item: here, route: route))
+                }
+            } else {
+                switch here {
+                case .open(let url):
+                    holdDropScope(of: url, grants: grants)
+                    openUserInitiated(url)
+                case .set(let found):
+                    holdDropScope(of: found.folder, grants: grants)
+                    openSetHere(found)
                 }
             }
         }
+        for item in opening.elsewhere { openElsewhere(item) }
+    }
+
+    /// A window of its own for a drop item, claiming the item's set first.
+    private func openElsewhere(_ opening: DropOpening.Opening) {
+        model.openingSets.claim(opening.item.claimURL, owner: opening.route.id)
+        openWindow(value: opening.route)
+    }
+
+    /// The route for a drop item's own window, from the bookmark minted when it was dropped.
+    private static func route(
+        for item: DropPlan.Item, model: AppModel, grants: DropGrants
+    ) -> SessionRoute? {
+        switch item {
+        case .open(let url):
+            return model.makeRoute(opening: url, bookmark: grants.bookmark(for: url))
+        case .set(let found):
+            return model.makeRoute(
+                openingSet: found.anchor, inFolder: found.folder,
+                folderBookmark: grants.bookmark(for: found.folder))
+        }
+    }
+
+    /// The item this window opens keeps its drop-time access for as long as the window lives.
+    private func holdDropScope(of url: URL, grants: DropGrants) {
+        guard let bookmark = grants.bookmark(for: url),
+            let resolved = try? ScopedAccess.resolve(bookmark)
+        else { return }
+        scopes.hold(resolved.url, didStart: resolved.didStart)
     }
 
     /// One of a dropped folder's sets, opened here: the folder is what the window opens (the
@@ -947,10 +991,18 @@ struct OpenFilesClaimant: View {
         _ plan: FolderOpenPlan, _ turn: FolderOpenSequencer.Turn, _ actions: WindowActions
     ) -> Bool {
         openPlainly(plan.plainOpens, actions)
+        // Sets a window already holds open nothing: that window comes forward, and the
+        // question counts only what opens. Every window opened claims its set.
+        var plan = plan
+        let sorted = model.openingSets.sort(plan.sets.map(\.anchor))
+        model.openingSets.bringForward(sorted.heldBy)
+        let admitted = Set(sorted.admitted.map(\.standardizedFileURL.path))
+        plan.sets.removeAll { !admitted.contains($0.anchor.standardizedFileURL.path) }
         var openedSets = false
         if !plan.sets.isEmpty, !plan.needsConfirmation || confirm(plan) {
             for found in plan.sets {
                 if let route = model.makeRoute(openingSet: found.anchor, inFolder: found.folder) {
+                    model.openingSets.claim(found.anchor, owner: route.id)
                     actions.open(value: route)
                 }
             }
@@ -1012,13 +1064,16 @@ struct OpenFilesClaimant: View {
 @MainActor
 enum DropQuestions {
     /// The one question for a drop that would open many windows.
-    static func confirm(_ plan: DropPlan) -> Bool {
+    static func confirm(_ opening: DropOpening) -> Bool {
         let alert = NSAlert()
-        alert.messageText = plan.question.title
-        alert.informativeText = plan.question.message
-        let count = plan.items.count
+        alert.messageText = opening.question.title
+        alert.informativeText = opening.question.message
+        let count = opening.windowCount
         alert.addButton(withTitle: "Open \(count.formatted()) \(count == 1 ? "Window" : "Windows")")
         alert.addButton(withTitle: "Don’t Open")
+        // The window may be behind another app's: bring the app forward, or the question
+        // waits unseen while the app is blocked.
+        NSApp.activate()
         return alert.runModal() == .alertFirstButtonReturn
     }
 
@@ -1027,8 +1082,38 @@ enum DropQuestions {
         let alert = NSAlert()
         alert.messageText = "Too Many Items"
         alert.informativeText = refusal.message
+        NSApp.activate()
         alert.runModal()
     }
+}
+
+/// Bookmarks for the items of one drop, made the moment it arrived, with their scopes started
+/// until the drop has been opened (`end`): a dropped item's access is not certain to last
+/// through a folder scan and a question.
+@MainActor
+final class DropGrants {
+    private var bookmarks: [String: Data] = [:]
+    private var started: [URL] = []
+
+    init(_ urls: [URL]) {
+        for url in urls {
+            guard let data = try? ScopedAccess.bookmark(for: url) else { continue }
+            bookmarks[Self.key(url)] = data
+            if let resolved = try? ScopedAccess.resolve(data), resolved.didStart {
+                started.append(resolved.url)
+            }
+        }
+    }
+
+    func bookmark(for url: URL) -> Data? { bookmarks[Self.key(url)] }
+
+    /// Stops the scopes started for the drop (windows hold their own from here on).
+    func end() {
+        for url in started { url.stopAccessingSecurityScopedResource() }
+        started = []
+    }
+
+    private static func key(_ url: URL) -> String { url.standardizedFileURL.path }
 }
 
 /// The window a view is in, once it is in one.
