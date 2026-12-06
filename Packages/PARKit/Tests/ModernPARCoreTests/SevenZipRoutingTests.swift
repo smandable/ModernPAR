@@ -232,9 +232,9 @@ struct SevenZipRoutingTests {
     }
 
     @Test func settingsAddTheSevenZipRulesOnceAndKeepADeletion() throws {
-        let name = "7z-rules-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
+        let scratch = ScratchDefaults("7z-rules")
+        defer { scratch.removeAll() }
+        let defaults = scratch.make()
         // Rules saved by an earlier version: just the Unzip rule.
         let older = PostProcessRules(rules: [PostProcessRules.standard.rules[0]])
         defaults.set(try JSONEncoder().encode(older), forKey: Settings.Keys.rules)
@@ -250,9 +250,9 @@ struct SevenZipRoutingTests {
     }
 
     @Test func settingsKeepAUserSevenZipRuleFirst() throws {
-        let name = "7z-rules-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
+        let scratch = ScratchDefaults("7z-rules")
+        defer { scratch.removeAll() }
+        let defaults = scratch.make()
         let mine = PostProcessRule(name: "Mine", pattern: "*.7z", action: .openInFinder)
         let older = PostProcessRules(rules: [PostProcessRules.standard.rules[0], mine])
         defaults.set(try JSONEncoder().encode(older), forKey: Settings.Keys.rules)
@@ -262,9 +262,9 @@ struct SevenZipRoutingTests {
     }
 
     @Test func freshSettingsUseTheStandardRules() throws {
-        let name = "7z-rules-\(UUID().uuidString)"
-        let defaults = try #require(UserDefaults(suiteName: name))
-        defer { UserDefaults(suiteName: name)?.removePersistentDomain(forName: name) }
+        let scratch = ScratchDefaults("7z-rules")
+        defer { scratch.removeAll() }
+        let defaults = scratch.make()
         #expect(Settings(defaults: defaults).postProcessRules == PostProcessRules.standard)
         #expect(defaults.bool(forKey: Settings.Keys.rules7zAdded))
     }

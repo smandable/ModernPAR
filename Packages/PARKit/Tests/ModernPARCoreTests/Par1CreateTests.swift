@@ -304,28 +304,10 @@ struct Par1CreateTests {
 /// preferences file holds, and none of them may trap a build window.
 @MainActor
 final class Par1VolumeKnobTests {
-    private var suiteNames: [String] = []
+    /// Scratch suites, removed files and all when the test is done (`ScratchDefaults`).
+    private let scratch = ScratchDefaults("modernpar-par1-knob-tests")
 
-    private func makeDefaults() -> UserDefaults {
-        let name = "modernpar-par1-knob-tests-\(UUID().uuidString)"
-        suiteNames.append(name)
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
-        return defaults
-    }
-
-    /// Leaves nothing in ~/Library/Preferences: emptying a domain still leaves its (empty)
-    /// file behind, so the file goes too.
-    deinit {
-        let preferences = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent("Library/Preferences", isDirectory: true)
-        for name in suiteNames {
-            UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
-            CFPreferencesAppSynchronize(name as CFString)
-            try? FileManager.default.removeItem(
-                at: preferences.appendingPathComponent("\(name).plist"))
-        }
-    }
+    private func makeDefaults() -> UserDefaults { scratch.make() }
 
     private func twoFiles() throws -> (folder: URL, files: [URL]) {
         let folder = FileManager.default.temporaryDirectory

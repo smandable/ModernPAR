@@ -41,10 +41,18 @@ struct SilentEngine: PAR2Engine, Par2Creator {
     func create(_ request: CreateRequest) -> AsyncStream<EngineEvent> { AsyncStream { _ in } }
 }
 
+/// The UI tests' scratch preference domains. A model outlives the call that makes it, so its
+/// domain goes when the test process ends rather than when the test does.
+let uiTestDefaults: ScratchDefaults = {
+    let scratch = ScratchDefaults("modernpar-ui-tests")
+    atexit { uiTestDefaults.removeAll() }
+    return scratch
+}()
+
 /// A model with private settings, so no test touches the user's preferences.
 @MainActor
 func testModel(simultaneous: Bool = false) -> AppModel {
-    let defaults = UserDefaults(suiteName: "modernpar-ui-tests-\(UUID().uuidString)")!
+    let defaults = uiTestDefaults.make()
     let settings = Settings(defaults: defaults)
     settings.simultaneousProcessing = simultaneous
     return AppModel(par2Engine: SilentEngine(), settings: settings)

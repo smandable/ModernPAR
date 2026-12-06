@@ -8,21 +8,10 @@ import Testing
 /// read at the start of every run.
 @MainActor
 final class CPUCoreLimitSettingsTests {
-    private var suiteNames: [String] = []
+    /// Scratch suites, removed files and all when the test is done (`ScratchDefaults`).
+    private let scratch = ScratchDefaults("modernpar-cpu-limit-tests")
 
-    private func makeDefaults() -> UserDefaults {
-        let name = "modernpar-cpu-limit-tests-\(UUID().uuidString)"
-        suiteNames.append(name)
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
-        return defaults
-    }
-
-    deinit {
-        for name in suiteNames {
-            UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
-        }
-    }
+    private func makeDefaults() -> UserDefaults { scratch.make() }
 
     @Test func offByDefaultMeaningEveryCore() {
         let limit = EngineThreadLimit(threadCount: 7)

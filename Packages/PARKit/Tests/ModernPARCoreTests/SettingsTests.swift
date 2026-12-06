@@ -9,24 +9,11 @@ import Testing
 /// options are folded from settings by value. (ROADMAP Phase 7)
 @MainActor
 final class SettingsTests {
-    private var suiteNames: [String] = []
+    /// Scratch suites, so tests never touch the developer's real preferences; removed, files
+    /// and all, when the test is done (`ScratchDefaults`).
+    private let scratch = ScratchDefaults("modernpar-settings-tests")
 
-    /// A scratch suite so tests never touch the developer's real preferences. The domain is
-    /// removed again in deinit — without that, every run leaks one plist per test into
-    /// ~/Library/Preferences forever. (Phase 7 review)
-    private func makeDefaults() -> UserDefaults {
-        let name = "modernpar-settings-tests-\(UUID().uuidString)"
-        suiteNames.append(name)
-        let defaults = UserDefaults(suiteName: name)!
-        defaults.removePersistentDomain(forName: name)
-        return defaults
-    }
-
-    deinit {
-        for name in suiteNames {
-            UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
-        }
-    }
+    private func makeDefaults() -> UserDefaults { scratch.make() }
 
     @Test func defaultsMatchTheOriginalWhereCarriedOver() {
         let settings = Settings(defaults: makeDefaults())

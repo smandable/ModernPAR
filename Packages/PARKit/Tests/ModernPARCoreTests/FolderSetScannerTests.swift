@@ -395,7 +395,9 @@ struct FolderOpenSessionTests {
     @Test func theRouteForAFoundSetCarriesTheFolderAndTheSet() throws {
         let root = try makeTree()
         defer { try? FileManager.default.removeItem(at: root) }
-        let defaults = UserDefaults(suiteName: "folderopen-\(UUID().uuidString)")!
+        let scratch = ScratchDefaults("folderopen")
+        defer { scratch.removeAll() }
+        let defaults = scratch.make()
         let model = AppModel(par2Engine: MockEngine(), settings: Settings(defaults: defaults))
         let anchor = root.appendingPathComponent("Old Set/archive.par")
         let route = try #require(model.makeRoute(openingSet: anchor, inFolder: root))
@@ -411,7 +413,9 @@ struct FolderOpenSessionTests {
     }
 
     @Test func aRouteForAFolderThatIsGoneIsNotMade() throws {
-        let defaults = UserDefaults(suiteName: "folderopen-\(UUID().uuidString)")!
+        let scratch = ScratchDefaults("folderopen")
+        defer { scratch.removeAll() }
+        let defaults = scratch.make()
         let model = AppModel(par2Engine: MockEngine(), settings: Settings(defaults: defaults))
         let gone = FileManager.default.temporaryDirectory
             .appendingPathComponent("gone-\(UUID().uuidString)")
