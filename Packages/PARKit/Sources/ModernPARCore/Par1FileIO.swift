@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os
 
 /// Bounds how many files one PAR1 run holds open at once. A set may protect 255 files and
 /// carry 99 volumes, and every one of them is read (or written) on each pass over the data;
@@ -246,5 +247,63 @@ struct Par1NamePlanner {
 
     private static func key(_ name: String) -> String {
         name.precomposedStringWithCanonicalMapping.lowercased()
+    }
+}
+
+/// The hidden files a repair rebuilds into (`.modernpar-recover-XXXXXXXX`). A repair that is
+/// stopped by a crash or a forced quit leaves its full-size temporaries behind, so every run
+/// first sweeps its set's folder of stale ones — never one that a run in this process is
+/// still writing, and never one touched in the last hour (it may belong to another process).
+enum Par1RecoveryTemps {
+    static let prefix = ".modernpar-recover-"
+    /// How long a temporary must have been left alone before a sweep removes it.
+    static let staleAfter: TimeInterval = 3600
+
+    /// Paths of the temporaries this process's runs are writing or keeping right now.
+    private static let live = OSAllocatedUnfairLock(initialState: Set<String>())
+
+    /// A new temporary's location beside `finalURL`, registered as live.
+    static func make(beside finalURL: URL) -> URL {
+        let url = finalURL.deletingLastPathComponent()
+            .appendingPathComponent(prefix + String(UUID().uuidString.prefix(8)))
+        _ = live.withLock { $0.insert(key(url)) }
+        return url
+    }
+
+    /// One spelling per location: the folder's links resolved (`/var` and `/private/var`
+    /// name one folder).
+    private static func key(_ url: URL) -> String {
+        url.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appendingPathComponent(url.lastPathComponent).path
+    }
+
+    /// The temporary is gone, placed or handed over: a later sweep may treat its name as
+    /// any other.
+    static func release(_ url: URL) {
+        _ = live.withLock { $0.remove(key(url)) }
+    }
+
+    static func isLive(_ url: URL) -> Bool {
+        live.withLock { $0.contains(key(url)) }
+    }
+
+    /// Removes the stale temporaries in `folder`; returns how many it removed.
+    @discardableResult
+    static func sweep(_ folder: URL, now: Date = Date()) -> Int {
+        let manager = FileManager.default
+        guard let names = try? manager.contentsOfDirectory(atPath: folder.path) else { return 0 }
+        var removed = 0
+        for name in names where name.hasPrefix(prefix) && name.count == prefix.count + 8 {
+            let url = folder.appendingPathComponent(name)
+            guard !isLive(url),
+                let attributes = try? manager.attributesOfItem(atPath: url.path),
+                attributes[.type] as? FileAttributeType == .typeRegular,
+                let modified = attributes[.modificationDate] as? Date
+            else { continue }
+            let created = attributes[.creationDate] as? Date ?? modified
+            guard now.timeIntervalSince(max(modified, created)) > staleAfter else { continue }
+            if (try? manager.removeItem(at: url)) != nil { removed += 1 }
+        }
+        return removed
     }
 }

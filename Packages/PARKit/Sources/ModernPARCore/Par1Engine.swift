@@ -115,6 +115,13 @@ public final class Par1Engine: PAR2Engine, Sendable {
         continuation.yield(.scanningStarted(totalFiles: set.roster.count))
         continuation.yield(.filesDiscovered(set.rows.map(\.entry)))
         continuation.yield(.docStatusChanged(.checking))
+        let swept = Par1RecoveryTemps.sweep(set.folder)
+        if swept > 0 {
+            continuation.yield(
+                .logLine(
+                    "Removed \(swept) unfinished \(swept == 1 ? "file" : "files") left in this folder by an earlier repair that was stopped."
+                ))
+        }
 
         // ── Verify ──────────────────────────────────────────────────────────────────────
         var outcomes: [Par1FileOutcome] = []
@@ -946,13 +953,17 @@ private final class Par1RecoveryWriter {
 
     init(finalURL: URL, size: UInt64, expectedMD5: MD5Digest, pool: Par1FilePool) throws {
         self.finalURL = finalURL
-        self.tempURL = finalURL.deletingLastPathComponent()
-            .appendingPathComponent(".modernpar-recover-\(UUID().uuidString.prefix(8))")
+        self.tempURL = Par1RecoveryTemps.make(beside: finalURL)
         self.size = size
         self.expectedMD5 = expectedMD5
         self.pool = pool
         // Exclusive: never truncate something that already has this name.
-        try Data().write(to: tempURL, options: .withoutOverwriting)
+        do {
+            try Data().write(to: tempURL, options: .withoutOverwriting)
+        } catch {
+            Par1RecoveryTemps.release(tempURL)
+            throw error
+        }
     }
 
     /// Appends a recovered chunk, clipping the zero padding past the roster size.
@@ -986,11 +997,13 @@ private final class Par1RecoveryWriter {
     func commit() throws {
         try FileManager.default.moveItem(at: tempURL, to: finalURL)
         committed = true
+        Par1RecoveryTemps.release(tempURL)
     }
 
     func discardIfUnfinished() {
         guard !committed else { return }
         try? FileManager.default.removeItem(at: tempURL)
+        Par1RecoveryTemps.release(tempURL)
     }
 
     /// Keeps the sealed file under the visible name `name` beside its final location, for a
@@ -1001,6 +1014,7 @@ private final class Par1RecoveryWriter {
         let kept = finalURL.deletingLastPathComponent().appendingPathComponent(name)
         do {
             try FileManager.default.moveItem(at: tempURL, to: kept)
+            Par1RecoveryTemps.release(tempURL)
             continuation.yield(
                 .logLine(
                     "Kept the restored \"\(finalURL.lastPathComponent)\" as \"\(name)\"."))

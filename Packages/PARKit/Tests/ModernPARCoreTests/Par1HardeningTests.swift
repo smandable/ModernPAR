@@ -741,4 +741,47 @@ struct Par1HardeningTests {
         #expect(try contents(of: folder) == before)
         #expect(try Data(contentsOf: target) == damaged)
     }
+
+    // MARK: - Left-over temporaries
+
+    /// A run first removes the full-size hidden files an earlier repair left when it was
+    /// stopped, but never one a run is still writing, one touched in the last hour, or
+    /// anything that only looks like one.
+    @Test func aRunSweepsTemporariesLeftByAStoppedRepair() async throws {
+        let folder = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let manager = FileManager.default
+        let twoHoursAgo = Date().addingTimeInterval(-7200)
+        func leave(_ name: String, old: Bool = true) throws -> URL {
+            let url = folder.appendingPathComponent(name)
+            try Data(repeating: 7, count: 64).write(to: url)
+            if old {
+                try manager.setAttributes(
+                    [.creationDate: twoHoursAgo, .modificationDate: twoHoursAgo],
+                    ofItemAtPath: url.path)
+            }
+            return url
+        }
+        let stale = try leave(".modernpar-recover-0A1B2C3D")
+        let staleToo = try leave(".modernpar-recover-0A1B2C3E")
+        let recent = try leave(".modernpar-recover-11111111", old: false)
+        let lookalike = try leave(".modernpar-recover-short")
+        let live = Par1RecoveryTemps.make(beside: folder.appendingPathComponent("one.dat"))
+        defer { Par1RecoveryTemps.release(live) }
+        _ = try leave(live.lastPathComponent)
+        let staleFolder = folder.appendingPathComponent(".modernpar-recover-22222222")
+        try manager.createDirectory(at: staleFolder, withIntermediateDirectories: false)
+        try manager.setAttributes(
+            [.creationDate: twoHoursAgo, .modificationDate: twoHoursAgo],
+            ofItemAtPath: staleFolder.path)
+
+        let events = try await run(anchor: "fivefiles.par", in: folder, autoRepair: false)
+        #expect(finalStatus(events) == .allFilesOK)
+        #expect(logs(events).contains { $0.contains("Removed 2 unfinished files") })
+        #expect(!manager.fileExists(atPath: stale.path))
+        #expect(!manager.fileExists(atPath: staleToo.path))
+        for kept in [recent, lookalike, live, staleFolder] {
+            #expect(manager.fileExists(atPath: kept.path), "\(kept.lastPathComponent)")
+        }
+    }
 }
