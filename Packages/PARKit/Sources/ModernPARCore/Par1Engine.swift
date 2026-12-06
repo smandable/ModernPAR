@@ -542,8 +542,11 @@ public final class Par1Engine: PAR2Engine, Sendable {
         return MD5Digest(bytes: Data(hasher.finalize()))!
     }
 
+    /// The size of the regular file at `url`, nil when there is none. A protected file may
+    /// be a symbolic link to its data: it is checked through the link, like any reader would.
     private static func fileSize(at url: URL) -> UInt64? {
-        guard let values = try? url.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
+        let target = url.resolvingSymlinksInPath()
+        guard let values = try? target.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]),
             values.isRegularFile == true, let size = values.fileSize
         else { return nil }
         return UInt64(size)

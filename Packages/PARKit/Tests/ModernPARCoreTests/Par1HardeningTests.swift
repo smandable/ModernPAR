@@ -455,4 +455,45 @@ struct Par1HardeningTests {
         #expect(try contents(of: folder) == before)
         #expect(try Data(contentsOf: target) == damaged)
     }
+
+    /// A protected file reached through a symbolic link is checked through the link.
+    @Test func aSymlinkedDataFileIsCheckedThroughTheLink() async throws {
+        let folder = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let elsewhere = try scratch()
+        defer { try? FileManager.default.removeItem(at: elsewhere) }
+        let real = elsewhere.appendingPathComponent("two.dat")
+        try FileManager.default.moveItem(at: folder.appendingPathComponent("two.dat"), to: real)
+        try FileManager.default.createSymbolicLink(
+            at: folder.appendingPathComponent("two.dat"), withDestinationURL: real)
+
+        let events = try await run(anchor: "fivefiles.par", in: folder, autoRepair: false)
+        #expect(finalStatus(events) == .allFilesOK)
+    }
+
+    /// A damaged file behind a link is rebuilt beside it: the link moves aside, and the file
+    /// it points to is never written through.
+    @Test func aDamagedSymlinkedFileIsRebuiltWithoutWritingThroughTheLink() async throws {
+        let folder = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let elsewhere = try scratch()
+        defer { try? FileManager.default.removeItem(at: elsewhere) }
+        let name = folder.appendingPathComponent("two.dat")
+        let original = try Data(contentsOf: name)
+        var damaged = original
+        damaged[3] ^= 0xFF
+        let real = elsewhere.appendingPathComponent("two.dat")
+        try damaged.write(to: real)
+        try FileManager.default.removeItem(at: name)
+        try FileManager.default.createSymbolicLink(at: name, withDestinationURL: real)
+
+        let events = try await run(anchor: "fivefiles.par", in: folder, autoRepair: true)
+        #expect(finalStatus(events) == .restoredSuccessfully)
+        #expect(try Data(contentsOf: name) == original)
+        let attributes = try FileManager.default.attributesOfItem(atPath: name.path)
+        #expect(attributes[.type] as? FileAttributeType == .typeRegular)
+        let backup = folder.appendingPathComponent("two.dat.1").path
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: backup) == real.path)
+        #expect(try Data(contentsOf: real) == damaged)
+    }
 }
