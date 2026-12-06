@@ -250,6 +250,100 @@ struct Par1HardeningTests {
         let events = try await run(anchor: "fivefiles.par", in: folder, autoRepair: true)
         #expect(finalStatus(events) == .allFilesOK)
         #expect(logs(events).contains { $0.contains("read from fivefiles.p01 instead") })
+        // The log says which names the damaged index gave differently.
+        #expect(
+            logs(events).contains {
+                $0.contains("fivefiles.p01 names “one.dat”, which fivefiles.par lists differently")
+            })
+        #expect(try contents(of: folder) == before)
+    }
+
+    /// Makes the five-file index's list unreadable: its first entry's size field claims more
+    /// bytes than the list holds.
+    func breakTheFileList(in folder: URL) throws {
+        let index = folder.appendingPathComponent("fivefiles.par")
+        var data = try Data(contentsOf: index)
+        data[0x60 + 7] = 0x7F
+        try data.write(to: index)
+        #expect(throws: Par1Parser.ParseError.malformedFileList) {
+            _ = try Par1Parser.parse(fileURL: index)
+        }
+    }
+
+    /// An index whose file list cannot be read at all still opens and repairs from an intact
+    /// volume's list, and says so.
+    @Test func anUnreadableIndexListFallsBackToAnIntactVolume() async throws {
+        let folder = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try breakTheFileList(in: folder)
+        let target = folder.appendingPathComponent("three.dat")
+        let original = try Data(contentsOf: target)
+        var damaged = original
+        damaged[5] ^= 0xFF
+        try damaged.write(to: target)
+
+        let events = try await run(anchor: "fivefiles.par", in: folder, autoRepair: true)
+        #expect(finalStatus(events) == .restoredSuccessfully)
+        #expect(
+            logs(events).contains {
+                $0.contains("fivefiles.par is damaged (The PAR1 file's list of files is damaged.)")
+                    && $0.contains("read from fivefiles.p01 instead")
+            })
+        #expect(try Data(contentsOf: target) == original)
+    }
+
+    /// What the window opens with: the same fallback, through one call.
+    @Test func resolvingAnUnreadableIndexGivesTheVolumeList() throws {
+        let folder = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try breakTheFileList(in: folder)
+
+        let resolved = try Par1Roster.resolve(
+            anchor: folder.appendingPathComponent("fivefiles.par"))
+        #expect(resolved.rosterSource.lastPathComponent == "fivefiles.p01")
+        #expect(resolved.namesTrusted)
+        #expect(resolved.archive.files.map(\.name).contains("one.dat"))
+        #expect(resolved.notes.contains { $0.contains("read from fivefiles.p01 instead") })
+
+        // Intact: the anchor's own list, no notes.
+        let intact = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: intact) }
+        let plain = try Par1Roster.resolve(anchor: intact.appendingPathComponent("fivefiles.par"))
+        #expect(plain.rosterSource.lastPathComponent == "fivefiles.par")
+        #expect(plain.notes.isEmpty)
+
+        // With nothing to fall back on, the anchor's own error.
+        for volume in ["fivefiles.p01", "fivefiles.p02", "fivefiles.p03"] {
+            try FileManager.default.removeItem(at: folder.appendingPathComponent(volume))
+        }
+        #expect(throws: Par1Parser.ParseError.malformedFileList) {
+            _ = try Par1Roster.resolve(anchor: folder.appendingPathComponent("fivefiles.par"))
+        }
+    }
+
+    /// When the intact files of the set disagree about the names, none of them is trusted:
+    /// a file present under one volume's name is not renamed to the other's.
+    @Test func intactVolumesThatDisagreeAreNotTrustedForNames() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let a = Data([0x41, 0x42])
+        let b = Data([0x39, 0x42])
+        try a.write(to: folder.appendingPathComponent("a.bin"))
+        try b.write(to: folder.appendingPathComponent("c.bin"))
+        var index = Par1Builder.archive(files: [entry("a.bin", a), entry("b.bin", b)])
+        index[0x60 + 0x28] ^= 0xFF  // a 16k hash: the control hash fails, the list still reads
+        try index.write(to: folder.appendingPathComponent("set.par"))
+        try Par1Builder.archive(
+            files: [entry("a.bin", a), entry("b.bin", b)], volumeNumber: 1, comment: "x"
+        ).write(to: folder.appendingPathComponent("set.p01"))
+        try Par1Builder.archive(
+            files: [entry("a.bin", a), entry("c.bin", b)], volumeNumber: 2, comment: "y"
+        ).write(to: folder.appendingPathComponent("set.p02"))
+        let before = try contents(of: folder)
+
+        let events = try await run(anchor: "set.par", in: folder, autoRepair: true)
+        #expect(logs(events).contains { $0.contains("do not list the same files") })
+        #expect(!logs(events).contains { $0.contains("Renamed") })
         #expect(try contents(of: folder) == before)
     }
 

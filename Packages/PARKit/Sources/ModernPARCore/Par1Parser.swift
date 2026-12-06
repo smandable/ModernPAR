@@ -90,8 +90,13 @@ public enum Par1Parser {
     public static func parse(fileURL url: URL) throws -> Par1Archive {
         let handle = try FileHandle(forReadingFrom: url)
         defer { try? handle.close() }
+        return try parse(try fileSource(handle))
+    }
+
+    /// Plain reads through `handle`, the control hash streamed in chunks.
+    private static func fileSource(_ handle: FileHandle) throws -> Source {
         let size = try handle.seekToEnd()
-        let source = Source(
+        return Source(
             count: size,
             read: { offset, length in
                 try handle.seek(toOffset: offset)
@@ -108,7 +113,6 @@ public enum Par1Parser {
                 }
                 return MD5Digest(bytes: Data(hasher.finalize()))
             })
-        return try parse(source)
     }
 
     /// Every header integer below is untrusted input. They are validated against the actual
@@ -133,7 +137,27 @@ public enum Par1Parser {
         let controlDigest: () throws -> MD5Digest?
     }
 
+    /// The fixed 0x60-byte header, every field still untrusted.
+    private struct Header {
+        let clientID: UInt32
+        let controlHash: MD5Digest
+        let setHash: MD5Digest
+        let volumeNumber: UInt64
+        let numFiles: UInt64
+        let fileListOffset: UInt64
+        let fileListSize: UInt64
+        let dataOffset: UInt64
+        let dataSize: UInt64
+    }
+
     private static func parse(_ source: Source) throws -> Par1Archive {
+        let header = try readHeader(source)
+        // Control hash covers everything from the set hash (0x20) to EOF. (03 §6)
+        let controlVerified = try source.controlDigest() == header.controlHash
+        return try parseBody(source, header: header, controlVerified: controlVerified)
+    }
+
+    private static func readHeader(_ source: Source) throws -> Header {
         let headerBytes = try source.read(0, Int(min(source.count, UInt64(headerLength))))
         guard let header = headerBytes, header.count >= 8, header.field(at: 0, count: 8) == magic
         else { throw ParseError.notPar1 }
@@ -150,27 +174,36 @@ public enum Par1Parser {
             let dataOffset = header.leUInt64(at: 0x50),
             let dataSize = header.leUInt64(at: 0x58)
         else { throw ParseError.truncatedHeader }
+        return Header(
+            clientID: clientID, controlHash: controlHash, setHash: setHash,
+            volumeNumber: volumeNumber, numFiles: numFiles, fileListOffset: fileListOffset,
+            fileListSize: fileListSize, dataOffset: dataOffset, dataSize: dataSize)
+    }
 
-        // Control hash covers everything from the set hash (0x20) to EOF. (03 §6)
-        let controlVerified = try source.controlDigest() == controlHash
-
+    private static func parseBody(
+        _ source: Source, header: Header, controlVerified: Bool
+    ) throws -> Par1Archive {
         // File list: consecutive entries, each self-sized. Bound every untrusted integer by the
         // real byte count before converting to Int (a minimum entry is 0x38 bytes, so numFiles
         // can never legitimately exceed fileListSize / 0x38).
+        let fileListOffset = header.fileListOffset
+        let fileListSize = header.fileListSize
         guard fileListOffset <= source.count, fileListSize <= source.count - fileListOffset,
-            fileListSize <= maxFileListBytes, numFiles <= fileListSize / 0x38,
+            fileListSize <= maxFileListBytes, header.numFiles <= fileListSize / 0x38,
             let list = try source.read(fileListOffset, Int(fileListSize))
         else { throw ParseError.malformedFileList }
-        let files = try parseFileList(list, expectedFiles: Int(numFiles))
+        let files = try parseFileList(list, expectedFiles: Int(header.numFiles))
 
         // Set hash = MD5 of the concatenated full-file MD5s of in-set files. (03 §6)
         let inSetHashes = files.filter(\.isInParitySet).map(\.fileMD5.bytes)
-        let setVerified = MD5Digest.hash(parts: inSetHashes) == setHash
+        let setVerified = MD5Digest.hash(parts: inSetHashes) == header.setHash
 
         // The index file's data area holds a UTF-16 comment; parity volumes hold parity bytes.
         // Bounds-check the untrusted offsets before any Int conversion.
+        let dataOffset = header.dataOffset
+        let dataSize = header.dataSize
         var comment: String?
-        if volumeNumber == 0, dataSize > 0, dataSize < 1 << 20,
+        if header.volumeNumber == 0, dataSize > 0, dataSize < 1 << 20,
             dataOffset <= source.count, dataSize <= source.count - dataOffset,
             let raw = try source.read(dataOffset, Int(dataSize))
         {
@@ -179,15 +212,54 @@ public enum Par1Parser {
         }
 
         return Par1Archive(
-            clientID: clientID,
-            controlHash: controlHash,
+            clientID: header.clientID,
+            controlHash: header.controlHash,
             controlHashVerified: controlVerified,
-            setHash: setHash,
+            setHash: header.setHash,
             setHashVerified: setVerified,
-            volumeNumber: volumeNumber,
+            volumeNumber: header.volumeNumber,
             files: files,
             comment: comment
         )
+    }
+
+    /// One PAR1 file of a set as one streamed read finds it: its header facts, whether its
+    /// control hash verifies, and its file list — or why that list could not be read. A file
+    /// whose list is damaged still has a set hash and a volume number to go by.
+    struct Inspection {
+        let setHash: MD5Digest
+        let volumeNumber: UInt64
+        let dataOffset: UInt64
+        let dataSize: UInt64
+        /// The declared data area lies inside the file.
+        let dataAreaFits: Bool
+        let controlHashVerified: Bool
+        let archive: Result<Par1Archive, ParseError>
+    }
+
+    /// Reads `url` once: header, control hash (streamed) and file list. With
+    /// `expectedSetHash`, a file of another set is passed over after its header alone (nil)
+    /// and is never hashed. Throws when the file is not a readable PAR1 file at all.
+    static func inspect(fileURL url: URL, expectedSetHash: MD5Digest? = nil) throws -> Inspection? {
+        let handle = try FileHandle(forReadingFrom: url)
+        defer { try? handle.close() }
+        let source = try fileSource(handle)
+        let size = source.count
+        let header = try readHeader(source)
+        if let expectedSetHash, header.setHash != expectedSetHash { return nil }
+        let controlVerified = try source.controlDigest() == header.controlHash
+        let archive: Result<Par1Archive, ParseError>
+        do {
+            archive = .success(
+                try parseBody(source, header: header, controlVerified: controlVerified))
+        } catch let error as ParseError {
+            archive = .failure(error)
+        }
+        return Inspection(
+            setHash: header.setHash, volumeNumber: header.volumeNumber,
+            dataOffset: header.dataOffset, dataSize: header.dataSize,
+            dataAreaFits: header.dataOffset <= size && header.dataSize <= size - header.dataOffset,
+            controlHashVerified: controlVerified, archive: archive)
     }
 
     /// The entries of a file list already bounded by the header checks.

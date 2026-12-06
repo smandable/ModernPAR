@@ -368,7 +368,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
             try token.checkCancelled()
             guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
                 !rosterNames.contains(url.lastPathComponent.lowercased()),
-                !Par1SetContext.isParArtifact(url),
+                !Par1Roster.isParArtifact(url),
                 let size = fileSize(at: url), neededSizes.contains(size)
             else { continue }
             guard let md5 = try? hashFile(at: url, token: token, onChunk: { _ in }) else {
@@ -681,37 +681,26 @@ private struct Par1SetContext {
     let namesTrusted: Bool
 
     init(anchor: URL, continuation: AsyncStream<EngineEvent>.Continuation) throws {
-        // Streamed: a `.pNN` anchor is as large as the largest protected file.
-        let anchorArchive = try Par1Parser.parse(fileURL: anchor)
+        // One streamed read per file of the set: the anchor, and every sibling carrying its
+        // set hash (a `.pNN` is as large as the largest protected file). The roster comes
+        // from the anchor, or from intact siblings when the anchor is damaged.
+        let resolved: Par1ResolvedSet
+        do {
+            resolved = try Par1Roster.resolve(anchor: anchor, inspectingAllMembers: true)
+        } catch let error as Par1Parser.ParseError {
+            continuation.yield(.docStatusChanged(.notValid))
+            continuation.yield(.logLine(error.description))
+            throw EngineError.launchFailed("the PAR1 set could not be read")
+        }
+        for note in resolved.notes { continuation.yield(.logLine(note)) }
+        let archive = resolved.archive
         let folder = anchor.deletingLastPathComponent()
         self.folder = folder
-        // The control hash is the only check that covers the names (the set hash covers just
-        // the protected files' checksums): one flipped bit in a name would have a repair
-        // rename an intact file to the garbled name. A damaged anchor's roster is replaced by
-        // an intact sibling's; with none, its names are used for checking only.
-        var archive = anchorArchive
-        var namesTrusted = true
-        if !anchorArchive.controlHashVerified {
-            if let sibling = Par1SetContext.intactSibling(
-                of: anchor, setHash: anchorArchive.setHash, in: folder)
-            {
-                archive = sibling.archive
-                continuation.yield(
-                    .logLine(
-                        "\(anchor.lastPathComponent) is damaged; its file list was read from \(sibling.url.lastPathComponent) instead."
-                    ))
-            } else if anchorArchive.setHashVerified {
-                namesTrusted = false
-                continuation.yield(
-                    .logLine(
-                        "\(anchor.lastPathComponent) is damaged and no other file of the set is intact, so the file names it lists cannot be trusted. Files are checked, but none will be renamed or rebuilt."
-                    ))
-            } else {
-                continuation.yield(.docStatusChanged(.notValid))
-                continuation.yield(
-                    .logLine("The PAR file's control hash does not match — the file is damaged."))
-                throw EngineError.launchFailed("damaged PAR1 index")
-            }
+        let namesTrusted = resolved.namesTrusted
+        // A damaged file that cannot even vouch for its protected files' checksums is unusable.
+        guard namesTrusted || archive.setHashVerified else {
+            continuation.yield(.docStatusChanged(.notValid))
+            throw EngineError.launchFailed("damaged PAR1 index")
         }
         self.namesTrusted = namesTrusted
         self.roster = archive.files
@@ -727,26 +716,18 @@ private struct Par1SetContext {
                     status: file.isInParitySet ? .pending : .notInSet))
         }
 
-        // Volume discovery: every PAR1-looking sibling whose SET HASH matches, probed by
-        // STREAMING (header read + chunked control-hash MD5) — a volume's data area is the
-        // size of the largest protected file, and loading every sibling whole spikes memory
-        // by gigabytes on big sets. The volume's file list is never needed (the anchor's
-        // roster rules). (Phase 8 review)
+        // Volume discovery: every file of the folder whose SET HASH matches, from the reads
+        // the resolve already made — renamed volume files still count. A volume's file list
+        // is never needed (the resolved roster rules).
         let largest = archive.filesInParitySet.map(\.fileSize).max() ?? 0
         var found: [Volume] = []
         var seenNumbers = Set<Int>()
         // Every file of this set on disk (the anchor, and any sibling carrying its set hash),
         // usable or not: none of them can also be a file the set protects.
-        var memberNames = [anchor.lastPathComponent]
-        let siblings =
-            (try? FileManager.default.contentsOfDirectory(
-                at: folder, includingPropertiesForKeys: [.isRegularFileKey])) ?? []
-        for url in siblings.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            guard Par1SetContext.isParArtifact(url),
-                let probe = Par1SetContext.probeVolume(at: url, expectedSetHash: archive.setHash)
-            else { continue }
-            let name = url.lastPathComponent
-            memberNames.append(name)
+        let memberNames = resolved.members.map(\.url.lastPathComponent)
+        for member in resolved.members {
+            let probe = member.inspection
+            let name = member.url.lastPathComponent
             guard probe.volumeNumber > 0 else { continue }  // the index itself
             // volumeNumber is an UNTRUSTED 64-bit header field: PAR1 caps total entities at
             // 255, so anything above is invalid — and converting it unchecked would trap
@@ -756,7 +737,9 @@ private struct Par1SetContext {
                 continuation.yield(.logLine("\(name): invalid volume number — ignored."))
                 continue
             }
-            guard probe.controlHashVerified else {
+            // The declared data area must fit the file — a lying header would otherwise
+            // surface as a mid-repair short read.
+            guard probe.controlHashVerified, probe.dataAreaFits else {
                 continuation.yield(.logLine("\(name): damaged parity volume — ignored."))
                 continue
             }
@@ -780,7 +763,7 @@ private struct Par1SetContext {
                 ))
             found.append(
                 Volume(
-                    url: url, number: number, dataOffset: probe.dataOffset,
+                    url: member.url, number: number, dataOffset: probe.dataOffset,
                     dataSize: probe.dataSize))
         }
         self.volumes = found
@@ -797,84 +780,6 @@ private struct Par1SetContext {
                 ))
             throw EngineError.launchFailed("PAR1 roster names a PAR file of the set")
         }
-    }
-
-    /// The first other file of the set (same set hash) whose control hash and set hash both
-    /// verify — the index first, then the lowest volume — for its roster. Index and volumes
-    /// carry the identical file list.
-    static func intactSibling(
-        of anchor: URL, setHash: MD5Digest, in folder: URL
-    ) -> (url: URL, archive: Par1Archive)? {
-        let siblings =
-            (try? FileManager.default.contentsOfDirectory(
-                at: folder, includingPropertiesForKeys: [.isRegularFileKey])) ?? []
-        var best: (url: URL, archive: Par1Archive)?
-        for url in siblings.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
-            guard url.lastPathComponent != anchor.lastPathComponent, isParArtifact(url),
-                (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
-                let archive = try? Par1Parser.parse(fileURL: url),
-                archive.setHash == setHash, archive.controlHashVerified, archive.setHashVerified
-            else { continue }
-            if best.map({ archive.volumeNumber < $0.archive.volumeNumber }) ?? true {
-                best = (url, archive)
-            }
-        }
-        return best
-    }
-
-    struct VolumeProbe {
-        let volumeNumber: UInt64
-        let dataOffset: UInt64
-        let dataSize: UInt64
-        let controlHashVerified: Bool
-    }
-
-    /// Header-level volume probe at O(chunk) memory: rejects on magic/version/set-hash
-    /// BEFORE the control-hash pass, which streams MD5 over bytes 0x20..EOF in chunks. The
-    /// declared data area must also fit the actual file — a lying header would otherwise
-    /// surface as a mid-repair short read.
-    static func probeVolume(at url: URL, expectedSetHash: MD5Digest) -> VolumeProbe? {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return nil }
-        defer { try? handle.close() }
-        guard let raw = try? handle.read(upToCount: Par1Parser.headerLength),
-            raw.count == Par1Parser.headerLength
-        else { return nil }
-        let header = Data(raw)
-        guard header.field(at: 0, count: 8) == Par1Parser.magic,
-            header.leUInt32(at: 0x08) == Par1Parser.version1,
-            let storedControl = header.field(at: 0x10, count: 16).flatMap(MD5Digest.init),
-            let setHash = header.field(at: 0x20, count: 16).flatMap(MD5Digest.init),
-            setHash == expectedSetHash,
-            let volumeNumber = header.leUInt64(at: 0x30),
-            let dataOffset = header.leUInt64(at: 0x50),
-            let dataSize = header.leUInt64(at: 0x58)
-        else { return nil }
-        guard let actualSize = try? handle.seekToEnd(),
-            dataOffset <= actualSize, dataSize <= actualSize - dataOffset
-        else { return nil }
-
-        var hasher = Insecure.MD5()
-        hasher.update(data: header[header.index(header.startIndex, offsetBy: 0x20)...])
-        guard (try? handle.seek(toOffset: UInt64(Par1Parser.headerLength))) != nil else {
-            return nil
-        }
-        while let chunk = try? handle.read(upToCount: Par1Engine.chunkSize), !chunk.isEmpty {
-            hasher.update(data: chunk)
-        }
-        let verified = MD5Digest(bytes: Data(hasher.finalize()))! == storedControl
-        return VolumeProbe(
-            volumeNumber: volumeNumber, dataOffset: dataOffset, dataSize: dataSize,
-            controlHashVerified: verified)
-    }
-
-    /// `.par`, `.pNN`, `.qNN` — PAR1 artifacts never count as data-file rename candidates.
-    static func isParArtifact(_ url: URL) -> Bool {
-        let ext = url.pathExtension.lowercased()
-        if ext == "par" { return true }
-        guard ext.count == 3, let first = ext.first, first == "p" || first == "q" else {
-            return false
-        }
-        return ext.dropFirst().allSatisfy(\.isNumber)
     }
 }
 
