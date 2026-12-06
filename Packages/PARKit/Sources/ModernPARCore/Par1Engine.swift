@@ -11,7 +11,16 @@ import Foundation
 /// table lookups — no global state — but runs serialize anyway so two windows never hash
 /// the same disk concurrently.
 public final class Par1Engine: PAR2Engine, Sendable {
-    public init() {}
+    /// How many files one run may hold open at once (`Par1FilePool`).
+    let openFileBudget: Int
+    /// The most files a run of this engine held open at once, for the tests.
+    let openFileStats = Par1OpenFileStats()
+
+    public convenience init() { self.init(openFileBudget: Par1FilePool.defaultBudget) }
+
+    init(openFileBudget: Int) {
+        self.openFileBudget = openFileBudget
+    }
 
     private static let queue = DispatchQueue(
         label: "org.modernpar.par1-engine", qos: .userInitiated)
@@ -23,10 +32,13 @@ public final class Par1Engine: PAR2Engine, Sendable {
         AsyncStream { continuation in
             let token = Par1CancelToken()
             continuation.onTermination = { _ in token.cancel() }
+            let budget = openFileBudget
+            let stats = openFileStats
             Self.queue.async {
                 EngineDrainRegistry.shared.enter()
                 defer { EngineDrainRegistry.shared.leave() }
-                Self.execute(route: route, token: token, continuation: continuation)
+                let pool = Par1FilePool(budget: budget, stats: stats)
+                Self.execute(route: route, pool: pool, token: token, continuation: continuation)
                 continuation.finish()
             }
         }
@@ -36,6 +48,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
 
     private static func execute(
         route: SessionRoute,
+        pool: Par1FilePool,
         token: Par1CancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) {
@@ -67,7 +80,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
             try verifyAndRepair(
                 set: set, autoRepair: route.autoRepair,
                 assumeVerified: Set(route.assumeVerifiedNames ?? []),
-                token: token, continuation: continuation)
+                pool: pool, token: token, continuation: continuation)
         } catch is CancellationError {
             continuation.yield(.finished(.failure(.cancelled)))
         } catch let error as EngineError {
@@ -86,6 +99,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
         set: Par1SetContext,
         autoRepair: Bool,
         assumeVerified: Set<String>,
+        pool: Par1FilePool,
         token: Par1CancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) throws {
@@ -232,7 +246,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
         try repair(
             set: set, outcomes: outcomes, decoder: decoder,
             badInSet: badInSet.map(\.offset),
-            token: token, continuation: continuation)
+            pool: pool, token: token, continuation: continuation)
 
         let recoveredAny = !badInSet.isEmpty
         let renamedAny = renamedCount > 0
@@ -328,125 +342,158 @@ public final class Par1Engine: PAR2Engine, Sendable {
         }
     }
 
+    /// Repairs in three steps, and the folder changes only in the last:
+    ///
+    /// 1. Check: every renamed file, intact source file and parity volume the run needs opens,
+    ///    and every damaged file gets a hidden temporary file beside it.
+    /// 2. Rebuild: the damaged files are computed into those temporaries, which must then
+    ///    match the roster's checksums.
+    /// 3. Commit: renamed files get their roster names back, and each rebuilt file moves into
+    ///    place, whatever occupied its name moving aside as `name.1`.
+    ///
+    /// A failure or a cancel in step 1 or 2 deletes the temporaries and leaves the folder as
+    /// it was found. Step 3 makes only renames and moves within the folder, does not stop for
+    /// a cancel, and logs each move as it happens; if one fails, the moves before it stand
+    /// and are in the log.
     private static func repair(
         set: Par1SetContext,
         outcomes: [Par1FileOutcome],
         decoder: Par1RS.Decoder?,
         badInSet: [Int],
+        pool: Par1FilePool,
         token: Par1CancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) throws {
-        let manager = FileManager.default
+        defer { pool.closeAll() }
+        let renames: [(from: String, file: Par1FileEntry)] = outcomes.compactMap {
+            guard case .renamed(let from) = $0.state else { return nil }
+            return (from, $0.file)
+        }
 
-        // Fix faulty filenames first (the original's `par -f`): a rename never destroys
-        // data, and a renamed file may serve as an INTACT source for the RS solve below.
-        for outcome in outcomes {
-            guard case .renamed(let from) = outcome.state else { continue }
-            let source = set.folder.appendingPathComponent(from)
-            let target = set.folder.appendingPathComponent(outcome.file.name)
-            // The target name is bad (missing/corrupt) or this entry would not be renamed;
-            // a lingering corrupt file under the roster name moves aside as a .1 backup.
-            if manager.fileExists(atPath: target.path) {
-                try? manager.moveItem(at: target, to: uniqueBackupURL(for: target))
-            }
+        // ── 1. Check ──────────────────────────────────────────────────────────────────
+        for rename in renames {
+            let source = set.folder.appendingPathComponent(rename.from)
             do {
-                try manager.moveItem(at: source, to: target)
-                continuation.yield(
-                    .logLine("Renamed \"\(from)\" to \"\(outcome.file.name)\"."))
+                try pool.withHandle(source, mode: .read) { _ in }
             } catch {
                 continuation.yield(
                     .logLine(
-                        "Could not rename \"\(from)\" to \"\(outcome.file.name)\": \(error.localizedDescription)"
+                        "Could not read \"\(rename.from)\" to rename it to \"\(rename.file.name)\": \(error.localizedDescription)"
                     ))
                 throw EngineError.engine(code: 1, message: "rename failed")
             }
         }
 
-        guard let decoder, !badInSet.isEmpty else { return }
-
-        // ANYTHING still occupying a repair target's roster path moves aside as a .1 backup
-        // (the PAR2 engine's convention) — corrupt originals, but also e.g. a DIRECTORY
-        // squatting on a "missing" file's name, which the recovery writer must never have
-        // to delete to land the recovered file. (Phase 8 review: removeItem on a directory
-        // is recursive — silent data loss reported as success.)
-        for index in badInSet {
-            let outcome = outcomes[index]
-            let url = set.folder.appendingPathComponent(outcome.file.name)
-            if manager.fileExists(atPath: url.path) {
-                let backup = uniqueBackupURL(for: url)
-                try? manager.moveItem(at: url, to: backup)
-                continuation.yield(
-                    .logLine(
-                        "Moved the damaged \"\(outcome.file.name)\" aside as \"\(backup.lastPathComponent)\"."
-                    ))
-            }
-        }
-
-        // Sources: intact in-set files (per the decoder's positions) and the used volumes.
-        // Everything streams in chunks against the ONE inverted matrix.
-        let inSetFiles = outcomes.filter { $0.file.isInParitySet }
-        let paddedSize = inSetFiles.map(\.file.fileSize).max() ?? 0
-        var intactReaders: [Int: Par1ChunkReader] = [:]
-        var position = 0
-        for outcome in inSetFiles {
-            position += 1
-            if !outcome.state.needsRecovery {
-                let name = outcome.file.name  // post-rename, roster names are on disk
-                intactReaders[position] = try Par1ChunkReader(
-                    url: set.folder.appendingPathComponent(name),
-                    dataOffset: 0, dataSize: outcome.file.fileSize, paddedSize: paddedSize)
-            }
-        }
-        var volumeReaders: [Int: Par1ChunkReader] = [:]
-        for volume in set.volumes where decoder.usedVolumes.contains(volume.number) {
-            volumeReaders[volume.number] = try Par1ChunkReader(
-                url: volume.url, dataOffset: volume.dataOffset, dataSize: volume.dataSize,
-                paddedSize: paddedSize)
-        }
-
-        let targets = badInSet.map { outcomes[$0].file }
-        let writers = try targets.map { file in
-            try Par1RecoveryWriter(
-                finalURL: set.folder.appendingPathComponent(file.name),
-                size: file.fileSize, expectedMD5: file.fileMD5)
-        }
+        var writers: [Par1RecoveryWriter] = []
         defer { for writer in writers { writer.discardIfUnfinished() } }
+        let targets = badInSet.map { outcomes[$0].file }
+        if let decoder, !badInSet.isEmpty {
+            // Sources: intact in-set files (per the decoder's positions) and the used volumes,
+            // read where they are now — a renamed file under the name it was found with.
+            let inSetFiles = outcomes.filter { $0.file.isInParitySet }
+            let paddedSize = inSetFiles.map(\.file.fileSize).max() ?? 0
+            var intactReaders: [Int: Par1ChunkReader] = [:]
+            var position = 0
+            for outcome in inSetFiles {
+                position += 1
+                guard !outcome.state.needsRecovery else { continue }
+                var name = outcome.file.name
+                if case .renamed(let from) = outcome.state { name = from }
+                intactReaders[position] = Par1ChunkReader(
+                    url: set.folder.appendingPathComponent(name),
+                    dataOffset: 0, dataSize: outcome.file.fileSize, pool: pool)
+            }
+            var volumeReaders: [Int: Par1ChunkReader] = [:]
+            for volume in set.volumes where decoder.usedVolumes.contains(volume.number) {
+                volumeReaders[volume.number] = Par1ChunkReader(
+                    url: volume.url, dataOffset: volume.dataOffset, dataSize: volume.dataSize,
+                    pool: pool)
+            }
+            for reader in Array(intactReaders.values) + Array(volumeReaders.values) {
+                try reader.checkReadable()
+            }
+            for file in targets {
+                writers.append(
+                    try Par1RecoveryWriter(
+                        finalURL: set.folder.appendingPathComponent(file.name),
+                        size: file.fileSize, expectedMD5: file.fileMD5, pool: pool))
+            }
 
-        var offset: UInt64 = 0
-        while offset < paddedSize {
-            try token.checkCancelled()
-            let length = Int(min(UInt64(chunkSize), paddedSize - offset))
-            var intactChunks: [Int: [UInt8]] = [:]
-            for (pos, reader) in intactReaders {
-                intactChunks[pos] = try reader.readChunk(length: length)
-            }
-            var volumeChunks: [Int: [UInt8]] = [:]
-            for (number, reader) in volumeReaders {
-                volumeChunks[number] = try reader.readChunk(length: length)
-            }
-            guard
-                let recovered = decoder.recoverChunk(
-                    intactChunks: intactChunks, volumeChunks: volumeChunks, chunkSize: length)
-            else {
-                throw EngineError.engine(code: 2, message: "recovery chunk failed")
-            }
-            for (writer, chunk) in zip(writers, recovered) {
-                try writer.append(chunk)
-            }
-            offset += UInt64(length)
-            continuation.yield(
-                .overallProgress(fraction: 0.5 + Double(offset) / Double(max(1, paddedSize)) * 0.5))
-        }
-
-        for (writer, file) in zip(writers, targets) {
-            guard writer.finish() else {
+            // ── 2. Rebuild ────────────────────────────────────────────────────────────
+            // Everything streams in chunks against the ONE inverted matrix.
+            var offset: UInt64 = 0
+            while offset < paddedSize {
+                try token.checkCancelled()
+                let length = Int(min(UInt64(chunkSize), paddedSize - offset))
+                var intactChunks: [Int: [UInt8]] = [:]
+                for (pos, reader) in intactReaders {
+                    intactChunks[pos] = try reader.readChunk(length: length)
+                }
+                var volumeChunks: [Int: [UInt8]] = [:]
+                for (number, reader) in volumeReaders {
+                    volumeChunks[number] = try reader.readChunk(length: length)
+                }
+                guard
+                    let recovered = decoder.recoverChunk(
+                        intactChunks: intactChunks, volumeChunks: volumeChunks,
+                        chunkSize: length)
+                else {
+                    throw EngineError.engine(code: 2, message: "recovery chunk failed")
+                }
+                for (writer, chunk) in zip(writers, recovered) {
+                    try writer.append(chunk)
+                }
+                offset += UInt64(length)
                 continuation.yield(
-                    .docStatusChanged(.cannotRestore))
+                    .overallProgress(
+                        fraction: 0.5 + Double(offset) / Double(max(1, paddedSize)) * 0.5))
+            }
+            for (writer, file) in zip(writers, targets) where !writer.seal() {
+                continuation.yield(.docStatusChanged(.cannotRestore))
                 continuation.yield(
                     .logLine(
-                        "Recovered data for \"\(file.name)\" failed its checksum — the parity volumes do not match these files."
+                        "Recovered data for \"\(file.name)\" failed its checksum — the parity volumes do not match these files. Nothing was changed."
                     ))
                 throw EngineError.engine(code: 3, message: "recovered data failed verification")
+            }
+        }
+        try token.checkCancelled()
+        pool.closeAll()
+
+        // ── 3. Commit ─────────────────────────────────────────────────────────────────
+        let manager = FileManager.default
+        for rename in renames {
+            let source = set.folder.appendingPathComponent(rename.from)
+            let target = set.folder.appendingPathComponent(rename.file.name)
+            // The target name is bad (missing/corrupt) or this entry would not be renamed;
+            // a lingering corrupt file under the roster name moves aside as a .1 backup.
+            try moveAside(target, continuation: continuation)
+            do {
+                try manager.moveItem(at: source, to: target)
+                continuation.yield(
+                    .logLine("Renamed \"\(rename.from)\" to \"\(rename.file.name)\"."))
+            } catch {
+                continuation.yield(
+                    .logLine(
+                        "Could not rename \"\(rename.from)\" to \"\(rename.file.name)\": \(error.localizedDescription)"
+                    ))
+                throw EngineError.engine(code: 1, message: "rename failed")
+            }
+        }
+        // ANYTHING still occupying a repair target's roster path moves aside as a .1 backup
+        // (the PAR2 engine's convention) — corrupt originals, but also e.g. a DIRECTORY
+        // squatting on a "missing" file's name, which must never be deleted to land the
+        // recovered file. (Phase 8 review: removeItem on a directory is recursive.)
+        for (writer, file) in zip(writers, targets) {
+            try moveAside(writer.finalURL, continuation: continuation)
+            do {
+                try writer.commit()
+            } catch {
+                continuation.yield(
+                    .logLine(
+                        "Could not put the restored \"\(file.name)\" in place: \(error.localizedDescription)"
+                    ))
+                throw EngineError.engine(code: 3, message: "restored file could not be placed")
             }
             continuation.yield(.logLine("Restored \"\(file.name)\"."))
         }
@@ -454,6 +501,28 @@ public final class Par1Engine: PAR2Engine, Sendable {
             continuation.yield(
                 .fileStatusChanged(id: set.rows[index].entry.id, status: .recovered))
         }
+    }
+
+    /// Moves whatever occupies `url` (a file, a link, a folder) to the first free
+    /// `name.N`, and logs it only once it has moved.
+    private static func moveAside(
+        _ url: URL, continuation: AsyncStream<EngineEvent>.Continuation
+    ) throws {
+        guard (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil else { return }
+        let backup = uniqueBackupURL(for: url)
+        do {
+            try FileManager.default.moveItem(at: url, to: backup)
+        } catch {
+            continuation.yield(
+                .logLine(
+                    "Could not move the damaged \"\(url.lastPathComponent)\" aside: \(error.localizedDescription)"
+                ))
+            throw EngineError.engine(code: 5, message: "could not move a damaged file aside")
+        }
+        continuation.yield(
+            .logLine(
+                "Moved the damaged \"\(url.lastPathComponent)\" aside as \"\(backup.lastPathComponent)\"."
+            ))
     }
 
     // MARK: - Hashing / small helpers
@@ -480,12 +549,15 @@ public final class Par1Engine: PAR2Engine, Sendable {
         return UInt64(size)
     }
 
-    /// `name.1`, `name.2`, … — the PAR2 engine's damaged-file backup convention.
+    /// `name.1`, `name.2`, … — the PAR2 engine's damaged-file backup convention. A name held
+    /// by anything, a dangling link included, is taken.
     private static func uniqueBackupURL(for url: URL) -> URL {
         var counter = 1
         while true {
             let candidate = url.appendingPathExtension("\(counter)")
-            if !FileManager.default.fileExists(atPath: candidate.path) { return candidate }
+            if (try? FileManager.default.attributesOfItem(atPath: candidate.path)) == nil {
+                return candidate
+            }
             counter += 1
         }
     }
@@ -739,59 +811,30 @@ private struct Par1FileOutcome {
     var state: State
 }
 
-// MARK: - Chunked I/O
+// MARK: - Recovered files
 
-/// Reads a (possibly padded) data region in fixed chunks: file bytes while they last, zeros
-/// beyond — PAR1 pads every in-set file to the largest for the byte-parallel RS math.
-final class Par1ChunkReader {
-    private let handle: FileHandle
-    private let dataSize: UInt64
-    private var position: UInt64 = 0
-
-    init(url: URL, dataOffset: UInt64, dataSize: UInt64, paddedSize: UInt64) throws {
-        self.handle = try FileHandle(forReadingFrom: url)
-        self.dataSize = dataSize
-        if dataOffset > 0 { try handle.seek(toOffset: dataOffset) }
-    }
-
-    deinit { try? handle.close() }
-
-    func readChunk(length: Int) throws -> [UInt8] {
-        var chunk = [UInt8](repeating: 0, count: length)
-        let remaining = position < dataSize ? dataSize - position : 0
-        let toRead = Int(min(UInt64(length), remaining))
-        if toRead > 0 {
-            guard let data = try handle.read(upToCount: toRead), data.count == toRead else {
-                throw EngineError.engine(code: 4, message: "short read from a source file")
-            }
-            chunk.replaceSubrange(0..<toRead, with: data)
-        }
-        position += UInt64(length)
-        return chunk
-    }
-}
-
-/// Writes a recovered file to a temporary sibling, hashing as it goes; `finish()` verifies
-/// the roster MD5 and moves it into place atomically. An unfinished writer leaves nothing
-/// behind — a failed repair never deposits half a file under the real name.
+/// Writes a recovered file to a hidden temporary sibling, hashing as it goes. `seal()`
+/// checks the roster MD5; `commit()` moves the file into place. An uncommitted writer leaves
+/// nothing behind — a failed repair never deposits half a file under the real name.
 private final class Par1RecoveryWriter {
-    private let finalURL: URL
+    let finalURL: URL
     private let tempURL: URL
     private let size: UInt64
     private let expectedMD5: MD5Digest
+    private let pool: Par1FilePool
     private var hasher = Insecure.MD5()
     private var written: UInt64 = 0
-    private var handle: FileHandle
-    private var finished = false
+    private var committed = false
 
-    init(finalURL: URL, size: UInt64, expectedMD5: MD5Digest) throws {
+    init(finalURL: URL, size: UInt64, expectedMD5: MD5Digest, pool: Par1FilePool) throws {
         self.finalURL = finalURL
         self.tempURL = finalURL.deletingLastPathComponent()
             .appendingPathComponent(".modernpar-recover-\(UUID().uuidString.prefix(8))")
         self.size = size
         self.expectedMD5 = expectedMD5
-        FileManager.default.createFile(atPath: tempURL.path, contents: nil)
-        self.handle = try FileHandle(forWritingTo: tempURL)
+        self.pool = pool
+        // Exclusive: never truncate something that already has this name.
+        try Data().write(to: tempURL, options: .withoutOverwriting)
     }
 
     /// Appends a recovered chunk, clipping the zero padding past the roster size.
@@ -799,46 +842,30 @@ private final class Par1RecoveryWriter {
         guard written < size else { return }
         let take = Int(min(UInt64(chunk.count), size - written))
         let data = Data(chunk[0..<take])
-        try handle.write(contentsOf: data)
+        let offset = written
+        try pool.withHandle(tempURL, mode: .write) { handle in
+            try handle.seek(toOffset: offset)
+            try handle.write(contentsOf: data)
+        }
         hasher.update(data: data)
         written += UInt64(take)
     }
 
-    /// True when the recovered bytes hash to the roster MD5 and the move succeeded.
-    func finish() -> Bool {
-        try? handle.close()
-        let md5 = MD5Digest(bytes: Data(hasher.finalize()))!
-        guard written == size, md5 == expectedMD5 else {
-            try? FileManager.default.removeItem(at: tempURL)
-            finished = true
-            return false
-        }
-        do {
-            // The repair pass moved every occupant aside already; anything that appeared
-            // since moves aside too — NEVER removeItem here (recursive on a directory).
-            // (Phase 8 review)
-            if FileManager.default.fileExists(atPath: finalURL.path) {
-                var counter = 1
-                var backup = finalURL.appendingPathExtension("\(counter)")
-                while FileManager.default.fileExists(atPath: backup.path) {
-                    counter += 1
-                    backup = finalURL.appendingPathExtension("\(counter)")
-                }
-                try FileManager.default.moveItem(at: finalURL, to: backup)
-            }
-            try FileManager.default.moveItem(at: tempURL, to: finalURL)
-            finished = true
-            return true
-        } catch {
-            try? FileManager.default.removeItem(at: tempURL)
-            finished = true
-            return false
-        }
+    /// True when every byte arrived and they hash to the roster MD5.
+    func seal() -> Bool {
+        let md5 = MD5Digest(bytes: Data(hasher.finalize()))
+        return written == size && md5 == expectedMD5
+    }
+
+    /// Moves the sealed file to its roster name; the caller has moved any occupant aside.
+    /// Never replaces: a name that is taken again fails the move instead.
+    func commit() throws {
+        try FileManager.default.moveItem(at: tempURL, to: finalURL)
+        committed = true
     }
 
     func discardIfUnfinished() {
-        guard !finished else { return }
-        try? handle.close()
+        guard !committed else { return }
         try? FileManager.default.removeItem(at: tempURL)
     }
 }

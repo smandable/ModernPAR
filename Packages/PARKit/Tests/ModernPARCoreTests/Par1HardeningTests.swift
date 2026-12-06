@@ -262,4 +262,113 @@ struct Par1HardeningTests {
         #expect(
             !FileManager.default.fileExists(atPath: folder.appendingPathComponent("nne.dat").path))
     }
+
+    // MARK: - Open files
+
+    /// `count` two-byte files named f000.bin, f001.bin, …
+    func makeFiles(_ count: Int, in folder: URL) throws -> [URL] {
+        try (0..<count).map { i in
+            let url = folder.appendingPathComponent(String(format: "f%03d.bin", i))
+            try Data([UInt8(i & 0xFF), 0x01]).write(to: url)
+            return url
+        }
+    }
+
+    func create(
+        _ name: String, files: [URL], volumes: Int, in folder: URL,
+        engine: Par1CreateEngine = Par1CreateEngine()
+    ) async -> DocStatus? {
+        let request = CreateRequest(
+            parFile: folder.appendingPathComponent(name), files: files,
+            options: CreateOptions(),
+            folderBookmark: try? ScopedAccess.bookmark(for: folder), par1VolumeCount: volumes)
+        var events: [EngineEvent] = []
+        for await event in engine.create(request) { events.append(event) }
+        return finalStatus(events)
+    }
+
+    /// A set near the format's file limit creates and repairs while holding only a handful
+    /// of files open at once, and the parity it writes is the same as with every file open.
+    @Test func aLargeSetWorksWithinASmallOpenFileBudget() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = try makeFiles(250, in: folder)
+
+        let wide = Par1CreateEngine(openFileBudget: 1000)
+        #expect(
+            await create("wide.par", files: urls, volumes: 5, in: folder, engine: wide)
+                == .createdSuccessfully)
+        let narrow = Par1CreateEngine(openFileBudget: 8)
+        #expect(
+            await create("narrow.par", files: urls, volumes: 5, in: folder, engine: narrow)
+                == .createdSuccessfully)
+        #expect(narrow.openFileStats.peakOpenFiles <= 8)
+        #expect(wide.openFileStats.peakOpenFiles > 8)
+        for v in 1...5 {
+            let ext = String(format: "p%02d", v)
+            let a = try Data(contentsOf: folder.appendingPathComponent("wide.\(ext)"))
+            let b = try Data(contentsOf: folder.appendingPathComponent("narrow.\(ext)"))
+            #expect(a == b)
+        }
+
+        try Data([0xEE, 0xEE]).write(to: urls[3])
+        try FileManager.default.removeItem(at: urls[200])
+        let repairer = Par1Engine(openFileBudget: 8)
+        let events = try await run(
+            anchor: "narrow.par", in: folder, autoRepair: true, engine: repairer)
+        #expect(finalStatus(events) == .restoredSuccessfully)
+        #expect(repairer.openFileStats.peakOpenFiles <= 8)
+        #expect((try? Data(contentsOf: urls[3])) == Data([3, 0x01]))
+        #expect((try? Data(contentsOf: urls[200])) == Data([200, 0x01]))
+        #expect(
+            (try? Data(contentsOf: folder.appendingPathComponent("f003.bin.1")))
+                == Data([0xEE, 0xEE]))
+    }
+
+    /// The engines' own budget keeps a 250-file set well inside a Mac app's default limit of
+    /// 256 open files.
+    @Test func theDefaultBudgetBoundsALargeSet() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = try makeFiles(250, in: folder)
+        let creator = Par1CreateEngine()
+        #expect(
+            await create("set.par", files: urls, volumes: 5, in: folder, engine: creator)
+                == .createdSuccessfully)
+        #expect(creator.openFileStats.peakOpenFiles <= Par1FilePool.defaultBudget)
+
+        try Data([0xEE, 0xEE]).write(to: urls[7])
+        let repairer = Par1Engine()
+        let events = try await run(
+            anchor: "set.par", in: folder, autoRepair: true, engine: repairer)
+        #expect(finalStatus(events) == .restoredSuccessfully)
+        #expect(repairer.openFileStats.peakOpenFiles <= Par1FilePool.defaultBudget)
+    }
+
+    /// A repair whose rebuilt data does not match the roster changes nothing: the damaged
+    /// file stays where it was, a pending rename is not made, and no temporary is left.
+    @Test func aFailedRepairLeavesTheFolderAsFound() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = try makeFiles(5, in: folder)
+        #expect(
+            await create("set.par", files: urls, volumes: 1, in: folder) == .createdSuccessfully)
+        // Parity that no longer matches the files, under a control hash that still verifies.
+        let volume = folder.appendingPathComponent("set.p01")
+        var data = try Data(contentsOf: volume)
+        data[data.count - 1] ^= 0x5A
+        let control = MD5Digest.hash(Data(data[0x20...]))
+        for (i, byte) in control.bytes.enumerated() { data[0x10 + i] = byte }
+        try data.write(to: volume)
+        try Data([0xEE, 0xEE]).write(to: urls[1])
+        try FileManager.default.moveItem(
+            at: urls[2], to: folder.appendingPathComponent("moved.bin"))
+        let before = try contents(of: folder)
+
+        let events = try await run(anchor: "set.par", in: folder, autoRepair: true)
+        #expect(finalStatus(events) == .cannotRestore)
+        #expect(try contents(of: folder) == before)
+        #expect(try Data(contentsOf: urls[1]) == Data([0xEE, 0xEE]))
+        #expect(!logs(events).contains { $0.contains("aside") || $0.contains("Renamed") })
+    }
 }
