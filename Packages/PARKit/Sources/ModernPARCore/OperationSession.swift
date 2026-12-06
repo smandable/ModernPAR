@@ -934,16 +934,17 @@ public final class OperationSession {
                     return outcome
                 }
             } else {
-                let archive = try Par1Parser.parse(fileURL: anchor)
+                // A damaged index falls back to an intact file of the set for its file list,
+                // as the engine does, so the window shows the files and verifies them.
+                let resolved = try Par1Roster.resolve(anchor: anchor)
+                let archive = resolved.archive
                 let parSet = ParSet(par1: archive, file: anchor)
                 outcome.parSet = parSet
                 outcome.rows = parSet.files
                 outcome.logLines.append(
                     "Loaded PAR1 archive (\(archive.files.count) file(s), volume \(archive.volumeNumber))."
                 )
-                if !archive.controlHashVerified {
-                    outcome.logLines.append("Warning: control hash does not match — file damaged?")
-                }
+                outcome.logLines.append(contentsOf: resolved.notes)
             }
             outcome.docStatus = .waitingToStart
         } catch {
