@@ -348,9 +348,11 @@ final class ExtractBridge: @unchecked Sendable {
     func fileDone(_ name: String, code: Int32, index: Int? = nil) {
         let legacyEncrypted =
             index.map { legacyEncryptedIndices.contains($0) } ?? legacyEncryptedNames.contains(name)
+        let row = row(index: index, name: name)
         lock.lock()
         if code == 0 {
-            succeededCount += 1
+            // RAR reports its folder entries too; they have no row and are not files.
+            if row != nil || index == nil { succeededCount += 1 }
         } else if code == Int32(UNRARSHIM_UNKNOWN_ERROR.rawValue) {
             skippedCount += 1
         } else {
@@ -360,7 +362,6 @@ final class ExtractBridge: @unchecked Sendable {
                 allFailuresWereLegacyEncrypted = false
             }
         }
-        let row = row(index: index, name: name)
         if let row { openRows.remove(row.id) }
         lock.unlock()
         guard let row else { return }

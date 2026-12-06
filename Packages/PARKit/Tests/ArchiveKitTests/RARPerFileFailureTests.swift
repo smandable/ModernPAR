@@ -76,4 +76,31 @@ struct RARPerFileFailureTests {
         let lines = events.compactMap { if case .logLine(let line) = $0 { line } else { nil } }
         #expect(lines.contains { $0.hasPrefix("Could not create \"nnnn") })
     }
+
+    // MARK: - Runs that stop part-way
+
+    /// Like zip and 7z, a RAR that stops being readable part-way keeps the files finished
+    /// before that point: the cut-off file fails its checksum and is not delivered, and the
+    /// run reads as failed. (A missing later volume stops the run before anything is
+    /// extracted, as a 7z split missing a piece does: the listing has to read every volume.)
+    @Test func aTruncatedArchiveKeepsTheFilesFinishedBeforeTheCut() async throws {
+        let (events, folder) = try await extract("truncated.rar")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        guard case .finished(.failure(.engine(let code, _))) = events.last else {
+            Issue.record("expected a failed run, got \(events.suffix(3))")
+            return
+        }
+        #expect(code == Int32(UNRARSHIM_BAD_DATA.rawValue))
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        #expect(Set(names) == ["truncated.rar", "stest1.txt"], "got \(names)")
+        #expect(rowStatuses(events).map(\.status) == [.ok, .unrecoverableCorrupt])
+    }
+
+    /// The "extracted N of M" count is of files: folder entries are not counted.
+    @Test func theExtractedCountCountsFilesOnly() async throws {
+        let (events, folder) = try await extract("corrupt-middle.rar")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let lines = events.compactMap { if case .logLine(let line) = $0 { line } else { nil } }
+        #expect(lines.contains("Extracted 3 of 4 file(s); 1 failed."), "got \(lines)")
+    }
 }
