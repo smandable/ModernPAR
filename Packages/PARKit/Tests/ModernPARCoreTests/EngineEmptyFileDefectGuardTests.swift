@@ -117,6 +117,8 @@ struct EngineEmptyFileDefectGuardTests {
         session.open(dir.appendingPathComponent("data.par2"))
         for _ in 0..<9600 where session.isBusy { try await Task.sleep(for: .milliseconds(25)) }
         #expect(session.emptyFileDefect == nil)
+        let listed = session.rows.map(\.name)
+        #expect(!listed.isEmpty)
 
         for file in try affectedFiles() where file.name.hasSuffix(".par2") {
             let url = dir.appendingPathComponent(file.name)
@@ -135,5 +137,8 @@ struct EngineEmptyFileDefectGuardTests {
         #expect(session.emptyFileDefect != nil)
         #expect(session.docStatus == .unreliableChecksums)
         #expect(session.lastError == nil)
+        // The file list still shows the set's files, as it does when the defect is found at
+        // open, not the empty list the stopped run's start left.
+        #expect(session.rows.map(\.name) == listed)
     }
 }
