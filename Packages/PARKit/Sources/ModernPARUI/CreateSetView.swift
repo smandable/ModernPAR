@@ -170,7 +170,13 @@ struct CreateSetView: View {
 
     private var fileList: some View {
         Table(create.items, selection: $selection) {
-            TableColumn("Name", value: \.name)
+            // Usenet names differ at their ends (part01, part02), so the middle is what gives.
+            TableColumn("Name") { item in
+                Text(item.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(item.name)
+            }
             TableColumn("Size") { item in
                 Text(
                     create.leavesOut(item)
