@@ -164,6 +164,8 @@ public final class OpenFilesRouter {
 @MainActor
 public final class OpeningSets {
     private var keyByOwner: [UUID: String] = [:]
+    /// How to bring each on-screen window forward, by owner.
+    private var bringForwardByOwner: [UUID: @MainActor () -> Void] = [:]
 
     public init() {}
 
@@ -172,9 +174,46 @@ public final class OpeningSets {
     public func admit(
         _ urls: [URL], isDirectory: (URL) -> Bool = FinderServiceRouting.isDirectory
     ) -> [URL] {
-        let active = Set(keyByOwner.values)
-        return FinderServiceRouting.collapsingSets(urls, isDirectory: isDirectory).filter {
-            !active.contains(FinderServiceRouting.openKey(for: $0, isDirectory: isDirectory))
+        sort(urls, isDirectory: isDirectory).admitted
+    }
+
+    /// `admit`, plus the windows holding the sets it left out, in the order they came up.
+    public func sort(
+        _ urls: [URL], isDirectory: (URL) -> Bool = FinderServiceRouting.isDirectory
+    ) -> (admitted: [URL], heldBy: [UUID]) {
+        var admitted: [URL] = []
+        var heldBy: [UUID] = []
+        for url in FinderServiceRouting.collapsingSets(urls, isDirectory: isDirectory) {
+            let key = FinderServiceRouting.openKey(for: url, isDirectory: isDirectory)
+            let holders = keyByOwner.filter { $0.value == key }.map(\.key)
+                .sorted { $0.uuidString < $1.uuidString }
+            if holders.isEmpty {
+                admitted.append(url)
+            } else {
+                heldBy.append(contentsOf: holders.filter { !heldBy.contains($0) })
+            }
+        }
+        return (admitted, heldBy)
+    }
+
+    /// The window `owner` is on screen and can be brought forward with `bringForward`.
+    public func register(owner: UUID, bringForward: @escaping @MainActor () -> Void) {
+        bringForwardByOwner[owner] = bringForward
+    }
+
+    /// The window `owner` left the screen.
+    public func unregister(owner: UUID) {
+        bringForwardByOwner.removeValue(forKey: owner)
+    }
+
+    /// An open left out a set that a window holds: that window comes forward, so the open
+    /// visibly went somewhere. The first holder on screen is used; none on screen does nothing.
+    public func bringForward(_ owners: [UUID]) {
+        for owner in owners {
+            if let bringForward = bringForwardByOwner[owner] {
+                bringForward()
+                return
+            }
         }
     }
 

@@ -77,4 +77,32 @@ struct OpeningSetsTests {
             isDirectory: notDirectory)
         #expect(collapsed == [file("readme.nfo"), file("show.par2")])
     }
+
+    // MARK: A left-out open brings its window forward
+
+    @Test func aLeftOutSetNamesTheWindowHoldingIt() {
+        let sets = OpeningSets()
+        let window = UUID()
+        sets.claim(file("show.par2"), owner: window, isDirectory: notDirectory)
+        let sorted = sets.sort(
+            [file("show.vol00+01.par2"), file("other.par2")], isDirectory: notDirectory)
+        #expect(sorted.admitted == [file("other.par2")])
+        #expect(sorted.heldBy == [window])
+        #expect(sets.sort([file("other.par2")], isDirectory: notDirectory).heldBy.isEmpty)
+    }
+
+    @Test func theHoldingWindowIsBroughtForward() {
+        let sets = OpeningSets()
+        let window = UUID()
+        var broughtForward: [UUID] = []
+        sets.register(owner: window) { broughtForward.append(window) }
+        sets.claim(file("show.par2"), owner: window, isDirectory: notDirectory)
+        sets.bringForward(sets.sort([file("show.par2")], isDirectory: notDirectory).heldBy)
+        #expect(broughtForward == [window])
+
+        // A window that has left the screen is not called on.
+        sets.unregister(owner: window)
+        sets.bringForward([window])
+        #expect(broughtForward == [window])
+    }
 }

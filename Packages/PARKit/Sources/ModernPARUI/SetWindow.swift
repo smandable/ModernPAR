@@ -840,9 +840,14 @@ struct OpenFilesClaimant: View {
     /// Routes a claimed URL the same way the window's own opens do (PAR vs archive).
     let openFirst: (URL) -> Void
 
+    /// The window this claimant is in, for bringing it forward.
+    @State private var window = WindowReference()
+
     var body: some View {
-        Color.clear
+        WindowReader(reference: window)
             .onAppear {
+                let window = window
+                model.openingSets.register(owner: owner) { window.bringForward() }
                 // Read the window actions here, while the view is installed, rather than from
                 // the stored closure later, outside any view update.
                 let windowActions = WindowActions(open: openWindow, dismiss: dismiss)
@@ -856,6 +861,7 @@ struct OpenFilesClaimant: View {
             .onDisappear {
                 if let token { OpenFilesBroker.unregister(token) }
                 token = nil
+                model.openingSets.unregister(owner: owner)
             }
     }
 
@@ -911,7 +917,10 @@ struct OpenFilesClaimant: View {
     /// but each set once: several files of one set open one window, and a set a window is
     /// already opening or working on is left out (`OpeningSets`).
     private func openPlainly(_ urls: [URL], _ actions: WindowActions) {
-        var remaining = model.openingSets.admit(urls)[...]
+        let sorted = model.openingSets.sort(urls)
+        // An item left out because a window already has its set brings that window forward.
+        model.openingSets.bringForward(sorted.heldBy)
+        var remaining = sorted.admitted[...]
         if canClaim(), let first = remaining.popFirst() {
             openFirst(first)
         }
@@ -947,6 +956,45 @@ struct OpenFilesClaimant: View {
         }
         actions.open(value: model.makeCreateRoute(staging: urls))
         if canClaim() { actions.dismiss() }
+    }
+}
+
+/// The window a view is in, once it is in one.
+@MainActor
+final class WindowReference {
+    weak var window: NSWindow?
+
+    /// Brings the window forward, as the selected tab when it is in a tab group.
+    func bringForward() {
+        guard let window else { return }
+        if let group = window.tabGroup, group.selectedWindow !== window {
+            group.selectedWindow = window
+        }
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
+    }
+}
+
+/// An invisible view that records the window it is placed in.
+private struct WindowReader: NSViewRepresentable {
+    let reference: WindowReference
+
+    func makeNSView(context: Context) -> ReaderView {
+        let view = ReaderView()
+        view.reference = reference
+        return view
+    }
+
+    func updateNSView(_ view: ReaderView, context: Context) {
+        view.reference = reference
+    }
+
+    final class ReaderView: NSView {
+        var reference: WindowReference?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { reference?.window = window }
+        }
     }
 }
 
