@@ -20,7 +20,7 @@ encryption schemes, and hostile inputs.
   `ok.txt`; the absolute path must not be honored.
 - `truncated.zip` — first 130 bytes of `plain.zip` (cut inside the second
   entry's local data; a central-directory-only cut is invisible to a
-  streaming reader).
+  streaming reader). `file1.txt` is complete and is still delivered.
 - `not-a-zip.zip` — plain text, no zip signature.
 
 ## Added after the Phase 5 adversarial review (regressions for confirmed findings)

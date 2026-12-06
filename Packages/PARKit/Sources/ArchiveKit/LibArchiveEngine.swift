@@ -276,13 +276,24 @@ enum LibArchiveEngine {
                 }
                 return .engine(
                     code: 12, message: "The archive data is damaged (checksum failure).")
-            case .fatal(let message):
+            case .fatal(let message), .writeFailed(let message):
                 return .engine(code: 12, message: message)
             case .unsupported(let message):
                 return .engine(code: unsupportedCode, message: message)
             }
         }()
-        let placementAllowed = !aborted && completedLoop && terminalError != .badPassword
+        // An archive that stops being readable part-way (cut short, damaged further on, a
+        // later 7z folder in a method libarchive lacks) still delivers the files finished
+        // before that point, and the run reads as failed. A destination write error does
+        // not: the disk is the problem, not the archive.
+        let stoppedWhileReading: Bool = {
+            switch result {
+            case .fatal, .unsupported: return bridge.succeeded > 0
+            default: return false
+            }
+        }()
+        let placementAllowed =
+            !aborted && (completedLoop || stoppedWhileReading) && terminalError != .badPassword
 
         if placementAllowed {
             let reserved = Set(volumes.map { $0.standardizedFileURL.path.lowercased() })
@@ -307,6 +318,12 @@ enum LibArchiveEngine {
                         .logLine(
                             "Extracted \(bridge.succeeded) of \(rows.count) file(s); \(bridge.failed) failed."
                         ))
+                    if stoppedWhileReading {
+                        continuation.yield(
+                            .logLine(
+                                "The archive could not be read past that point; the files extracted before it were kept."
+                            ))
+                    }
                     yieldExtractFailure(terminalError, continuation: continuation)
                 } else {
                     // Skipped entries (unsafe links) leave the run green but PARTIAL — the
@@ -361,9 +378,12 @@ enum LibArchiveEngine {
         case passwordNeeded
         case badPassword
         case perFileFailures
+        /// The archive cannot be read any further (damaged, cut short).
         case fatal(String)
         /// Readable but not decodable here (encrypted 7z, an unimplemented 7z method).
         case unsupported(String)
+        /// The destination refused a write: nothing of this run is placed.
+        case writeFailed(String)
     }
 
     /// Opens `a` on the archive's volumes: one file, or a split 7z read as one stream
@@ -406,6 +426,13 @@ enum LibArchiveEngine {
                 if format == .sevenZip, archive_read_has_encrypted_entries(a) == 1 {
                     return .failure(
                         .engine(code: unsupportedCode, message: sevenZipEncryptedMessage))
+                }
+                // A zip cut short (a download that stopped) is read as a stream, so the
+                // listing fails where the cut is. The entries before it are listed and the
+                // extract pass delivers them before failing at the same point. (A 7z keeps
+                // its header at the end: failing here means there is nothing to go on.)
+                if format == .zip, !listing.entries.isEmpty || !listing.hostile.isEmpty {
+                    return .success(listing)
                 }
                 // A header packed with a method libarchive lacks fails here too: the code
                 // must say "unsupported" like the message does, never "damaged".
@@ -627,7 +654,16 @@ enum LibArchiveEngine {
 
             if let failed {
                 switch failed {
-                case .cancelled, .passwordNeeded, .badPassword, .fatal, .unsupported:
+                case .cancelled, .passwordNeeded, .badPassword, .writeFailed:
+                    return failed
+                case .fatal, .unsupported:
+                    // The archive cannot be read past this point. Files finished before it
+                    // are still placed (see `stoppedWhileReading`); this one is cut short,
+                    // so it fails like a damaged file and is kept only on request.
+                    if !isDirectory {
+                        bridge.fileDone(safeName, code: 12, index: entryIndex)
+                        if !keepBroken { try? FileManager.default.removeItem(at: outputURL) }
+                    }
                     return failed
                 case .perFileFailures:
                     sawDataFailure = true
@@ -671,7 +707,7 @@ enum LibArchiveEngine {
                 // truncating…", from an entry whose real data exceeds its declared size) is
                 // per-file damage, not a disk failure — fall through and let the caller treat
                 // the entry as a per-file failure rather than aborting the whole run.
-                return .fatal("A write error occurred in the destination.")
+                return .writeFailed("A write error occurred in the destination.")
             }
             if w == ARCHIVE_WARN { return .perFileFailures }
             bridge.addBytes(UInt64(size))
@@ -864,7 +900,7 @@ enum LibArchiveEngine {
             if unsupportedMarkers.contains(where: { detail.localizedCaseInsensitiveContains($0) }) {
                 return FailureText(
                     text:
-                        "This 7z archive uses a compression method ModernPAR cannot decode (\(detail)). Nothing was extracted.",
+                        "This 7z archive uses a compression method ModernPAR cannot decode (\(detail)).",
                     unsupported: true)
             }
         }

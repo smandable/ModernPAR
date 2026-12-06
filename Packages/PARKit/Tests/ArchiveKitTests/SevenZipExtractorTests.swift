@@ -337,6 +337,40 @@ struct SevenZipExtractorTests {
         #expect(digest(broken) != Self.treeDigests["sub/rand.bin"])
     }
 
+    // MARK: - An archive that stops being readable part-way
+
+    /// first.txt is complete, second.txt's folder cannot be read, third.txt is never reached:
+    /// first.txt is still delivered, the run fails (damaged, or unsupported), and the cut-off
+    /// file is removed unless "Keep incorrectly expanded files" is on.
+    @Test(arguments: [
+        ("damaged-second-folder", Int32(12)),
+        ("unsupported-second-folder", LibArchiveEngine.unsupportedCode),
+    ])
+    func filesFinishedBeforeAFatalErrorAreKept(name: String, code: Int32) async throws {
+        for keepBroken in [false, true] {
+            let (events, folder) = try await runFixture("\(name).7z", keepBroken: keepBroken)
+            defer { try? FileManager.default.removeItem(at: folder) }
+            guard case .engine(let gotCode, _)? = finalError(events) else {
+                Issue.record("expected a failure, got \(String(describing: finalResult(events)))")
+                continue
+            }
+            #expect(gotCode == code)
+            // One file left lands directly; with the cut-off file kept, both go in a folder.
+            let out = keepBroken ? folder.appendingPathComponent(name) : folder
+            #expect(placed(events)?.lastPathComponent == (keepBroken ? name : "first.txt"))
+            #expect(
+                try String(contentsOf: out.appendingPathComponent("first.txt"), encoding: .utf8)
+                    == String(repeating: "first file, complete\n", count: 40))
+            if keepBroken { #expect(contents(of: out) == ["first.txt", "second.txt"]) }
+            let statuses = rowStatuses(events)
+            #expect(statuses.map(\.name) == ["first.txt", "second.txt", "third.txt"])
+            #expect(
+                statuses.map(\.status) == [.ok, .unrecoverableCorrupt, .pending], "got \(statuses)")
+            #expect(logs(events).contains { $0.contains("were kept") })
+            expectUntouched(folder, inputs: ["\(name).7z", keepBroken ? name : "first.txt"])
+        }
+    }
+
     // MARK: - Encryption and unsupported methods (refused up front)
 
     /// The hand-built ones only declare the AES coder; the libarchive ones are real 7-Zip
