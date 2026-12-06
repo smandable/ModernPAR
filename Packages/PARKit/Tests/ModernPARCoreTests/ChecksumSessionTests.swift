@@ -192,6 +192,51 @@ struct ChecksumSessionTests {
             session.anchorURL?.deletingLastPathComponent().resolvingSymlinksInPath()
                 == real.resolvingSymlinksInPath())
         #expect(session.docStatus == .checksumMismatch(ChecksumTally(damaged: 1, missing: 1)))
+        #expect(session.checksumOpenedLink == link.path)
+    }
+
+    /// The window says when the list it shows was opened through a link. A Finder open's
+    /// security-scoped bookmark resolves the link, so the route carries the opened path;
+    /// the window passes it on for a fresh open only.
+    @Test func aChecksumFileOpenedThroughALinkSaysWhichFolderIsChecked() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sub = folder.appendingPathComponent("sub", isDirectory: true)
+        try FileManager.default.createDirectory(at: sub, withIntermediateDirectories: true)
+        let target = try mixedSet(in: sub, named: "master.sfv")
+        let link = folder.appendingPathComponent("set.sfv")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: target)
+
+        let model = AppModel(par2Engine: ChecksumEngine())
+        let route = model.makeRoute(opening: link)
+        #expect(route.openedLinkPath == link.path)
+        #expect(model.makeRoute(opening: target).openedLinkPath == nil, "not a link")
+
+        // What the window does with a fresh route: resolve the bookmark, open what it gives.
+        let resolved = try ScopedAccess.resolve(try #require(route.anchorBookmark))
+        defer { if resolved.didStart { resolved.url.stopAccessingSecurityScopedResource() } }
+        #expect(
+            resolved.url.resolvingSymlinksInPath() == target.resolvingSymlinksInPath(),
+            "the bookmark has already resolved the link")
+        let session = OperationSession()
+        session.open(
+            resolved.url, thenVerifyUsing: ChecksumEngine(),
+            openedThroughLink: route.openedLinkPath)
+        await until { session.lastRunEnd != nil && !session.isBusy }
+        #expect(session.checksumOpenedLink == link.path)
+        let lines = session.log.filter { $0.contains("is a link to") }
+        #expect(lines.count == 1)
+        #expect(
+            lines.first?.hasSuffix(
+                "sub/master.sfv: the files beside that file are the ones checked.") == true)
+        #expect(lines.first?.hasPrefix("“set.sfv” is a link to ") == true)
+
+        // A restored window opens the resolved file with no link to pass on.
+        let restored = OperationSession()
+        restored.open(resolved.url)
+        await until { restored.checksumList != nil && !restored.isBusy }
+        #expect(restored.checksumOpenedLink == nil)
+        #expect(!restored.log.contains { $0.contains("is a link to") })
     }
 
     /// Cancel through the window, against the real engine: the run is held after its first

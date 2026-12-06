@@ -118,6 +118,11 @@ public final class AppModel {
             route.folderBookmark = try? ScopedAccess.bookmark(for: url)
         } else {
             route.anchorBookmark = try? ScopedAccess.bookmark(for: url)
+            if ChecksumFormat(url: url) != nil,
+                (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
+            {
+                route.openedLinkPath = url.path
+            }
         }
         freshRouteIDs.insert(route.id)
         return route

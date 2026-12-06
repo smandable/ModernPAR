@@ -83,13 +83,24 @@ public struct ChecksumHeader: View {
     /// Lines of the checksum file that are not entries, comments or blank: shown here, so the
     /// reason a check cannot end all correct is on screen without the output pane.
     let linesNotUnderstood: Int
+    /// The file a symlinked checksum file points to: its folder is the one checked, which
+    /// the strip says, since it is not the folder of the name the user opened.
+    let linkedFile: URL?
     public init(
-        format: ChecksumFormat, fileCount: Int, totalBytes: UInt64, linesNotUnderstood: Int = 0
+        format: ChecksumFormat, fileCount: Int, totalBytes: UInt64, linesNotUnderstood: Int = 0,
+        linkedFile: URL? = nil
     ) {
         self.format = format
         self.fileCount = fileCount
         self.totalBytes = totalBytes
         self.linesNotUnderstood = linesNotUnderstood
+        self.linkedFile = linkedFile
+    }
+
+    /// The link fact: where the list really is, and that the files beside it are checked.
+    static func linkFact(for file: URL) -> String {
+        let path = (file.path as NSString).abbreviatingWithTildeInPath
+        return "Link to \(path): files beside it are checked"
     }
 
     public var body: some View {
@@ -106,6 +117,11 @@ public struct ChecksumHeader: View {
                         ? "1 line not understood"
                         : "\(linesNotUnderstood.formatted()) lines not understood",
                     systemImage: "exclamationmark.triangle")
+            }
+            if let linkedFile {
+                fact(Self.linkFact(for: linkedFile), systemImage: "arrow.turn.up.right")
+                    .truncationMode(.middle)
+                    .help(linkedFile.path)
             }
             fact("Verify only, no recovery data", systemImage: "checkmark.shield")
             Spacer()

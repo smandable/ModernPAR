@@ -32,6 +32,17 @@ public final class OperationSession {
     public private(set) var checksumFormat: ChecksumFormat?
     /// The parsed checksum file powering the header, when it was usable.
     public private(set) var checksumList: ChecksumList?
+    /// Set when the checksum file was opened through a symlink: the path the user opened.
+    /// `anchorURL` is the file the link points to, and its folder is the one checked.
+    public private(set) var checksumOpenedLink: String?
+
+    /// The log line for a checksum file opened through a link, nil otherwise.
+    private var checksumLinkNote: String? {
+        guard let checksumOpenedLink, let anchorURL else { return nil }
+        let name = (checksumOpenedLink as NSString).lastPathComponent
+        return
+            "“\(name)” is a link to \(anchorURL.path): the files beside that file are the ones checked."
+    }
     /// Set when an auto-verify wants to run but engine I/O needs a folder grant the session
     /// doesn't have — the UI presents the one-time powerbox panel and calls
     /// `folderGrantResolved`/`folderGrantDeclined`. (ROADMAP Phase 3)
@@ -249,6 +260,8 @@ public final class OperationSession {
             log.append(refusedRepair.explanation)
             log.append("Repair was not started: it would overwrite files that are intact.")
         }
+        // Likewise the link note: it says which folder this run checks.
+        if let note = checksumLinkNote { log.append(note) }
     }
 
     /// Mints the route's folder + anchor bookmarks. CRITICAL: the anchor bookmark is created
@@ -618,12 +631,18 @@ public final class OperationSession {
         autoRepair: Bool = true,
         includingSubfolders: Bool = true,
         reportsOtherSets: Bool = false,
-        fallingBackWhenAnchorIsGone: Bool = false
+        fallingBackWhenAnchorIsGone: Bool = false,
+        openedThroughLink linkPath: String? = nil
     ) {
         stopRun()
         reset()
         setBusy(true)
         docStatus = .checking
+        // The route carries the link when a bookmark resolved it; a URL opened directly
+        // may still be the link itself.
+        let isLink =
+            (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
+        let openedLink = linkPath ?? (isLink ? url.path : nil)
         task = Task { [weak self] in
             let outcome = await Self.parse(
                 url: url, anchor: anchor, includingSubfolders: includingSubfolders,
@@ -644,6 +663,10 @@ public final class OperationSession {
                 outcome.rows.enumerated().map { ($1.id, $0) },
                 uniquingKeysWith: { first, _ in first })
             self.log.append(contentsOf: outcome.logLines)
+            if let openedLink, outcome.checksumFormat != nil {
+                self.checksumOpenedLink = openedLink
+                if let note = self.checksumLinkNote { self.log.append(note) }
+            }
             self.docStatus = outcome.docStatus
             self.setBusy(false)
             if reportsOtherSets, !outcome.otherSets.isEmpty {
@@ -1002,6 +1025,7 @@ public final class OperationSession {
             parSet = nil
             checksumFormat = nil
             checksumList = nil
+            checksumOpenedLink = nil
             openedURL = nil
             anchorURL = nil
             anchorIsArchive = false

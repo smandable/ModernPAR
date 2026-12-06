@@ -70,7 +70,8 @@ public struct SetWindow: View {
                 ChecksumHeader(
                     format: format, fileCount: session.checksumList?.entries.count ?? 0,
                     totalBytes: session.rosterBytes,
-                    linesNotUnderstood: session.checksumList?.skippedLines ?? 0)
+                    linesNotUnderstood: session.checksumList?.skippedLines ?? 0,
+                    linkedFile: session.checksumOpenedLink == nil ? nil : session.anchorURL)
                 Divider()
             }
             FileTable(
@@ -583,7 +584,7 @@ public struct SetWindow: View {
             session.open(
                 url, thenVerifyUsing: model.par2Engine, autoRepair: autoRepair,
                 includingSubfolders: model.settings.scanSubfoldersForSets,
-                reportsOtherSets: true)
+                reportsOtherSets: true, openedThroughLink: route?.openedLinkPath)
         }
     }
 
