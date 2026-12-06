@@ -97,8 +97,9 @@ struct MalformedSetGuardTests {
         let engine = EmbeddedEngine(repairsAutomatically: false)
         let events = await collect(engine.run(try route(anchor: anchor)))
 
-        if case .finished(.failure(let error))? = events.last {
-            Issue.record("a legal set was refused: \(error)")
+        guard case .finished(.success)? = events.last else {
+            Issue.record("a legal set did not verify: \(String(describing: events.last))")
+            return
         }
     }
 }
