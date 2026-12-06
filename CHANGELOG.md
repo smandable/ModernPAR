@@ -4,54 +4,32 @@ All notable changes to ModernPAR are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [Unreleased]
+## [2.0.0] — 2026-12-06
+
+The biggest update since 1.0: new features, a reworked interface and many safety fixes for
+damaged and deliberately crafted files. Your settings and post-processing rules carry over.
+
+### Highlights
+- 7z extraction, including split `.7z.001` sets.
+- SFV and MD5 checking, which can go straight on to extraction.
+- PAR2 sets that span subfolders, and opening a folder opens every set inside it.
+- Finder Services: "Verify or Extract with ModernPAR" and "Create PAR2 Set with ModernPAR".
+- A notification when a verify, repair or create finishes.
+- A file list you can sort, with Quick Look, Show in Finder and VoiceOver.
+- File ▸ Open Recent, an optional CPU-core limit for PAR2, and clearer menus, Settings, status
+  line and Log.
+- The PAR2 engine is now par2cmdline-turbo 1.5.0.
+- Many safety fixes for repair and extraction: nothing is written outside a set's folder or an
+  archive's output, and a repair that can't go ahead safely stops before it changes anything.
 
 ### Added
-- Finder integration ([#1](https://github.com/smandable/ModernPAR/issues/1)): right-click a
-  selection in Finder and choose "Verify or Extract with ModernPAR" (PAR2/PAR1 files, RAR and
-  zip archives, folders) or "Create PAR2 Set with ModernPAR" (any files) from Services.
-  Verify/extract behaves exactly like opening the items in ModernPAR, and selecting every
-  volume of a set opens it once; create opens a build window with the files already added.
-  Turn either command on or off in System Settings ▸ Keyboard ▸ Keyboard Shortcuts… ▸
-  Services.
-- The New PAR2 Set window can now set how many recovery files to create, as par2's `-n` does
-  ([#2](https://github.com/smandable/ModernPAR/issues/2)). Leave it on Automatic, or choose
-  any number up to the set's recovery block count. A chosen number shares the recovery data
-  out evenly between the files.
-- The New PAR2 Set window now previews the recovery files before you create them: how many,
-  their size range and total, the blocks in each, and the size of the index file. It updates
-  as you change the settings or the file list.
-- Sort the file list by clicking a column header. Status puts problem files first, Name keeps
-  Finder's number order (`.r2` before `.r10`), and Size and Blocks Needed sort too. Click
-  again to reverse.
-- Right-click files in a set's list for Show in Finder, Quick Look and Copy Name. Space opens
-  Quick Look, a double-click shows the file in Finder, and File ▸ Show in Finder and File ▸
-  Quick Look (⌘Y) act on the selection. One action takes up to 100 files; with more
-  selected, the menu says so.
-- A notification when a verify, repair or create finishes: all files correct, repaired,
-  repair not possible (with how many more recovery blocks the set needs), set created, or
-  failed. While ModernPAR is the active app it goes quietly to Notification Center;
-  otherwise it shows a banner. Click it, or its Show in Finder button, to reveal the set, or
-  the set's folder once its PAR files are in the Trash. A check that goes on to extract an
-  archive posts one notification for the whole run, and a canceled run posts none. Turn
-  them off in System Settings ▸ Notifications ▸ ModernPAR.
-- Settings ▸ Other ▸ "Limit PAR2 processing to N of the CPU cores" (off by default) caps the
-  cores a PAR2 repair or create uses to compute recovery data, which keeps the Mac
-  responsive during a long run. File reading runs alongside, so a run can use a little
-  more; at 1, a verify also reads one file at a time. It applies to the next run that
-  starts, without relaunching. PAR1 sets always use a single core.
-- VoiceOver support. Each file's status is spoken and shown as a tooltip, in the words that
-  fit the window: a recovery set's files as OK, damaged or missing, an archive's entries as
-  extracted, skipped or failed. The outcome of every run is announced, along with a
-  declined folder grant and a set that can't be opened, and the toolbar, banners, New Set
-  windows and post-processing rule list are labelled.
 - Extract 7z archives with ⌘U, by dropping one on a window, from Finder's Open With and the
   "Verify or Extract" service, or automatically after a clean check: LZMA, LZMA2, BZip2,
-  Deflate, PPMd and branch filters, solid or not, including `name.7z.001` splits opened
-  from any volume. A truncated archive or a missing split volume is reported by name.
-  Encrypted 7z archives are not supported; ModernPAR says so and extracts nothing. Two
-  built-in post-processing rules for `.7z` and `.7z.001` are added once, after any rules of
-  your own, so a rule you already wrote for those files keeps running first.
+  Deflate, PPMd and branch filters, solid or not, including `name.7z.001` splits opened from
+  any volume. A truncated archive or a missing split volume is reported by name. Encrypted 7z
+  archives are not supported; ModernPAR says so and extracts nothing. Two built-in
+  post-processing rules for `.7z` and `.7z.001` are added once, after any rules of your own,
+  so a rule you already wrote for those files keeps running first.
 - Check SFV and MD5 checksum files. Open an `.sfv` or `.md5` any way you open a PAR set and
   each listed file is marked OK, bad checksum or missing. It is a check only: these files
   carry no recovery data. When every file is correct, post-processing runs as after a clean
@@ -59,229 +37,215 @@ All notable changes to ModernPAR are documented here. The format follows
   checksum file that can't be read keeps the check from passing. ModernPAR is offered under
   Open With for both types without becoming their default app.
 - PAR2 sets can span subfolders. Add a folder, or files from several subfolders, to a New
-  PAR2 Set window and each file is stored by its path inside their common folder. Verify
-  and repair handle damaged and missing files in subfolders, including a whole missing
-  subfolder. A folder added later must share that common folder with the files already
-  listed. PAR1 sets stay within one folder.
-- Opening a folder opens every PAR set in it, and in its subfolders unless that is turned off
-  in Settings ▸ Other. Each further set gets its own window, each set opens once however
-  the folders were selected, and ModernPAR asks once, in front, before one action opens
-  more than 10 windows. A window restored at launch whose set has since gone shows what its
-  folder holds now.
+  PAR2 Set window and each file is stored by its path inside their common folder. Verify and
+  repair handle damaged and missing files in subfolders, including a whole missing subfolder.
+  A folder added later must share that common folder with the files already listed. PAR1
+  sets stay within one folder.
+- Opening a folder opens every PAR set in it, and in its subfolders unless "When opening a
+  folder, also open the sets in its subfolders" is turned off in Settings ▸ Other. Each
+  further set gets its own window, each set opens once however the folders were selected, and
+  ModernPAR asks once, in front, before one action opens more than 10 windows. A window
+  restored at launch whose set has since gone shows what its folder holds now.
+- Finder integration ([#1](https://github.com/smandable/ModernPAR/issues/1)): right-click a
+  selection in Finder and choose "Verify or Extract with ModernPAR" (PAR2 and PAR1 files, SFV
+  and MD5 files, RAR, zip and 7z archives, folders) or "Create PAR2 Set with ModernPAR" (any
+  files) from Services. Verify or extract behaves exactly like opening the items in
+  ModernPAR, and selecting every volume of a set opens it once; create opens a New PAR2 Set
+  window with the files already added. Turn either command on or off in System Settings ▸
+  Keyboard ▸ Keyboard Shortcuts… ▸ Services.
+- A notification when a verify, repair or create finishes: all files correct, repaired,
+  repair not possible (with how many more recovery blocks the set needs), set created, or
+  failed. While ModernPAR is the active app it goes quietly to Notification Center; otherwise
+  it shows a banner. Click it, or its Show in Finder button, to reveal the set, or the set's
+  folder once its PAR files are in the Trash. A check that goes on to extract an archive
+  posts one notification for the whole run, and a canceled run posts none. Turn them off in
+  System Settings ▸ Notifications ▸ ModernPAR.
+- Sort the file list by clicking a column header. Status puts problem files first, Name keeps
+  Finder's number order (`.r2` before `.r10`), and Size and Blocks Needed sort too. Click
+  again to reverse.
+- Right-click files in a set's list for Show in Finder, Quick Look and Copy Name. Space opens
+  Quick Look, a double-click shows the file in Finder, and File ▸ Show in Finder and File ▸
+  Quick Look (⌘Y) act on the selection. One action takes up to 100 files; with more
+  selected, the menu says so.
+- VoiceOver support. Each file's status is spoken and shown as a tooltip, in the words that
+  fit the window: a recovery set's files as OK, damaged or missing, an archive's entries as
+  extracted, skipped or failed. The outcome of every run is announced, along with a declined
+  folder grant and a set that can't be opened, and the toolbar, banners, New Set windows and
+  post-processing rule list are labelled.
+- File ▸ Open Recent lists the last ten things opened, with Clear Menu. An item that can no
+  longer be found says so and leaves the list.
+- Settings ▸ Other ▸ "Limit the CPU cores PAR2 uses" (off by default) caps the cores a PAR2
+  repair or create uses to compute recovery data, which keeps the Mac responsive during a
+  long run. File reading runs alongside, so a run can use a little more; at 1, a verify also
+  reads one file at a time. It applies to the next run that starts, without relaunching.
+  PAR1 sets always use a single core.
+- The New PAR2 Set window can set how many recovery files to create, as par2's `-n` does
+  ([#2](https://github.com/smandable/ModernPAR/issues/2)). Leave it on Automatic, or choose
+  any number up to the set's recovery block count. A chosen number shares the recovery data
+  out evenly between the files.
+- The New PAR2 Set window previews the recovery files before you create them: how many, their
+  size range and total, the blocks in each, and the size of the index file. It updates as you
+  change the settings or the file list.
 
 ### Changed
-- "Move PAR files to the Trash after a successful repair or extraction" (Settings ▸ Basic,
-  off by default) now also clears a set's PAR files after an extraction, as MacPAR deLuxe did
+- The PAR2 engine is now par2cmdline-turbo 1.5.0. Sets made by earlier versions verify and
+  repair exactly as before, and repairs are byte-identical.
+- "Move PAR files to the Trash after a successful repair or extraction" (Settings ▸ Basic, off
+  by default) now also clears a set's PAR files after an extraction, as MacPAR deLuxe did
   ([#3](https://github.com/smandable/ModernPAR/issues/3)). They go to the Trash once a
   damaged set is repaired, or once a set whose files are all correct (or were repaired) has
   its whole archive extracted from the set's window; a partial extraction keeps them, and so
-  does a set that only verifies clean.
-- The New PAR2 Set window shows every option and the set summary at its default size. The
-  summary stays in view below the options, and the Log appears once a run has
-  produced output.
-- The PAR2 engine is now par2cmdline-turbo 1.5.0. Sets made by earlier versions verify and
-  repair exactly as before, and repairs are byte-identical.
-- A PAR2 set is refused, before anything is read or written, when its file names lead
-  outside its own folder (through symbolic links, `..` parts, or two names that reach one
-  file through a symbolic link), or when its recovery files disagree about which files
-  belong to it. The window says why. Members that are hard links of each other are fine: a
-  repair restores each name as a file of its own.
-- A PAR2 verify or repair now reaches every file through the set's own folder and never
-  through a link that leads out of it, even if the folder changes while the run is going.
-  Sets whose files are linked inside their folder, by any spelling, work as before. A
-  repair that cannot go ahead safely (a name the disk cannot hold, or a file in the way
-  that cannot be read) stops before any damaged file is moved aside, and says why.
-- PAR1 repair now rebuilds every damaged file, reads it back and checks it before it renames
-  or moves anything, so a repair that fails or is canceled leaves the folder as it was. If
-  a rebuilt file can't be put in place, the damaged original goes back or the rebuilt copy
-  is kept beside it; a complete rebuilt copy is never deleted, and the next repair uses it.
-  A repair never replaces a file that appears at a name while it works.
-- When a PAR1 index file is damaged, ModernPAR takes the file names from the set's intact
-  parity volumes, provided they agree, and says so. Otherwise it checks the files but
-  renames and rebuilds nothing, and says why.
-- Extracting with "Overwrite" never deletes anything: the item being replaced goes to the
-  Trash, and if the Trash refuses it both are kept. A folder that holds the archive itself
-  is never replaced; the output is saved under another name. If the new output then can't
-  be moved in, the old item is put back.
-- Every RAR entry is now written to a place of its own. Entries whose names differ only in
-  letter case or Unicode form are saved side by side as "name 2", as zip entries are, and an
-  entry with no safe place is held back and the archive kept. A RAR link (symbolic link,
-  hard link or file copy) is made only when it points at exactly one entry of the same
-  archive, and nothing is written beneath a link's name.
-- Extracted files never keep set-user-ID, set-group-ID or sticky bits, and named pipes and
-  device entries in an archive are skipped.
-- An extraction that fails after delivering some files now reads "Partly extracted", with
-  how many files were extracted, failed, skipped or not reached, and a failed run shows its
-  reason beside the status.
+  does a set that only verifies clean. It now takes the set's recovery volumes too, not just
+  the file that was opened, and works for PAR1 sets (.par/.pNN).
+- The menus use today's names: File ▸ New PAR2 Set, New PAR1 Set, Open…, Extract Archive…;
+  Operation ▸ Verify and Repair, Verify Only, Create Set, Cancel Operation, Run
+  Post-Processing; Edit ▸ Select Files with Problems. Creating a set is now Operation ▸
+  Create Set (⌘↩), and ⇧⌘S is only File ▸ New PAR2 Set; it used to start a create in a New
+  Set window, or open another window, depending on whether Create was available. The other
+  keyboard shortcuts are unchanged.
+- Operation ▸ Extract extracts the open archive again, and Operation ▸ Add Files… (⇧⌘A) adds
+  files in a New Set window, so neither needs the toolbar.
+- File ▸ Open…, Open Recent, Extract Archive…, New PAR2 Set and New PAR1 Set use the front
+  window when it is still empty, instead of leaving it behind. The empty window says what it
+  accepts ("Open or drop a PAR2 or PAR1 file, an SFV or MD5 file, an archive, or a folder.")
+  and has an Open… button.
 - Operation ▸ Verify Only is a check with no side effects: it never goes on to
   post-processing, and it stays Verify Only after a folder-access prompt.
 - A set opens in one window. Opening several files of one set, or a set a window is still
   opening, checking, repairing or extracting, from Finder, the Dock, a drop or Services,
-  brings that window forward instead of opening a second one.
-- Dropping several items on a window opens each set once: the first in that window when it
-  is free, the others in windows of their own, with one question before many windows open.
-- Cancel during a create that has already written the whole set keeps the set and says it
-  was created, as a late Cancel during an extraction keeps its output.
+  brings that window forward instead of opening a second one. Dropping several items on a
+  window opens each set once: the first in that window when it is free, the others in windows
+  of their own, with one question before many windows open.
 - Each set window is titled with what it has open: the file's name, the folder's name for a
   folder open, or the archive's name. The Window menu, tabs and Mission Control can tell
   several sets apart, and the title bar has the document's icon and path menu.
-- The status line uses the notifications' words: "All files are correct.", "Repairing
-  files…", "Repair complete.", "Repair not possible: 3 more recovery blocks needed.", "Only
-  files without recovery data are missing." A create window with files added reads "Ready to
-  create.", and an internal error says to look in the Log. Sets are "repaired", not
-  "restored", everywhere.
-- The status text stays in the normal text colour when a run succeeds, with a green check
-  mark beside it; green text on the light status bar was hard to read.
-- Create in a New PAR Set window is now Operation ▸ Create Set (⌘↩). ⇧⌘S is File ▸ New
-  PAR2 Set only; it used to start a create in a create window, or open another window,
-  depending on whether Create was available.
-- The Settings "Unrar" tab is now "Extraction", since it governs zip and 7z extraction too,
-  with the headings Destination and After a Successful Extraction. The segments choice and
-  the legacy file name encoding say they apply to RAR archives. No setting changes.
-- Help describes the app as it is: Settings rather than Preferences, a new section on
-  reading the file list (status icons, Blocks Needed, sorting, Show in Finder, Quick Look,
-  copying names, Select Files with Problems, the Log, Verify against Verify Only, the
-  wrong-checksums warning), block size and recovery files when creating a set, .sfv and .md5
-  in the Finder service, and every keyboard shortcut. It uses the new menu, Log and Settings
-  names throughout, and covers Open Recent and the other new menu items.
+- The toolbar names each window's main action beside its icon (Verify, Repair, Extract,
+  Create), and both toolbars can be customized, including Icon and Text.
 - The output pane is now called the Log. It opens at its own height under a divider that can
   be dragged, the file list takes the rest of the window, and it starts at and follows its
   newest line, so a run's outcome is in view. View ▸ Show Log / Hide Log shows and hides it,
   and a New Set window grows to make room for it.
-- The menus use today's names: File ▸ New PAR2 Set, New PAR1 Set, Open…, Extract Archive…;
-  Operation ▸ Verify and Repair, Verify Only, Create Set, Cancel Operation, Run
-  Post-Processing; Edit ▸ Select Files with Problems. The keyboard shortcuts are unchanged.
-- Operation ▸ Extract extracts the open archive again, and Operation ▸ Add Files… (⇧⌘A) adds
-  files in a New Set window, so neither needs the toolbar.
-- File ▸ Open Recent lists the last ten things opened, with Clear Menu. An item that can no
-  longer be found says so and leaves the list.
-- File ▸ Open…, Open Recent, Extract Archive…, New PAR2 Set and New PAR1 Set use the front
-  window when it is still empty, instead of leaving it behind.
-- The empty window says what it accepts ("Open or drop a PAR2 or PAR1 file, an SFV or MD5
-  file, an archive, or a folder.") and has an Open… button.
-- The toolbar names each window's main action beside its icon (Verify, Repair, Extract,
-  Create), and both toolbars can be customized, including Icon and Text.
-- The status line marks a failure with a red octagon and a possible repair with a yellow
-  triangle, beside the green check mark for success, and shows a running percentage
-  ("Verifying the files… 42%"). An empty window's status line is blank, a queued window says
-  "Waiting for another window to finish…", and a restored window "Not verified yet. Click
-  Verify to check the files.", where all three used to say "Waiting to start".
+- The status line uses the notifications' words: "All files are correct.", "Repairing
+  files…", "Repair complete.", "Repair not possible: 3 more recovery blocks needed.", "Only
+  files without recovery data are missing." A New Set window with files added reads "Ready to
+  create.", and an internal error says to look in the Log. Sets are "repaired", not
+  "restored", everywhere.
+- The status line marks success with a green check mark, a failure with a red octagon and a
+  possible repair with a yellow triangle, and its text stays in the normal text colour (green
+  text on the light status bar was hard to read). It shows a running percentage ("Verifying
+  the files… 42%"). An empty window's status line is blank, a queued window says "Waiting for
+  another window to finish…", and a restored window "Not verified yet. Click Verify to check
+  the files.", where all three used to say "Waiting to start".
 - The file list gives its width to Name: Size and Blocks Needed stay narrow, a name too long
   for the column loses its middle rather than its end (where Usenet names differ), and its
   tooltip shows it whole. Column widths stored by an earlier version are reset once; column
   order and hidden columns are kept.
-- The set header groups its counts ("2,002 source"), shows fewer facts when the window is
-  too narrow for all of them, and shows the whole line as a tooltip. Large counts are
-  grouped in the status line and notifications too ("1,287 more recovery blocks needed").
+- The set header groups its counts ("2,002 source"), shows fewer facts when the window is too
+  narrow for all of them, and shows the whole line as a tooltip. Large counts are grouped in
+  the status line and notifications too ("1,287 more recovery blocks needed").
 - The recoverable-file triangle carries a black exclamation mark, so it stands out on white
   rows.
-- The New Set windows cut long names in the middle with the full name as a tooltip, show no
-  error before any file is added, put the redundancy percentage at the right beside its
-  stepper, and call PAR1 recovery files "recovery files" rather than "Pnn".
-- Settings tabs read Basic, PAR1, PAR2, Extraction, Post-Processing and Other, and the
-  window is as tall as the tab it shows. The Basic tab's first row is "New windows: Verify
-  and repair / Create a set", the PAR1 tab speaks of recovery files rather than Pnn files,
-  every on/off row is a switch (the CPU core limit moves its number to a row of its own),
-  the PAR2 tab no longer repeats "Block size" in a heading and a label, and the Extraction
-  tab's destination choice is labelled "Extract files:".
-- The post-processing rule list behaves like a Mac list: double-click or Return edits a
-  rule, the Delete key deletes it, rules can be dragged into order, and the buttons read
-  Edit… and Restore Defaults…. The rule sheet explains the pattern syntax.
+- The New PAR2 Set window shows every option and the set summary at its default size, with
+  the summary in view below the options and the Log once a run has produced output. Both New
+  Set windows cut long names in the middle with the full name as a tooltip, show no error before any file is
+  added, put the redundancy percentage at the right beside its stepper, and call PAR1
+  recovery files "recovery files" rather than "Pnn".
+- Settings tabs read Basic, PAR1, PAR2, Extraction, Post-Processing and Other, and the window
+  is as tall as the tab it shows. The "Unrar" tab is now "Extraction", since it governs zip
+  and 7z extraction too, with the headings Destination and After a Successful Extraction; its
+  destination choice is labelled "Extract files:", and the segments choice and the legacy
+  file name encoding say they apply to RAR archives. The Basic tab's first row is "New
+  windows: Verify and repair / Create a set", the PAR1 tab speaks of recovery files rather
+  than Pnn files, every on/off row is a switch (the CPU core limit has its number on a row of
+  its own), and the PAR2 tab no longer repeats "Block size" in a heading and a label. No
+  setting changes.
+- The post-processing rule list behaves like a Mac list: double-click or Return edits a rule,
+  the Delete key deletes it, rules can be dragged into order, and the buttons read Edit… and
+  Restore Defaults…. The rule sheet explains the pattern syntax.
 - The archive password prompt is titled "Password Required", names the archive with its
   extension, keeps Extract disabled until a password is typed, and labels its field for
   VoiceOver.
 - The wrong-checksums warning takes one line in the Log instead of two paragraphs, its
   explanation is easier to read, and a Make a New Set… button opens a New PAR2 Set window.
-  Such a set is still never repaired.
-- Log lines say "Loaded the PAR2 set: 3 files." (without the set's id) and "Moved 3 PAR
-  files to the Trash.", with real plurals ("2 files", "1 segment") instead of "file(s)", and
+  Such a set is still never repaired, however the run is started.
+- Log lines say "Loaded the PAR2 set: 3 files." (without the set's id) and "Moved 3 PAR files
+  to the Trash.", with real plurals ("2 files", "1 segment") instead of "file(s)", and
   "canceled" is spelled one way throughout.
+- Help describes the app as it is: Settings rather than Preferences, a new section on reading
+  the file list (status icons, Blocks Needed, sorting, Show in Finder, Quick Look, copying
+  names, Select Files with Problems, the Log, Verify and Repair against Verify Only, the
+  wrong-checksums warning), block size and recovery files when creating a set, .sfv and .md5
+  in the Finder service, Open Recent and the other new menu items, and every keyboard
+  shortcut.
+- A PAR2 set is refused, before anything is read or written, when its file names lead outside
+  its own folder (through symbolic links, `..` parts, or two names that reach one file
+  through a symbolic link), or when its recovery files disagree about which files belong to
+  it. The window says why. Members that are hard links of each other are fine: a repair
+  restores each name as a file of its own.
+- A PAR2 verify or repair now reaches every file through the set's own folder and never
+  through a link that leads out of it, even if the folder changes while the run is going.
+  Sets whose files are linked inside their folder, by any spelling, work as before. A repair
+  that cannot go ahead safely (a name the disk cannot hold, or a file in the way that cannot
+  be read) stops before any damaged file is moved aside, and says why.
+- PAR1 repair now rebuilds every damaged file, reads it back and checks it before it renames
+  or moves anything, so a repair that fails or is canceled leaves the folder as it was. If a
+  rebuilt file can't be put in place, the damaged original goes back or the rebuilt copy is
+  kept beside it; a complete rebuilt copy is never deleted, and the next repair uses it. A
+  repair never replaces a file that appears at a name while it works.
+- When a PAR1 index file is damaged, ModernPAR takes the file names from the set's intact
+  parity volumes, provided they agree, and says so. Otherwise it checks the files but renames
+  and rebuilds nothing, and says why.
+- Extracting with "Overwrite" never deletes anything: the item being replaced goes to the
+  Trash, and if the Trash refuses it both are kept. A folder that holds the archive itself is
+  never replaced (before, it could be moved to the Trash); the output is saved under another
+  name. If the new output then can't be moved in, the old item is put back.
+- Every RAR entry is now written to a place of its own; before, an entry could replace
+  another entry, or a file outside the output folder, through names with "." parts,
+  backslashes, links or look-alike spellings. Entries whose names differ only in letter case
+  or Unicode form are saved side by side as "name 2", as zip entries are, and an entry with
+  no safe place is held back and the archive kept. A RAR link (symbolic link, hard link or
+  file copy) is made only when it points at exactly one entry of the same archive, and
+  nothing is written beneath a link's name.
+- Extracted files never keep set-user-ID, set-group-ID or sticky bits, and named pipes and
+  device entries in an archive are skipped.
+- An extraction that fails after delivering some files now reads "Partly extracted", with how
+  many files were extracted, failed, skipped or not reached, and a failed run shows its
+  reason beside the status. A failed extraction no longer says all files were extracted.
+- Cancel during a create that has already written the whole set keeps the set and says it
+  was created, as a late Cancel during an extraction keeps its output.
 
 ### Fixed
-- The Help window no longer opens every time you double-click a .par2/.rar in Finder or drop
-  one on the Dock icon ([#3](https://github.com/smandable/ModernPAR/issues/3)). Launching
-  ModernPAR that way now opens the set itself, instead of only the Help window.
-- "Move PAR files to the Trash" now also takes a set's recovery volumes, not just the file
-  that was opened, and now works for PAR1 sets (.par/.pNN).
-- The volume labels in the New PAR1 Set window no longer wrap onto three lines.
-- A post-processing rule now extracts or opens the file the PAR2 set verified. For a set
-  that stores a file under two different names, the rule could pick a different file of the
-  displayed name in the same folder.
-- An archive entry no longer stays shown as in progress after a wrong password or a
-  canceled password prompt.
-- Archive entries no longer read "Extracted" after an extraction that left nothing in the
-  folder (a wrong password, a cancel, or a failure before the output was moved into place).
-  They read "Not extracted yet", and the output log says nothing was extracted.
-- Settings ▸ PAR1 no longer says PAR1 creation is still to come.
-- Cancelling a verify of a set with more than one file could hang the app.
+- The Help window no longer opens every time you double-click a .par2 or .rar in Finder or
+  drop one on the Dock icon ([#3](https://github.com/smandable/ModernPAR/issues/3)).
+  Launching ModernPAR that way now opens the set itself, instead of only the Help window.
+- Canceling a verify of a set with more than one file could hang the app.
+- Adding thousands of files to a New PAR2 Set window no longer freezes the app.
+- Closing a New Set window just as the set finishes no longer deletes the finished set, and
+  closing one mid-create stops the create.
+- A post-processing rule now extracts or opens the file the PAR2 set verified. For a set that
+  stores a file under two different names, or a folder holding another file of the same
+  displayed name, a rule could act on the wrong file.
+- An archive's entries no longer stay shown as in progress after a wrong password or a
+  canceled password prompt, and no longer read "Extracted" after an extraction that left
+  nothing in the folder (a wrong password, a cancel, or a failure before the output was moved
+  into place). They read "Not extracted yet", and the Log says nothing was extracted.
+- A run that fails before it starts now says so, instead of staying at "Waiting to start".
 - Renamed files were not found when the set sat in a folder whose name contains ".par2".
 - A repair could put a file the set doesn't protect in place of one it does, and an intact
   file outside the recovery set could be reported missing.
 - "Blocks Needed" could show on the wrong file when several files hold runs of empty
   (all-zero) data.
 - Malformed `.par2` files are handled more safely: repeated file IDs, empty or conflicting
-  file names, sets without block checksums, and names containing line breaks or other
-  control characters.
-- Extracting a zip whose entries differ only in the case of their names no longer replaces
-  one file with another; the later file is saved as "name 2".
-- A zip entry whose name can't be read is now counted as skipped, so the run reads as
-  partial instead of complete.
-- A zip that is cut short or damaged part-way now delivers the files extracted before that
-  point, and the run still reads as failed; before, nothing was delivered. 7z archives
-  behave the same way.
-- A long extraction's working folder can no longer be cleared by another extraction that
-  starts in the same destination.
-- A file named `x.001` that isn't a regular file (such as a named pipe) can no longer hang
-  a folder scan.
-- Adding thousands of files to a New PAR2 Set window no longer freezes the app.
-- Extracting with "Overwrite" could move the folder that holds the archive to the Trash.
-- A RAR entry could replace another entry, or a file outside the output folder, through
-  names with "." parts, backslashes, links or look-alike spellings.
-- A RAR file the disk refuses is no longer written under another name, and no longer hides a
-  wrong password; entries with names too long to pass on whole are held back instead of
-  being written under a cut name. On a network share or another non-Mac disk, names with
-  characters Windows does not allow are saved with "_" in their place.
-- "Extracted 9 of 4 files": folder entries of a RAR archive were counted as files.
-- Folders stored without any access permissions no longer leave the output locked or the
-  working folder undeletable.
-- A failed extraction no longer says all files were extracted, and a run that fails before
-  it starts no longer stays at "Waiting to start".
-- A crafted or damaged PAR1 file that lists more than 255 files, or one file twice, is
-  refused with a plain reason; before, it could stop the app or move an intact file aside.
-- PAR1 sets near the format's 255-file limit create and repair without running out of open
-  files, and a repair tries other parity volumes when the first ones chosen cannot solve
-  the damage.
-- A PAR1 file reached through a symbolic link is checked instead of reported missing, and
-  one file that cannot be read no longer stops the whole verify.
-- A PAR1 create fails, keeping nothing, if a file changes while the set is being made.
-- PAR1 repair accepts every name the disk itself accepts, including long names in Chinese,
-  Japanese or Korean on exFAT, Mac OS Extended and network disks.
-- An out-of-range "Files per recovery file" value no longer crashes the New PAR1 Set window.
-- Unfinished hidden files left by a PAR1 repair that was stopped by a crash or a forced quit
-  are removed the next time that set is repaired.
-- A `.par2` file built to be slow to read no longer stalls opening a set, the log says when
+  file names, sets without block checksums, and names containing line breaks or other control
+  characters.
+- A `.par2` file built to be slow to read no longer stalls opening a set, the Log says when
   ModernPAR stops reading a badly damaged recovery file, and Cancel stops the read.
 - Opening a damaged `.par2` file whose folder holds another set no longer shows the other
   set's files.
-- A set with the checksum problem from ModernPAR 1.0.1 and earlier is never repaired,
-  however the run is started; it shows the same warning as when it is opened.
-- A PAR2 repair that stops partway no longer leaves empty files in place of the set's
-  files.
-- PAR2 sets that name files with very long names, or names in an older text encoding,
-  verify again: such a file shows as missing, and its data is still found if it was renamed.
-- Closing a New PAR Set window just as the set finishes no longer deletes the finished set,
-  and closing one mid-create stops the create.
-- A post-processing "Open" rule could act on a different file of the same displayed name.
-- A `/` or `\` followed by a combining accent is now read as a folder break everywhere, as
-  the disk reads it: in RAR, zip and 7z names and link targets, PAR1 and PAR2 file names,
-  SFV and MD5 entries and post-processing names. Such a name can no longer climb out of the
-  output or the set's folder, replace another entry or lead through a link.
-- A RAR link whose stored target hides an end-of-text byte is held back instead of linking
-  to, copying or changing another file, and a RAR symlink that climbs to the top of the
-  output and back into its own folder is held back as well.
-- A file in a folder whose name starts with a combining accent is now found by SFV/MD5
-  checks and by Show in Finder.
-- On exFAT and FAT disks, a PAR2 repair that fails partway removes the files it started.
+- PAR2 sets that name files with very long names, or names in an older text encoding, verify
+  again: such a file shows as missing, and its data is still found if it was renamed.
+- A PAR2 repair that stops partway no longer leaves empty files in place of the set's files,
+  and on exFAT and FAT disks it removes the files it started.
 - A PAR2 repair no longer loses a damaged file when the set itself has a file with the name
   the damaged one would be moved aside to (such as "name.1"), and never replaces a file when
   it moves a found copy into place.
@@ -291,14 +255,56 @@ All notable changes to ModernPAR are documented here. The format follows
   by its .par2 before its folder was granted, and stayed wrong after the grant, a verify, a
   repair and a relaunch. The set is read again once its folder can be read, and until then
   the header says "— recovery".
+- A crafted or damaged PAR1 file that lists more than 255 files, or one file twice, is
+  refused with a plain reason; before, it could stop the app or move an intact file aside.
+- PAR1 sets near the format's 255-file limit create and repair without running out of open
+  files, and a repair tries other parity volumes when the first ones chosen cannot solve the
+  damage.
+- A PAR1 file reached through a symbolic link is checked instead of reported missing, and one
+  file that cannot be read no longer stops the whole verify.
+- A PAR1 create fails, keeping nothing, if a file changes while the set is being made.
+- PAR1 repair accepts every name the disk itself accepts, including long names in Chinese,
+  Japanese or Korean on exFAT, Mac OS Extended and network disks.
+- Unfinished hidden files left by a PAR1 repair that was stopped by a crash or a forced quit
+  are removed the next time that set is repaired.
+- An out-of-range "Files per recovery file" value no longer crashes the New PAR1 Set window.
+- The volume labels in the New PAR1 Set window no longer wrap onto three lines.
+- Settings ▸ PAR1 no longer says PAR1 creation is still to come.
+- Extracting a zip whose entries differ only in the case of their names no longer replaces
+  one file with another; the later file is saved as "name 2".
+- A zip entry whose name can't be read is now counted as skipped, so the run reads as partial
+  instead of complete.
+- A zip that is cut short or damaged part-way now delivers the files extracted before that
+  point, and the run still reads as failed; before, nothing was delivered. 7z archives behave
+  the same way.
+- A RAR file the disk refuses is no longer written under another name, and no longer hides a
+  wrong password; entries with names too long to pass on whole are held back instead of being
+  written under a cut name. On a network share or another non-Mac disk, names with characters
+  Windows does not allow are saved with "_" in their place.
+- "Extracted 9 of 4 files": folder entries of a RAR archive were counted as files.
+- A RAR link whose stored target hides an end-of-text byte is held back instead of linking
+  to, copying or changing another file, and a RAR symlink that climbs to the top of the
+  output and back into its own folder is held back as well.
+- Folders stored without any access permissions no longer leave the output locked or the
+  working folder undeletable.
+- A long extraction's working folder can no longer be cleared by another extraction that
+  starts in the same destination.
+- A file named `x.001` that isn't a regular file (such as a named pipe) can no longer hang a
+  folder scan.
+- A `/` or `\` followed by a combining accent is now read as a folder break everywhere, as the
+  disk reads it: in RAR, zip and 7z names and link targets, PAR1 and PAR2 file names, SFV and
+  MD5 entries and post-processing names. Such a name can no longer climb out of the output or
+  the set's folder, replace another entry or lead through a link.
+- A file in a folder whose name starts with a combining accent is now found by SFV and MD5
+  checks and by Show in Finder.
 - After an SFV or MD5 window had been open, set and archive windows showed Blocks Needed only
   past a horizontal scroller, even after a relaunch. Checksum lists now keep their own column
   widths, and a damaged stored layout is reset.
+- A file a checksum list names but the check cannot find showed "Zero KB" in the Size column;
+  it now shows a dash, as do a checksum list's files before they are checked. An empty file
+  still shows its size.
 - New windows no longer open shorter than the last one, shrinking towards the minimum size,
   or exactly on top of the previous window; they open at the last window's size and cascade.
-- A file a checksum list names but the check cannot find showed "Zero KB" in the Size
-  column; it now shows a dash, as do a checksum list's files before they are checked. An
-  empty file still shows its size.
 - The New Set window's Output name field showed its own label ("name") beside its
   placeholder.
 
@@ -435,6 +441,7 @@ Swift 6 + SwiftUI, no Rosetta required.
   auto-updates; Acknowledgements view carrying the GPL-2.0, UnRAR, and Sparkle
   license texts.
 
+[2.0.0]: https://github.com/smandable/ModernPAR/releases/tag/v2.0.0
 [1.1.0]: https://github.com/smandable/ModernPAR/releases/tag/v1.1.0
 [1.0.1]: https://github.com/smandable/ModernPAR/releases/tag/v1.0.1
 [1.0.0]: https://github.com/smandable/ModernPAR/releases/tag/v1.0.0

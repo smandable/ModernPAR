@@ -6,14 +6,15 @@ when Apple retires Rosetta 2).
 
 Built with **Swift 6 + SwiftUI** (Xcode 26, macOS 14+).
 
-> Status: **Phases 0–9 complete — fully native, no Rosetta anywhere; v1.1.0 shipped.**
+> Status: **Phases 0–9 complete — fully native, no Rosetta anywhere; v2.0.0 shipped.**
 > Verify/repair/create for both PAR2 (embedded par2cmdline-turbo) and PAR1
 > (pure-Swift GF(2⁸) Reed-Solomon, byte-identical to the original's Intel helper and
-> cross-verified by it), RAR/zip extraction including `.001` splits and SFX, the full six-tab
+> cross-verified by it), RAR, zip and 7z extraction including `.001` splits and SFX, SFV and MD5
+> checking, Finder services, completion notifications, VoiceOver, the full six-tab
 > preference surface, the post-process rule editor, and in-app help. Every Mach-O in the bundle
 > is arm64-only (CI-gated, including the embedded Sparkle 2). 1,207 tests, including byte-for-byte
 > oracle checks against the original tools and license-compliance gates. The signing /
-> notarization / Sparkle / DMG pipeline is live: **v1.1.0 is the latest release** — a
+> notarization / Sparkle / DMG pipeline is live: **v2.0.0 is the latest release** — a
 > notarized, stapled DMG (Gatekeeper-accepted offline, app and DMG both stapled) with an
 > EdDSA-signed Sparkle appcast served from GitHub Releases, and in-app auto-updates are
 > verified working end-to-end (each release's "What's New" notes show in the updater).
@@ -31,9 +32,10 @@ Built with **Swift 6 + SwiftUI** (Xcode 26, macOS 14+).
 - **Auto post-process**: a successful verify/repair chains straight into extracting the set's
   `.rar`/`.zip`/`.7z` payload — the hands-off SABnzbd/NZBGet pipeline, in one window.
 - **Create** PAR2 recovery sets: add files or a whole folder tree, pick redundancy %, block size
-  (automatic or manual), and recovery-file sizing, then `⇧⌘S` — the index and recovery volumes
-  land in the folder and verify clean in `par2cmdline`/MultiPar.
-- **Open a folder** to check every PAR set inside it, subfolders included.
+  (automatic or manual), and recovery-file count and sizing, then Create Set (`⌘↩`) — the index
+  and recovery volumes land in the folder and verify clean in `par2cmdline`/MultiPar.
+- **Open a folder** to check every PAR set inside it, subfolders included; File ▸ Open Recent
+  reopens the last ten.
 - **Finder integration**: right-click files in Finder ▸ Services to verify, extract, or start
   a new PAR2 set.
 - **A file list you can work in**: sort by status, name, size or blocks needed; right-click
