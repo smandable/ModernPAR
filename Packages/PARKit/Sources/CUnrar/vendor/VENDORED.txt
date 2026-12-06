@@ -65,6 +65,63 @@ the corrupt one was silently dropped):
      ArchiveKitTests/FilenameEncodingTests.swift. ReadHeader14 (ancient RAR 1.4
      archives) is deliberately not patched; such entries keep reporting
      name_had_unicode=1 / raw_name=NULL, i.e. today's behavior.
+  5. ulinks.cpp UnixSymlink: when symlink() fails with EEXIST, also call
+     ErrHandler.SetErrorCode(RARX_WARNING), as the branch for every other
+     symlink() error already does. DelFile clears a file in the link's way but
+     not a folder, so a link entry whose name a folder holds (a name such as
+     "d/." or ".", which no planned rename can move) failed here with no error
+     code: through the DLL the entry read as extracted, the run as fully
+     delivered, and the volumes were disposable. With the warning code the
+     call returns ERAR_UNKNOWN, which the shim reports as a skipped entry
+     (the run stays green but partial and keeps its volumes). Reproduced with
+     a hand-built RAR5 holding links named ".", "d/." and "d/.."
+     (ArchiveKitTests/Fixtures/rar/dot-links.rar). ArchiveKit now plans or
+     withholds such names before they reach the engine; the patch stays as
+     the engine-side guarantee.
+  6. extract.cpp ExtrCreateFile and ExtrCreateDir: skip the corrected-name
+     retry (IsNameUsable / MakeNameUsable, which rewrites "?*<>|\":", control
+     characters and a space or dot before a "/" anywhere in the FULL path to
+     "_") when the caller set the whole destination name (DllDestName). That
+     retry wrote the entry to a path the caller never chose — possibly onto an
+     earlier entry, which it overwrote — while leaving ERAR_ECREATE set, so
+     the entry read as failed although its data had landed somewhere. With
+     the patch a create failure stays a plain per-file failure and nothing is
+     written for it. Reproduced with a hand-built RAR5 whose folder "lock?ed"
+     (mode 0000, stored before its file) made "lock?ed/f.txt" retry as
+     "lock_ed/f.txt" over an earlier entry of that name
+     (ArchiveKitTests/Fixtures/rar/retry-name.rar).
+  7. extract.cpp ExtractCurrentFile, where DllDestName replaces the
+     destination name: keep CurConvertSymlinkPaths (UnRAR's LinksToDirs
+     check, which replaces a link met on the way to an entry by a real
+     folder) when DllDestName lies inside the extraction path given with it
+     (Cmd->ExtrPath, the shim's staging folder) and has no ".." part.
+     Upstream turns the check off for every redirected entry, because it
+     cannot know which part of a caller's path is the caller's own; the
+     extraction path is that part, and LinksToDirs never looks above it.
+     ArchiveKit redirects every RAR entry, so without the patch the check
+     was off for all of them, and a symlink unpacked earlier could carry a
+     later entry outside the staging folder (a symlink marked as a folder,
+     with a file beneath its name). ArchiveKit now plans nothing beneath a
+     link and checks the staging folder before placing it; the patch stays
+     as the engine-side guarantee. Reproduced by
+     ArchiveKitTests RARLinkTests.theEngineNeverWritesThroughALinkInStaging
+     (a symlink placed in staging, then an entry redirected beneath it).
+  8. arcread.cpp ReadHeader50 FHEXTRA_REDIR (right after UtfToWide fills
+     hd->RedirName): one block-scoped call to
+     ModernPARCaptureRawRedirectName(UtfName.data(), UtfName.size()), the
+     hook being declared `extern` inside the same block and defined in
+     ../UnrarShim.cpp. UtfToWide accepts an overlong C0 80 as a NUL and puts
+     it inside RedirName, and stops early at bytes that are not UTF-8, while
+     RARReadHeaderEx copies RedirName to the caller only up to its first NUL.
+     A hard link or file copy stored as "x<C0 80>/../y" therefore reached the
+     caller as "x" while UnRAR itself linked (and chmodded) or copied "y". The
+     shim compares the target it got, encoded back to UTF-8, with the stored
+     bytes, and reports any target that does not match byte for byte as cut
+     (UnrarShimEntry.redirect_target_cut); ArchiveKit then withholds the link.
+     Reproduced by ArchiveKitTests
+     RARLinkTests.aLinkTargetThatDoesNotReadBackWholeIsWithheld
+     (ArchiveKitTests/Fixtures/rar/link-nul.rar: a hard link, a file copy and
+     a symlink with that target).
 Related (shim-side, not a vendor patch): UnrarShim.cpp calls ErrHandler.Clean()
 before each header read because the engine's global error state is sticky and
 both call tails convert it into per-call return codes; and treats per-call

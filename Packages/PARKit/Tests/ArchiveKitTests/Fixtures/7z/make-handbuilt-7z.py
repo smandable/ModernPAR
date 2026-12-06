@@ -110,14 +110,17 @@ def bitvec(bits):
 
 
 def build(entries, solid=True, filt=None, aes_folders=(), aes_header=False, extra_coder=None,
-          num_files=None, header_coder=None, coder_folders=None, damaged_folders=()):
+          num_files=None, header_coder=None, coder_folders=None, damaged_folders=(),
+          modes=None):
     """entries: (name, bytes) for files, (name, None) for directories.
 
     aes_folders: indexes of the folders that carry the AES coder (all folders when solid and
     0 is listed). num_files overrides the file count written in the header (a lying header).
     header_coder packs the header itself with LZMA2 plus that extra coder. When not solid,
     coder_folders limits extra_coder to those folder indexes, and damaged_folders get their
-    packed bytes overwritten past the first few (the header still describes them)."""
+    packed bytes overwritten past the first few (the header still describes them). modes
+    gives entries a Unix mode (name -> st_mode), stored the way p7zip does: 0x8000 plus the
+    mode in the high 16 bits of the attribute."""
     files = [(n, d) for n, d in entries if d]
     folders = []
     subs = []
@@ -148,8 +151,12 @@ def build(entries, solid=True, filt=None, aes_folders=(), aes_header=False, extr
     names = b"\x00" + b"".join(
         n.encode("utf-16-le", "surrogatepass") + b"\x00\x00" for n, _ in entries)
     hdr += b"\x11" + num(len(names)) + names
-    attrs = b"\x01\x00" + b"".join(
-        struct.pack("<I", 0x10 if d is None else 0x20) for _, d in entries)
+    def attribute(n, d):
+        base = 0x10 if d is None else 0x20
+        if modes and n in modes:
+            return base | 0x8000 | (modes[n] << 16)
+        return base
+    attrs = b"\x01\x00" + b"".join(struct.pack("<I", attribute(n, d)) for n, d in entries)
     hdr += b"\x15" + num(len(attrs)) + attrs
     hdr += b"\x00\x00"
     if aes_header or header_coder:
@@ -197,6 +204,19 @@ FIXTURES = {
         [("entry 2", b"real\n"), ("bad\udc00name.txt", b"bad\n"), ("after.txt", b"after\n")]),
     "huge-count.7z": lambda: build(
         [("a.txt", b"a\n"), ("b.txt", b"b\n")], num_files=99_999_999),
+    # Unix modes: a named pipe, a folder nobody may open holding a file with no
+    # permissions, and an ordinary file.
+    # A "/" followed by a combining mark is still a "/" to libarchive and the
+    # disk: "../\u0301x" climbs out, "/\u0301x" is absolute, and "l/\u0301y"
+    # is beneath the symlink "l".
+    "combining-slash.7z": lambda: build(
+        [("ok.txt", b"ok\n"), ("../\u0301x", b"escaped\n"), ("abs", "/\u0301x".encode()),
+         ("sub", None), ("l", b"sub"), ("l/\u0301y", b"through link\n")],
+        solid=False, modes={"abs": 0o120777, "l": 0o120777}),
+    "special-modes.7z": lambda: build(
+        [("ok.txt", b"ok\n"), ("pipe", b""), ("locked", None), ("locked/f.txt", b"x\n")],
+        modes={"ok.txt": 0o100644, "pipe": 0o010644, "locked": 0o040000,
+               "locked/f.txt": 0o100000}),
 }
 
 if __name__ == "__main__":

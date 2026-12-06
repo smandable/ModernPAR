@@ -77,3 +77,62 @@ struct Par1ParserTests {
         #expect(parSet.files.allSatisfy { $0.status == .pending })
     }
 }
+
+/// Reading a PAR1 file from disk holds only its header, list and comment in memory, and
+/// agrees with reading the same bytes from memory.
+struct Par1StreamedParseTests {
+
+    static let fixtures = Bundle.module.url(forResource: "Fixtures", withExtension: nil)!
+        .appendingPathComponent("par1")
+
+    @Test func fileAndMemoryReadsAgree() throws {
+        let folder = Self.fixtures.appendingPathComponent("five-files")
+        for name in ["fivefiles.par", "fivefiles.p01", "fivefiles.p03"] {
+            let url = folder.appendingPathComponent(name)
+            let fromDisk = try Par1Parser.parse(fileURL: url)
+            let fromMemory = try Par1Parser.parse(Data(contentsOf: url))
+            #expect(fromDisk.files == fromMemory.files)
+            #expect(fromDisk.controlHashVerified && fromMemory.controlHashVerified)
+            #expect(fromDisk.setHashVerified == fromMemory.setHashVerified)
+            #expect(fromDisk.volumeNumber == fromMemory.volumeNumber)
+            #expect(fromDisk.comment == fromMemory.comment)
+        }
+    }
+
+    /// A volume whose parity area is far larger than one read still parses, its control
+    /// hash streaming over every byte.
+    @Test func aLargeVolumeParsesFromDisk() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("par1-streamed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let parity = String(repeating: "p", count: 3 << 19)  // 3 MiB of UTF-16 data area
+        let payload = Data([1, 2])
+        let file = Par1Builder.File(
+            name: "a.bin", size: 2, md5: MD5Digest.hash(payload).bytes, status: 1)
+        var volume = Par1Builder.archive(files: [file], volumeNumber: 1, comment: parity)
+        let url = folder.appendingPathComponent("set.p01")
+        try volume.write(to: url)
+        let archive = try Par1Parser.parse(fileURL: url)
+        #expect(archive.controlHashVerified)
+        #expect(archive.files.map(\.name) == ["a.bin"])
+
+        volume[volume.count - 1] ^= 0xFF  // the last byte is covered by the control hash too
+        try volume.write(to: url)
+        #expect(try !Par1Parser.parse(fileURL: url).controlHashVerified)
+    }
+
+    @Test func shortFilesAreRefusedFromDiskAsFromMemory() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("par1-streamed-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let url = folder.appendingPathComponent("x.par")
+        try Data().write(to: url)
+        #expect(throws: Par1Parser.ParseError.notPar1) { try Par1Parser.parse(fileURL: url) }
+        try Par1Parser.magic.write(to: url)
+        #expect(throws: Par1Parser.ParseError.truncatedHeader) {
+            try Par1Parser.parse(fileURL: url)
+        }
+    }
+}

@@ -16,6 +16,8 @@ public final class AppModel {
     public let openQueue = MultiOpenQueue()
     /// Puts overlapping open actions in order (v1.3).
     public let folderOpens = FolderOpenSequencer()
+    /// Sets a window is opening or working on: further files of one open leave them out.
+    public let openingSets = OpeningSets()
     public var par2Engine: any PAR2Engine
     /// The PAR2 creator (EmbeddedEngine in the app; nil in previews). Injected behind the
     /// protocol so Core/UI stay engine-module-free. (ROADMAP Phase 6)
@@ -107,17 +109,20 @@ public final class AppModel {
     /// Builds the route for a user-opened file or folder, minting the security-scoped
     /// bookmarks immediately (dropped/dock URLs lose their grant otherwise). Archives
     /// route to the extraction flow; everything else to verify/repair.
-    public func makeRoute(opening url: URL) -> SessionRoute {
+    ///
+    /// `bookmark`, when given, is one minted for `url` earlier (a drop, at the moment it
+    /// arrived) and is used instead of minting one now.
+    public func makeRoute(opening url: URL, bookmark: Data? = nil) -> SessionRoute {
         let isDirectory =
             (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
         if !isDirectory, ArchiveFileTypes.isArchive(url) {
-            return makeRoute(extracting: url)
+            return makeRoute(extracting: url, bookmark: bookmark)
         }
         var route = SessionRoute(mode: .verifyRepair, autoRepair: settings.autoRepair)
         if isDirectory {
-            route.folderBookmark = try? ScopedAccess.bookmark(for: url)
+            route.folderBookmark = bookmark ?? (try? ScopedAccess.bookmark(for: url))
         } else {
-            route.anchorBookmark = try? ScopedAccess.bookmark(for: url)
+            route.anchorBookmark = bookmark ?? (try? ScopedAccess.bookmark(for: url))
             if ChecksumFormat(url: url) != nil,
                 (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
             {
@@ -133,8 +138,11 @@ public final class AppModel {
     /// the tree it lives — one grant covers every set found. The set's bookmark is minted inside
     /// the folder's scope (outside it a file in a subfolder may not be reachable). Nil when the
     /// folder can no longer be reached.
-    public func makeRoute(openingSet anchor: URL, inFolder folder: URL) -> SessionRoute? {
-        guard let folderBookmark = try? ScopedAccess.bookmark(for: folder),
+    /// `folderBookmark`, when given, is one minted for `folder` earlier (a drop).
+    public func makeRoute(
+        openingSet anchor: URL, inFolder folder: URL, folderBookmark: Data? = nil
+    ) -> SessionRoute? {
+        guard let folderBookmark = folderBookmark ?? (try? ScopedAccess.bookmark(for: folder)),
             let scope = try? ScopedAccess.resolve(folderBookmark)
         else { return nil }
         defer { if scope.didStart { scope.url.stopAccessingSecurityScopedResource() } }
@@ -147,9 +155,9 @@ public final class AppModel {
     }
 
     /// Builds an extraction route for a RAR archive (Cmd-U, Finder open, drop).
-    public func makeRoute(extracting url: URL) -> SessionRoute {
+    public func makeRoute(extracting url: URL, bookmark: Data? = nil) -> SessionRoute {
         var route = SessionRoute(mode: .extractArchive)
-        route.anchorBookmark = try? ScopedAccess.bookmark(for: url)
+        route.anchorBookmark = bookmark ?? (try? ScopedAccess.bookmark(for: url))
         freshRouteIDs.insert(route.id)
         return route
     }

@@ -53,6 +53,11 @@ public final class MultiOpenQueue {
         }
     }
 
+    /// Whether `ticket` is still waiting or running (not yet settled).
+    public func holds(_ ticket: Ticket) -> Bool {
+        active == ticket || pending.contains { $0.ticket == ticket }
+    }
+
     private func startNext() {
         guard active == nil, !pending.isEmpty else { return }
         let entry = pending.removeFirst()

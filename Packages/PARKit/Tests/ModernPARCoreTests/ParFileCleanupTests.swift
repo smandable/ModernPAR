@@ -11,6 +11,8 @@ import Testing
 /// issue #3)
 @MainActor
 struct ParFileCleanupTests {
+    /// Sweeps go here, never into the real Trash.
+    private let trash = ScratchTrash()
 
     static let fixtures = Bundle.module.url(forResource: "Fixtures", withExtension: nil)!
 
@@ -99,7 +101,7 @@ struct ParFileCleanupTests {
     private func openAndVerify(
         _ anchor: URL, endState: DocStatus, autoTrash: Bool = true
     ) async throws -> OperationSession {
-        let session = OperationSession()
+        let session = OperationSession(trashItem: trash.move)
         session.trashesParFilesWhenDone = autoTrash
         session.open(
             anchor,
@@ -270,7 +272,7 @@ struct ParFileCleanupTests {
         // A window that never held the set has no claim on its par files.
         let folder = try stagePar2Set()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let session = OperationSession()
+        let session = OperationSession(trashItem: trash.move)
         session.trashesParFilesWhenDone = true
         session.stageArchive(folder.appendingPathComponent("payload.rar"))
         session.requestExtract(
@@ -443,7 +445,7 @@ struct ParFileCleanupTests {
     @Test func extractionFromANeverVerifiedWindowKeepsTheParFiles() async throws {
         let folder = try stagePar2Set()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let session = OperationSession()
+        let session = OperationSession(trashItem: trash.move)
         session.trashesParFilesWhenDone = true
         session.open(folder.appendingPathComponent("set.par2"))  // parse only, no verify
         try await waitUntilIdle(session)
@@ -465,7 +467,7 @@ struct ParFileCleanupTests {
         try Data("rar".utf8).write(to: folder.appendingPathComponent("payload.rar"))
         let names = ["data.par2", "data.vol0+2.par2", "data.vol2+1.par2", "data.vol3+1.par2"]
 
-        let session = OperationSession()
+        let session = OperationSession(trashItem: trash.move)
         session.trashesParFilesWhenDone = true
         session.open(
             folder.appendingPathComponent("data.par2"),

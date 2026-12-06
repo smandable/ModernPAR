@@ -25,8 +25,8 @@ public enum SetMemberLocation {
         guard !name.isEmpty else { return nil }
         let base = folder.standardizedFileURL
         let candidate = base.appendingPathComponent(name).standardizedFileURL
-        let basePath = base.path.hasSuffix("/") ? base.path : base.path + "/"
-        guard candidate.path.hasPrefix(basePath), candidate.path.count > basePath.count else {
+        // Byte for byte, so a folder whose name starts with a combining mark is inside.
+        guard SetMemberPaths.isInside(candidate.path, base.path, allowingRoot: false) else {
             return nil
         }
         if let real = SetMemberPaths.realPath(candidate.path),

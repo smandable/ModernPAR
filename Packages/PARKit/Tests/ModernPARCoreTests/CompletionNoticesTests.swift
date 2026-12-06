@@ -213,6 +213,32 @@ struct CompletionNoticesTests {
                 context: context(name: "movie.rar")) == nil)
     }
 
+    @Test func aChainedExtractionThatKeptSomeFilesSaysItWasPartial() throws {
+        var notices = CompletionNotices()
+        _ = notices.postProcessResolved(
+            green(1, .allFilesOK), chainedIntoExtraction: true, context: context())
+        let partial = notices.runEnded(
+            RunEnd(
+                sequence: 2, kind: .extract,
+                status: .extractedPartly(ExtractTally(extracted: 1, failed: 2))),
+            context: context(name: "movie.7z"))
+        let notice = try #require(partial)
+        #expect(notice.title == "Extraction failed")
+        #expect(notice.body == "“movie.7z” was only partly extracted.")
+
+        _ = notices.postProcessResolved(
+            green(3, .allFilesOK), chainedIntoExtraction: true, context: context())
+        let placedAll = notices.runEnded(
+            RunEnd(
+                sequence: 4, kind: .extract, status: .extractedPartly(ExtractTally(extracted: 3))
+            ),
+            context: context(name: "movie.7z"))
+        #expect(
+            placedAll?.body
+                == "“movie.7z” was extracted, but the extraction ended with an error, so some of it may be missing."
+        )
+    }
+
     @Test func aCancelledChainPostsNothing() {
         var notices = CompletionNotices()
         _ = notices.runEnded(

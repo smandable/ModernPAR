@@ -27,6 +27,17 @@ public enum FolderAccessStore {
         }
     }
 
+    /// Runs `body` inside the remembered grant covering `folderURL`, when there is one. A
+    /// grant remembered in an earlier launch reaches the folder only while its scope is
+    /// open, so even a check that a file exists must run inside it.
+    public static func withAccess<T>(toFolder folderURL: URL, _ body: () -> T) -> T {
+        guard let bookmark = bookmark(forFolder: folderURL),
+            let scope = try? ScopedAccess.resolve(bookmark)
+        else { return body() }
+        defer { if scope.didStart { scope.url.stopAccessingSecurityScopedResource() } }
+        return body()
+    }
+
     /// Test/maintenance hook.
     public static func removeAll() {
         UserDefaults.standard.removeObject(forKey: defaultsKey)
@@ -74,7 +85,10 @@ public final class OpenFilesRouter {
         let id = UUID()
     }
 
-    private var live: [(token: Token, claimant: Claimant)] = []
+    private var live: [(token: Token, claimant: Claimant, number: Int)] = []
+    /// Registrations so far; each live one carries its number, so a test can tell the window
+    /// it made from one an earlier test left.
+    private(set) var registrations = 0
     private var pendingOpens: [URL] = []
     private var pendingCreates: [[URL]] = []
     private var claimantWaiters: [CheckedContinuation<Void, Never>] = []
@@ -84,10 +98,14 @@ public final class OpenFilesRouter {
     /// Whether any window is registered to receive requests right now.
     public var hasLiveClaimant: Bool { !live.isEmpty }
 
+    /// The number of the registration that receives requests now, if any.
+    var currentRegistration: Int? { live.last?.number }
+
     /// Registers a window (it becomes the current receiver) and hands it anything buffered.
     public func register(_ claimant: Claimant) -> Token {
         let token = Token()
-        live.append((token, claimant))
+        registrations += 1
+        live.append((token, claimant, registrations))
         let waiters = claimantWaiters
         claimantWaiters = []
         for waiter in waiters { waiter.resume() }
@@ -140,6 +158,82 @@ public final class OpenFilesRouter {
         } else {
             pendingCreates.append(files)
         }
+    }
+}
+
+/// The sets windows are opening or still working on, so that opening several files of one
+/// set (its index and volumes, several parts of a RAR) opens one window, not one per file.
+/// Finder's open does
+/// not arrive in one piece — the first file reaches a window's `onOpenURL`, the rest the app
+/// delegate — so a set is remembered from the moment a window takes it until that window's
+/// work ends (the moment its multi-open ticket settles) or it closes. Opening the set again
+/// after that opens it again.
+@MainActor
+public final class OpeningSets {
+    private var keyByOwner: [UUID: String] = [:]
+    /// How to bring each on-screen window forward, by owner.
+    private var bringForwardByOwner: [UUID: @MainActor () -> Void] = [:]
+
+    public init() {}
+
+    /// The items of one open to act on: each set once (collapsed as the Finder service does),
+    /// leaving out sets a window is already opening or working on.
+    public func admit(
+        _ urls: [URL], isDirectory: (URL) -> Bool = FinderServiceRouting.isDirectory
+    ) -> [URL] {
+        sort(urls, isDirectory: isDirectory).admitted
+    }
+
+    /// `admit`, plus the windows holding the sets it left out, in the order they came up.
+    public func sort(
+        _ urls: [URL], isDirectory: (URL) -> Bool = FinderServiceRouting.isDirectory
+    ) -> (admitted: [URL], heldBy: [UUID]) {
+        var admitted: [URL] = []
+        var heldBy: [UUID] = []
+        for url in FinderServiceRouting.collapsingSets(urls, isDirectory: isDirectory) {
+            let key = FinderServiceRouting.openKey(for: url, isDirectory: isDirectory)
+            let holders = keyByOwner.filter { $0.value == key }.map(\.key)
+                .sorted { $0.uuidString < $1.uuidString }
+            if holders.isEmpty {
+                admitted.append(url)
+            } else {
+                heldBy.append(contentsOf: holders.filter { !heldBy.contains($0) })
+            }
+        }
+        return (admitted, heldBy)
+    }
+
+    /// The window `owner` is on screen and can be brought forward with `bringForward`.
+    public func register(owner: UUID, bringForward: @escaping @MainActor () -> Void) {
+        bringForwardByOwner[owner] = bringForward
+    }
+
+    /// The window `owner` left the screen.
+    public func unregister(owner: UUID) {
+        bringForwardByOwner.removeValue(forKey: owner)
+    }
+
+    /// An open left out a set that a window holds: that window comes forward, so the open
+    /// visibly went somewhere. The first holder on screen is used; none on screen does nothing.
+    public func bringForward(_ owners: [UUID]) {
+        for owner in owners {
+            if let bringForward = bringForwardByOwner[owner] {
+                bringForward()
+                return
+            }
+        }
+    }
+
+    /// The window `owner` (its route id) is opening `url`.
+    public func claim(
+        _ url: URL, owner: UUID, isDirectory: (URL) -> Bool = FinderServiceRouting.isDirectory
+    ) {
+        keyByOwner[owner] = FinderServiceRouting.openKey(for: url, isDirectory: isDirectory)
+    }
+
+    /// The window's work on what it opened has ended, or it closed (a no-op without a claim).
+    public func release(owner: UUID) {
+        keyByOwner.removeValue(forKey: owner)
     }
 }
 

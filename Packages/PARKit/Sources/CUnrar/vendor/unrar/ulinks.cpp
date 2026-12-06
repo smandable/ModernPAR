@@ -14,7 +14,14 @@ static bool UnixSymlink(CommandData *Cmd,const std::string &Target,const wchar *
   if (symlink(Target.c_str(),LinkNameA.c_str())==-1) // Error.
   {
     if (errno==EEXIST)
+    {
       uiMsg(UIERROR_ULINKEXIST,LinkName);
+      // LOCAL PATCH (ModernPAR, see ../VENDORED.txt #5): a link that could not
+      // be created because something DelFile cannot remove (a folder) holds
+      // its name is a failure too. Upstream sets no error code here, so the
+      // entry read as extracted through the DLL.
+      ErrHandler.SetErrorCode(RARX_WARNING);
+    }
     else
     {
       uiMsg(UIERROR_SLINKCREATE,L"",LinkName);

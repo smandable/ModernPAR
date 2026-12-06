@@ -5,7 +5,12 @@ import ModernPARCore
 /// WinZip AES decryption). The engine itself is `LibArchiveEngine`, shared with
 /// `SevenZipExtractor`. (ARCHITECTURE.md §1.4; ROADMAP Phase 5)
 public final class ZipExtractor: ArchiveExtractor, Sendable {
-    public init() {}
+    private let trash: ExtractTrash
+
+    /// `trash` moves an output that Overwrite replaces to the Trash (tests pass their own).
+    public init(trash: ExtractTrash = .system) {
+        self.trash = trash
+    }
 
     private static let queue = DispatchQueue(
         label: "org.modernpar.unzip-engine", qos: .userInitiated)
@@ -18,7 +23,7 @@ public final class ZipExtractor: ArchiveExtractor, Sendable {
     ) -> AsyncStream<EngineEvent> {
         LibArchiveEngine.extract(
             format: .zip, on: Self.queue, archive, options: options, password: password,
-            conflicts: conflicts)
+            conflicts: conflicts, trash: trash)
     }
 
     /// The shared hostile-name policy (see `LibArchiveEngine.safeRelativePath`).

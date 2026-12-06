@@ -9,7 +9,21 @@ import Foundation
 /// are the `Par1RS` Vandermonde rows (byte-identical to the Intel binary for identical
 /// inputs). (ROADMAP Phase 8; docs/research/03 §6)
 public struct Par1CreateEngine: Par2Creator, Sendable {
-    public init() {}
+    /// How many files one create may hold open at once (`Par1FilePool`); nil works it out
+    /// when the create starts.
+    let openFileBudget: Int?
+    /// The most files a create of this engine held open at once, for the tests.
+    let openFileStats = Par1OpenFileStats()
+
+    /// Test seams (`Par1TestHooks`); empty in the app.
+    let hooks: Par1TestHooks
+
+    public init() { self.init(openFileBudget: nil) }
+
+    init(openFileBudget: Int?, hooks: Par1TestHooks = Par1TestHooks()) {
+        self.openFileBudget = openFileBudget
+        self.hooks = hooks
+    }
 
     /// Our program id in the version field's high dword (the Intel par wrote 0x02000900).
     static let clientID: UInt32 = 0x4D6F_5061  // "MoPa"
@@ -21,10 +35,18 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
         AsyncStream { continuation in
             let token = Par1CancelToken()
             continuation.onTermination = { _ in token.cancel() }
+            request.cancel?.onCancel { token.cancel() }
+            let budget = openFileBudget
+            let stats = openFileStats
+            let hooks = hooks
             Self.queue.async {
                 EngineDrainRegistry.shared.enter()
                 defer { EngineDrainRegistry.shared.leave() }
-                Self.execute(request: request, token: token, continuation: continuation)
+                let pool = Par1FilePool(
+                    budget: budget ?? Par1FilePool.budgetForThisRun(), stats: stats)
+                Self.execute(
+                    request: request, pool: pool, hooks: hooks, token: token,
+                    continuation: continuation)
                 continuation.finish()
             }
         }
@@ -34,6 +56,8 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
 
     private static func execute(
         request: CreateRequest,
+        pool: Par1FilePool,
+        hooks: Par1TestHooks,
         token: Par1CancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) {
@@ -83,7 +107,8 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
         do {
             try author(
                 sources: sources, volumeCount: volumeCount, parFile: parFile, targets: targets,
-                created: &created, token: token, continuation: continuation)
+                created: &created, pool: pool, hooks: hooks, token: token,
+                continuation: continuation)
             continuation.yield(.extractionPlaced(parFile))
             continuation.yield(.overallProgress(fraction: 1))
             continuation.yield(.docStatusChanged(.createdSuccessfully))
@@ -101,7 +126,8 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
             } else {
                 continuation.yield(.docStatusChanged(.createFailed))
                 continuation.yield(
-                    .logLine("Could not create the PAR1 set: \(error.localizedDescription)"))
+                    .logLine(
+                        "Could not create the PAR1 set: \(error.localizedDescription.par1Shown)"))
                 continuation.yield(
                     .finished(
                         .failure(.engine(code: 10, message: "PAR1 create failed"))))
@@ -123,9 +149,12 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
         parFile: URL,
         targets: [URL],
         created: inout [URL],
+        pool: Par1FilePool,
+        hooks: Par1TestHooks,
         token: Par1CancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) throws {
+        defer { pool.closeAll() }
         // ── Hash phase ──────────────────────────────────────────────────────────────────
         continuation.yield(.docStatusChanged(.creating))
         var files: [SourceFile] = []
@@ -149,6 +178,7 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
         }
         continuation.yield(.scanningStarted(totalFiles: files.count))
         continuation.yield(.filesDiscovered(rows))
+        hooks.afterHashing?()
 
         // ── Wire bytes shared by index and volumes ──────────────────────────────────────
         let fileList = makeFileList(files)
@@ -174,32 +204,39 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
 
         // ── Index ───────────────────────────────────────────────────────────────────────
         // Empty data area (no comment) — dataOffset still points past the list.
-        try writeArtifact(
-            to: parFile, header: header(volume: 0, dataSize: 0), fileList: fileList,
-            parityChunks: nil, token: token)
+        let index = try Par1ArtifactWriter(
+            finalURL: parFile, header: header(volume: 0, dataSize: 0), fileList: fileList,
+            pool: pool)
         created.append(parFile)
+        try index.finish(hooks: hooks)
 
         guard volumeCount > 0 else { return }
 
         // ── Volumes ─────────────────────────────────────────────────────────────────────
         // Parity streams chunk-wise: every volume file is written in one pass while its
         // control hash accumulates; the hash field is patched at the end.
-        var readers: [Par1ChunkReader] = []
-        for file in files {
-            readers.append(
-                try Par1ChunkReader(
-                    url: file.url, dataOffset: 0, dataSize: file.size, paddedSize: paddedSize))
+        // Sources and volumes go through the pool: a set may hold 255 files and 99 volumes,
+        // more than a Mac app may have open at once.
+        let readers = files.map {
+            Par1ChunkReader(url: $0.url, dataOffset: 0, dataSize: $0.size, pool: pool)
         }
+        for reader in readers { try reader.checkReadable() }
         var writers: [Par1ArtifactWriter] = []
-        defer { for writer in writers { writer.discardIfUnfinished() } }
         for v in 1...volumeCount {
             writers.append(
                 try Par1ArtifactWriter(
                     finalURL: targets[v],
                     header: header(volume: UInt64(v), dataSize: paddedSize),
-                    fileList: fileList))
+                    fileList: fileList, pool: pool))
             created.append(targets[v])
         }
+
+        // Kept open for the whole pass: the volumes being written, then the sources in
+        // order (`Par1FilePool`).
+        try pool.keep(writers.map { ($0.url, .write) } + readers.map { ($0.url, .read) })
+
+        // Each source's bytes are hashed again as the parity pass reads them.
+        var sourceHashes = files.map { _ in Insecure.MD5() }
 
         // Coefficient product rows precompute once — they are constant across chunks.
         let coefficients = (1...volumeCount).map { v in
@@ -210,7 +247,12 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
         while offset < paddedSize {
             try token.checkCancelled()
             let length = Int(min(UInt64(Par1Engine.chunkSize), paddedSize - offset))
-            let chunks = try readers.map { try $0.readChunk(length: length) }
+            var chunks: [[UInt8]] = []
+            chunks.reserveCapacity(readers.count)
+            for (index, reader) in readers.enumerated() {
+                chunks.append(
+                    try reader.readChunk(length: length) { sourceHashes[index].update(data: $0) })
+            }
             for (vIndex, writer) in writers.enumerated() {
                 var parity = [UInt8](repeating: 0, count: length)
                 for (jIndex, chunk) in chunks.enumerated() {
@@ -224,9 +266,23 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
                 .overallProgress(
                     fraction: 0.4 + Double(offset) / Double(max(1, paddedSize)) * 0.6))
         }
+        // The index and the parity describe the files as the hash pass read them. A file that
+        // changed since (rewritten in place, or grown) would not match the set just made.
+        for (file, hasher) in zip(files, sourceHashes) {
+            // stat, not URL resource values: a URL caches the size it read in the hash pass.
+            var info = stat()
+            let size = stat(file.url.path, &info) == 0 ? UInt64(info.st_size) : nil
+            guard MD5Digest(bytes: Data(hasher.finalize())) == file.md5, size == file.size else {
+                continuation.yield(
+                    .logLine(
+                        "“\(file.name.par1Shown)” changed while the set was being made, so the set would not match it. Nothing was kept; make the set again once the file has stopped changing."
+                    ))
+                throw EngineError.engine(code: 11, message: "a source changed during create")
+            }
+        }
         for (v, writer) in writers.enumerated() {
-            try writer.finish()
-            continuation.yield(.logLine("Wrote \(targets[v + 1].lastPathComponent)."))
+            try writer.finish(hooks: hooks)
+            continuation.yield(.logLine("Wrote \(targets[v + 1].lastPathComponent.par1Shown)."))
         }
     }
 
@@ -273,70 +329,76 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
         }
         return list
     }
-
-    /// Writes header + list (+ optional parity) and patches the control hash (MD5 of bytes
-    /// 0x20..EOF) once everything streamed through.
-    private static func writeArtifact(
-        to url: URL, header: Data, fileList: Data, parityChunks: [[UInt8]]?,
-        token: Par1CancelToken
-    ) throws {
-        let writer = try Par1ArtifactWriter(finalURL: url, header: header, fileList: fileList)
-        if let parityChunks {
-            for chunk in parityChunks {
-                try token.checkCancelled()
-                try writer.appendParity(chunk)
-            }
-        }
-        try writer.finish()
-    }
 }
 
 /// Streams one PAR1 artifact: header + file list immediately, parity appended chunk-wise,
-/// control hash (bytes 0x20..EOF) patched into offset 0x10 on finish. Unfinished writers
-/// remove their file — a cancelled create leaves nothing behind.
+/// control hash (bytes 0x20..EOF) patched into offset 0x10 on finish. The file is written
+/// through the run's pool rather than held open. A failed or cancelled create removes it
+/// through the engine's created-files list.
 private final class Par1ArtifactWriter {
-    private let url: URL
-    private let handle: FileHandle
+    let url: URL
+    private let pool: Par1FilePool
     private var hasher = Insecure.MD5()
-    private var finished = false
+    private var written: UInt64 = 0
 
-    init(finalURL: URL, header: Data, fileList: Data) throws {
+    init(finalURL: URL, header: Data, fileList: Data, pool: Par1FilePool) throws {
         precondition(header.count == 0x60, "PAR1 header must be 0x60 bytes")
         self.url = finalURL
+        self.pool = pool
         // EXCLUSIVE creation: a file that appeared at this path since the up-front
         // overwrite check belongs to someone else — fail the run rather than truncate it.
         // (Phase 8 review: the hash phase leaves a long check-then-act window.)
         do {
             try Data().write(to: finalURL, options: .withoutOverwriting)
         } catch {
-            throw EngineError.launchFailed("File already exists: \(finalURL.lastPathComponent)")
+            throw EngineError.launchFailed(
+                "File already exists: \(finalURL.lastPathComponent.par1Shown)")
         }
-        self.handle = try FileHandle(forWritingTo: finalURL)
-        try handle.write(contentsOf: header)
-        try handle.write(contentsOf: fileList)
+        // From here the file is this run's: a failure before the caller can list it as
+        // created removes it here.
+        do {
+            try append(header)
+            try append(fileList)
+        } catch {
+            try? FileManager.default.removeItem(at: finalURL)
+            throw error
+        }
         // The control hash covers everything from the set hash (0x20) onward.
         hasher.update(data: header[header.index(header.startIndex, offsetBy: 0x20)...])
         hasher.update(data: fileList)
     }
 
+    private func append(_ data: Data) throws {
+        let offset = written
+        try pool.withHandle(url, mode: .write) { handle in
+            try handle.seek(toOffset: offset)
+            try handle.write(contentsOf: data)
+        }
+        written += UInt64(data.count)
+    }
+
     func appendParity(_ chunk: [UInt8]) throws {
         let data = Data(chunk)
-        try handle.write(contentsOf: data)
+        try append(data)
         hasher.update(data: data)
     }
 
-    func finish() throws {
+    /// Patches the control hash, then flushes and closes the file with every error the disk
+    /// reports, and checks it holds exactly what was written. The volume is not reported as
+    /// written before this returns. (Not read back: that would double a create's disk work.)
+    func finish(hooks: Par1TestHooks) throws {
         let digest = Data(hasher.finalize())
-        try handle.seek(toOffset: 0x10)
-        try handle.write(contentsOf: digest)
-        try handle.close()
-        finished = true
-    }
-
-    func discardIfUnfinished() {
-        guard !finished else { return }
-        try? handle.close()
-        try? FileManager.default.removeItem(at: url)
+        try pool.withHandle(url, mode: .write) { handle in
+            try handle.seek(toOffset: 0x10)
+            try handle.write(contentsOf: digest)
+        }
+        hooks.beforeFinishingVolume?(url)
+        try pool.finishWriting(url)
+        var info = stat()
+        guard stat(url.path, &info) == 0, UInt64(info.st_size) == written else {
+            throw EngineError.engine(
+                code: 12, message: "\(url.lastPathComponent.par1Shown) was not written in full")
+        }
     }
 }
 

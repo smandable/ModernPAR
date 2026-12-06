@@ -662,7 +662,13 @@ bool CmdExtract::ExtractCurrentFile(Archive &Arc,size_t HeaderSize,bool &Repeat)
       // risk converting important user or system symlinks in this case.
       // If DllDestName is set, it turns off our path processing and app
       // invoking the library cares about everything including safety.
-      CurConvertSymlinkPaths=false;
+      // LOCAL PATCH (ModernPAR, see ../VENDORED.txt #7): keep the check when
+      // the destination name lies inside the extraction path passed with it,
+      // so a link already unpacked there is still never followed; the check
+      // below never looks above that path.
+      CurConvertSymlinkPaths=ConvertSymlinkPaths && !Cmd->ExtrPath.empty() &&
+        starts_with(DestFileName,Cmd->ExtrPath) &&
+        (DestFileName+L"/").find(L"/../")==std::wstring::npos;
     }
 #endif
 
@@ -1392,7 +1398,13 @@ void CmdExtract::ExtrCreateDir(Archive &Arc,const std::wstring &ArcFileName)
     {
       CreatePath(DestFileName,true,Cmd->DisableNames);
       MDCode=MakeDir(DestFileName,!Cmd->IgnoreGeneralAttr,Arc.FileHead.FileAttr);
+      // LOCAL PATCH (ModernPAR, see ../VENDORED.txt #6): no corrected-name
+      // retry when the caller set the whole destination name.
+#ifdef RARDLL
+      if (MDCode!=MKDIR_SUCCESS && Cmd->DllDestName.empty() && !IsNameUsable(DestFileName))
+#else
       if (MDCode!=MKDIR_SUCCESS && !IsNameUsable(DestFileName))
+#endif
       {
         uiMsg(UIMSG_CORRECTINGNAME,Arc.FileName);
         std::wstring OrigName=DestFileName;
@@ -1474,7 +1486,13 @@ bool CmdExtract::ExtrCreateFile(Archive &Arc,File &CurFile,bool WriteOnly)
 #ifdef RARDLL
         Cmd->DllError=ERAR_ECREATE;
 #endif
+        // LOCAL PATCH (ModernPAR, see ../VENDORED.txt #6): no corrected-name
+        // retry when the caller set the whole destination name.
+#ifdef RARDLL
+        if (Cmd->DllDestName.empty() && !IsNameUsable(DestFileName))
+#else
         if (!IsNameUsable(DestFileName))
+#endif
         {
           uiMsg(UIMSG_CORRECTINGNAME,Arc.FileName);
 

@@ -57,7 +57,8 @@ typedef enum {
     UNRARSHIM_VOLUME_MISSING = 90,   // a required volume is absent (name via callback)
     UNRARSHIM_CXX_EXCEPTION = 100,   // unexpected C++ exception caught at the boundary
     UNRARSHIM_BAD_PARAMETER = 101,   // null/invalid argument
-    UNRARSHIM_CANCELLED = 102        // should_cancel returned nonzero
+    UNRARSHIM_CANCELLED = 102,       // should_cancel returned nonzero
+    UNRARSHIM_WITHHELD = 103         // per-file only: the caller withheld the entry
 } UnrarShimResult;
 
 // Archive-level facts, mirroring dll.hpp ROADF_* (static_asserted in the shim).
@@ -70,6 +71,15 @@ typedef enum {
 #define UNRARSHIM_FLAG_RECOVERY 0x0040u     // has a recovery record
 #define UNRARSHIM_FLAG_ENCHEADERS 0x0080u   // encrypted headers (password to even list)
 #define UNRARSHIM_FLAG_FIRSTVOLUME 0x0100u  // this file is the FIRST volume of the set
+
+// What a link entry is, mirroring dll.hpp's FSREDIR_* (static_asserted in the
+// shim). A plain file or folder is UNRARSHIM_REDIRECT_NONE.
+#define UNRARSHIM_REDIRECT_NONE 0
+#define UNRARSHIM_REDIRECT_UNIX_SYMLINK 1
+#define UNRARSHIM_REDIRECT_WINDOWS_SYMLINK 2
+#define UNRARSHIM_REDIRECT_JUNCTION 3
+#define UNRARSHIM_REDIRECT_HARD_LINK 4
+#define UNRARSHIM_REDIRECT_FILE_COPY 5
 
 // One archive entry, valid only for the duration of the entry() callback.
 // Entries are reported in archive order; the position in this sequence equals
@@ -92,6 +102,19 @@ typedef struct {
     const uint8_t *raw_name;
     size_t raw_name_size;
     int name_had_unicode;
+
+    // Links (UNRARSHIM_REDIRECT_*). redirect_target_utf8 is what the link
+    // names: a symlink's text, or the archive name of the file a hard link or
+    // file copy reaches. NULL when the entry is no link, or when the target is
+    // not known from the header (RAR 1.5-4.x symlinks keep it in their data)
+    // or not known whole. redirect_target_cut is 1 when the header does give
+    // a target but it cannot be passed on whole: too long for the buffer, or
+    // not reading back as the bytes the archive stores (a NUL inside it, or
+    // bytes that are not UTF-8), so UnRAR may link somewhere other than the
+    // name passed on. Such a link must be withheld.
+    int redirect_type;
+    const char *redirect_target_utf8;
+    int redirect_target_cut;
 } UnrarShimEntry;
 
 // All callbacks are optional (may be NULL) and are invoked synchronously on
@@ -120,9 +143,13 @@ typedef struct {
     // the header read and the entry's processing. Fill utf8_buf with the FULL
     // destination path for this entry (NUL-terminated, buf_size bytes
     // capacity) and return 1 to redirect it; return 0 to keep the engine
-    // default (destination_dir + entry name). A redirected entry bypasses the
-    // engine's own path processing (dll DestName contract), so the caller
-    // owns path safety for the supplied path.
+    // default (destination_dir + entry name); return a negative value to
+    // withhold the entry: nothing is written for it, and file_done reports
+    // UNRARSHIM_WITHHELD. A path that cannot be passed on (not valid UTF-8)
+    // withholds the entry too, so a requested redirect never falls back to
+    // the engine default. A redirected entry bypasses the engine's own path
+    // processing (dll DestName contract), so the caller owns path safety for
+    // the supplied path.
     int (*destination_override)(void *context, uint64_t entry_index,
                                 const char *name_utf8, char *utf8_buf,
                                 size_t buf_size);
@@ -159,9 +186,11 @@ UnrarShimResult unrarshim_list(const char *archive_path_utf8,
 
 // Extracts every entry into destination_dir_utf8 (entry paths are created
 // beneath it; the engine sanitizes traversal attempts). Entries that arrive
-// "split before" (opening a non-first volume) are skipped. Per-file data
-// errors (CRC/bad password) are reported via file_done and extraction
-// continues; the first such error becomes the overall result. Warning-class
+// "split before" (opening a non-first volume) are skipped, and entries the
+// caller withholds (destination_override) are skipped and reported. Per-file errors
+// (CRC, bad password, a file that cannot be created) are reported via
+// file_done and extraction continues; the first such error becomes the
+// overall result. Warning-class
 // skips (engine code 21, e.g. an unsafe/absolute symlink the DLL policy never
 // extracts) are also reported via file_done and extraction continues, but
 // they do NOT fail the run. When keep_broken_files is 0, files failing their

@@ -105,6 +105,11 @@ Par2Repairer::~Par2Repairer(void)
   // workers read/write — with the patched joining deinit this makes exception unwinds safe.
   parpar.deinit();
 
+#ifndef _WIN32
+  if (containfd >= 0)
+    close(containfd); // MODERNPAR PATCH (see VENDORED.txt)
+#endif
+
   delete [] (u8*)transferbuffer;
 
   std::map<u32,RecoveryPacket*>::iterator rp = recoverypacketmap.begin();
@@ -233,6 +238,11 @@ Result Par2Repairer::Process(
       if (noiselevel > nlSilent)
         sout << '\n';
 
+      // MODERNPAR PATCH (see VENDORED.txt): every file the repair will rename into place or
+      // make must have a name this volume can hold, checked before anything is moved.
+      if (!UsableTargetNames())
+        return eFileIOError;
+
       // Rename any damaged or missnamed target files.
       if (!RenameTargetFiles())
         return eFileIOError;
@@ -243,7 +253,12 @@ Result Par2Repairer::Process(
         // Work out which files are being repaired, create them, and allocate
         // target DataBlocks to them, and remember them for later verification.
         if (!CreateTargetFiles())
+        {
+          // MODERNPAR PATCH (see VENDORED.txt): remove the empty files this run created so
+          // far, so none is left looking like the member it stands for.
+          DeleteIncompleteTargetFiles();
           return eFileIOError;
+        }
 
         if (nthreads != 0)
           rs.setNumThreads(nthreads);
@@ -386,12 +401,18 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
     return true;
   }
 
-  if (noiselevel > nlSilent)
+  // MODERNPAR PATCH (see VENDORED.txt): owned until the file is kept, so a cancel thrown from
+  // a flush below frees it (and closes the file) on the way out.
+  std::unique_ptr<DiskFile> diskfileowner(diskfile);
+
+  std::string loadingname; // MODERNPAR PATCH (see VENDORED.txt)
   {
     std::string path;
-    std::string name;
-    DiskFile::SplitFilename(filename, path, name);
-    sout << "Loading \"" << DescriptionPacket::PrintableName(name) << "\"." << std::endl;
+    DiskFile::SplitFilename(filename, path, loadingname);
+  }
+  if (noiselevel > nlSilent)
+  {
+    sout << "Loading \"" << DescriptionPacket::PrintableName(loadingname) << "\"." << std::endl;
   }
 
   // How many useable packets have we found
@@ -409,13 +430,22 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
     // critical packet (i.e. file verification, file description, main,
     // and creator), but not necessarily a whole recovery packet.
     size_t buffersize = (size_t)std::min((u64)1048576, filesize);
-    u8 *buffer = new u8[buffersize];
+    std::unique_ptr<u8[]> bufferowner(new u8[buffersize]); // MODERNPAR PATCH (see VENDORED.txt)
+    u8 *buffer = bufferowner.get();
 
     // Progress indicator
     ProgressMeter<u64> progress(sout, "Loading: ", filesize);
 
     // Start at the beginning of the file
     u64 offset = 0;
+
+    // MODERNPAR PATCH (see VENDORED.txt): bytes hashed for candidates whose hash did not
+    // match, and how many of those the scan of one file may spend before it stops (the same
+    // count as the app's Par2Parser.failedHashBudget); and bytes hashed since the last flush,
+    // which is where a cancel is noticed.
+    u64 failedhashbytes = 0;
+    const u64 failedhashbudget = 8 * filesize + 64 * 1048576;
+    u64 hashedsinceflush = 0;
 
     // Continue as long as there is at least enough for the packet header
     while (offset + sizeof(PACKET_HEADER) <= filesize)
@@ -483,6 +513,18 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
         continue;
       }
 
+      // MODERNPAR PATCH (see VENDORED.txt): each failed candidate resumes one byte on, so a
+      // file of headers that each claim the rest of the file cost time in the square of its
+      // size. Stop where the app's parser stops (Par2Parser.failedHashBudget).
+      if (failedhashbytes >= failedhashbudget)
+      {
+        if (noiselevel > nlSilent)
+          sout << "Stopped reading \"" << DescriptionPacket::PrintableName(loadingname)
+               << "\" early: it holds more damaged packet headers than a damaged file would, "
+                  "so packets after that point were not used." << std::endl;
+        break;
+      }
+
       // Compute the MD5 Hash of the packet
       MD5Context context;
       context.Update(&header.setid, sizeof(header)-offsetof(PACKET_HEADER, setid));
@@ -500,6 +542,15 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
         context.Update(buffer, want);
 
         current += want;
+
+        // MODERNPAR PATCH (see VENDORED.txt): a flush is where the embedding app's cancel is
+        // noticed, and one candidate can hash the whole file without printing a line.
+        hashedsinceflush += want;
+        if (hashedsinceflush >= 16 * 1048576)
+        {
+          hashedsinceflush = 0;
+          sout.flush();
+        }
       }
 
       // Did the whole packet get processed
@@ -514,6 +565,7 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
       context.Final(hash);
       if (hash != header.hash)
       {
+        failedhashbytes += header.length - offsetof(PACKET_HEADER, setid); // MODERNPAR PATCH (see VENDORED.txt)
         offset++;
         continue;
       }
@@ -572,8 +624,6 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
     }
     if (noiselevel > nlQuiet)
       progress.Update(offset);
-
-    delete [] buffer;
   }
 
   // We have finished with the file for now
@@ -590,6 +640,7 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
     }
 
     // Remember that the file was processed
+    diskfileowner.release(); // MODERNPAR PATCH (see VENDORED.txt)
     bool success = diskFileMap.Insert(diskfile);
     assert(success);
   }
@@ -597,7 +648,6 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
   {
     if (noiselevel > nlQuiet)
       sout << "No new packets found" << std::endl;
-    delete diskfile;
   }
 
   return true;
@@ -1022,12 +1072,40 @@ bool Par2Repairer::CheckPacketConsistency(void)
 ModernparTargetVet modernpar_target_vet = 0;
 void *modernpar_target_vet_context = 0;
 
+// MODERNPAR PATCH (see VENDORED.txt): a file the run opens, creates, renames or deletes as a
+// target is reached beneath the set's folder only.
+void Par2Repairer::Contain(DiskFile *diskfile)
+{
+#ifndef _WIN32
+  if (containfd >= 0)
+    diskfile->ContainUnder(basepath, containfd, containreal);
+#endif
+}
+
 // MODERNPAR PATCH (see VENDORED.txt): hand every target path the run will use to the
 // embedding app's vet, if one is set.
 bool Par2Repairer::VetTargetFiles(void)
 {
+#ifndef _WIN32
+  // Every target is reached from this one descriptor for the set's folder, opened before the
+  // vet looks at the names (see DiskFile::ContainUnder).
+  if (containfd < 0)
+  {
+    containfd = open(basepath.c_str(), O_SEARCH | O_DIRECTORY | O_CLOEXEC);
+    char real[PATH_MAX];
+    if (containfd < 0 || fcntl(containfd, F_GETPATH, real) != 0)
+    {
+      serr << "The set's folder " << basepath << " could not be opened: " << strerror(errno) << std::endl;
+      return false;
+    }
+    containreal = real;
+    while (containreal.size() > 1 && containreal[containreal.size() - 1] == '/')
+      containreal.erase(containreal.size() - 1);
+  }
+#endif
+
   if (modernpar_target_vet == 0)
-    return true;
+    return PlainTargetNames() && ContainedTargets();
 
   std::vector<std::string> targets;
   for (std::vector<Par2RepairerSourceFile*>::const_iterator sf = sourcefiles.begin(); sf != sourcefiles.end(); ++sf)
@@ -1040,10 +1118,104 @@ bool Par2Repairer::VetTargetFiles(void)
     paths.push_back(t->c_str());
 
   if (0 == modernpar_target_vet(modernpar_target_vet_context, basepath.c_str(), paths.empty() ? 0 : &paths[0], paths.size()))
-    return true;
+    return PlainTargetNames() && ContainedTargets();
 
   serr << "The set's target files were refused." << std::endl;
   return false;
+}
+
+// MODERNPAR PATCH (see VENDORED.txt): every target resolved once, beneath the set's folder,
+// before anything is opened for writing, moved or created: a target the contained walk
+// refuses (as opposed to one that is simply not there) refuses the run here, with its reason,
+// instead of reading as missing and failing after damaged files were moved aside.
+bool Par2Repairer::ContainedTargets(void)
+{
+#ifndef _WIN32
+  if (containfd < 0)
+    return true;
+  for (std::vector<Par2RepairerSourceFile*>::const_iterator sf = sourcefiles.begin(); sf != sourcefiles.end(); ++sf)
+  {
+    if (*sf == 0)
+      continue;
+    const std::string target = (*sf)->TargetFileName();
+    DiskFile probe(sout, serr, output_lock);
+    Contain(&probe);
+    std::string reason;
+    if (!probe.CheckContained(target, reason))
+    {
+      const std::string name = target.compare(0, basepath.size(), basepath) == 0 ? target.substr(basepath.size()) : target;
+      serr << "The recovery files name a file \"" << DescriptionPacket::PrintableName(name) << "\", which cannot be used: " << reason << "." << std::endl;
+      return false;
+    }
+  }
+#endif
+  return true;
+}
+
+// MODERNPAR PATCH (see VENDORED.txt): before a repair moves anything, every recoverable target
+// that is not already there under its own name (it will be renamed into place or made) must
+// be makeable: a name the volume cannot hold refuses the repair here, with the reason, where
+// it used to fail only after damaged files had been moved aside.
+bool Par2Repairer::UsableTargetNames(void)
+{
+#ifndef _WIN32
+  if (containfd < 0)
+    return true;
+  u32 filenumber = 0;
+  for (std::vector<Par2RepairerSourceFile*>::const_iterator sf = sourcefiles.begin();
+       sf != sourcefiles.end() && filenumber < mainpacket->RecoverableFileCount(); ++sf, ++filenumber)
+  {
+    if (*sf == 0 || (*sf)->GetTargetExists())
+      continue;
+    const std::string target = (*sf)->TargetFileName();
+    DiskFile probe(sout, serr, output_lock);
+    Contain(&probe);
+    std::string reason;
+    if (!probe.CheckCreatable(target, reason))
+    {
+      const std::string name = target.compare(0, basepath.size(), basepath) == 0 ? target.substr(basepath.size()) : target;
+      serr << "The recovery files name a file \"" << DescriptionPacket::PrintableName(name)
+           << "\", which cannot be made in the set's folder: " << reason << ". Nothing was changed." << std::endl;
+      return false;
+    }
+  }
+#endif
+  return true;
+}
+
+// MODERNPAR PATCH (see VENDORED.txt): run after the embedding app's vet (so its own reason
+// is the one shown), and on its own when there is none.
+bool Par2Repairer::PlainTargetNames(void)
+{
+  // a target must be a plain path below basepath. The
+  // par2-to-local translation rewrites a leading '/' and every "../", but leaves a bare ".."
+  // or ".", a trailing "/..", and empty components: on a name of "..", a repair took the
+  // parent folder for a damaged file and tried to rename it aside.
+  for (std::vector<Par2RepairerSourceFile*>::const_iterator sf = sourcefiles.begin(); sf != sourcefiles.end(); ++sf)
+  {
+    if (*sf == 0)
+      continue;
+    const std::string target = (*sf)->TargetFileName();
+    const std::string name = target.compare(0, basepath.size(), basepath) == 0 ? target.substr(basepath.size()) : std::string();
+    bool plain = !name.empty();
+    std::string::size_type start = 0;
+    while (plain)
+    {
+      const std::string::size_type slash = name.find('/', start);
+      const std::string part = name.substr(start, slash == std::string::npos ? std::string::npos : slash - start);
+      plain = !part.empty() && part != "." && part != "..";
+      if (slash == std::string::npos)
+        break;
+      start = slash + 1;
+    }
+    if (!plain)
+    {
+      serr << "The recovery files name a file \"" << DescriptionPacket::PrintableName(name) << "\", which is not a plain path inside the set's folder." << std::endl;
+      return false;
+    }
+  }
+
+  return true;
 }
 
 // Use the information in the main packet to get the source files
@@ -1374,6 +1546,7 @@ bool Par2Repairer::VerifySourceFiles(const std::string& basepath, std::vector<st
     else
     {
       DiskFile *diskfile = new DiskFile(sout, serr, output_lock);
+      Contain(diskfile); // MODERNPAR PATCH (see VENDORED.txt)
 
       // Does the target file exist
       if (diskfile->Open(file))
@@ -1395,6 +1568,13 @@ bool Par2Repairer::VerifySourceFiles(const std::string& basepath, std::vector<st
 
         // We have finished with the file for now
         diskfile->Close();
+      }
+      else if (diskfile->OpenRefused())
+      {
+        // MODERNPAR PATCH (see VENDORED.txt): the contained walk refused it (and said why on
+        // serr). Not "missing": the run ends here, before anything is moved or created.
+        delete diskfile;
+        finalresult.store(false, std::memory_order_relaxed);
       }
       else
       {
@@ -1450,6 +1630,12 @@ bool Par2Repairer::VerifyExtraFiles(const std::vector<std::string> &extrafiles, 
         if (b)
         {
           DiskFile *diskfile = new DiskFile(sout, serr, output_lock);
+
+          // MODERNPAR PATCH (see VENDORED.txt): an extra file inside the set's folder is read
+          // through the contained walk, as a target is, so a link swapped in for it cannot
+          // have the run read a file from outside the folder. One outside it was named so.
+          if (filename.size() > basepath.size() && filename.compare(0, basepath.size(), basepath) == 0)
+            Contain(diskfile);
 
           // Does the file exist
           if (!diskfile->Open(filename))
@@ -2298,6 +2484,13 @@ bool Par2Repairer::RenameTargetFiles(void)
   u32 filenumber = 0;
   std::vector<Par2RepairerSourceFile*>::iterator sf = sourcefiles.begin();
 
+  // MODERNPAR PATCH (see VENDORED.txt): a damaged file is never moved aside to a name of the
+  // set, which the second loop below or the repair could fill later.
+  std::set<std::string> reserved;
+  for (Par2RepairerSourceFile *file : sourcefiles)
+    if (file != 0)
+      reserved.insert(DiskFile::FoldName(file->TargetFileName()));
+
   // Rename any damaged target files
   while (sf != sourcefiles.end() && filenumber < mainpacket->TotalFileCount())
   {
@@ -2322,7 +2515,10 @@ bool Par2Repairer::RenameTargetFiles(void)
       // Rename it
       diskFileMap.Remove(targetfile);
 
-      if (!targetfile->Rename())
+      targetfile->ReserveNames(&reserved); // MODERNPAR PATCH (see VENDORED.txt)
+      bool renamed = targetfile->Rename();
+      targetfile->ReserveNames(0);
+      if (!renamed)
         return false;
 
       backuplist.push_back(targetfile);
@@ -2365,6 +2561,7 @@ bool Par2Repairer::RenameTargetFiles(void)
       // Rename it
       diskFileMap.Remove(targetfile);
 
+      Contain(targetfile); // MODERNPAR PATCH (see VENDORED.txt)
       if (!targetfile->Rename(sourcefile->TargetFileName()))
         return false;
 
@@ -2412,6 +2609,7 @@ bool Par2Repairer::CreateTargetFiles(void)
     if (!sourcefile->GetTargetExists())
     {
       DiskFile *targetfile = new DiskFile(sout, serr, output_lock);
+      Contain(targetfile); // MODERNPAR PATCH (see VENDORED.txt)
       std::string filename = sourcefile->TargetFileName();
       u64 filesize = sourcefile->GetDescriptionPacket()->FileSize();
 

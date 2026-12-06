@@ -278,11 +278,13 @@ struct Par2AssemblyEdgeTests {
         let dir = try Par2Builder.tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let good = Par2Builder.indexFile(sliceSize: 1000, recoveryFiles: [("x.bin", 1500)])
-        // MD5-valid but semantically broken Main: slice size not a multiple of 4.
+        // MD5-valid but semantically broken Main of the same set: slice size not a multiple
+        // of 4. (Under another set ID it would name the set, as the engine reads it, and that
+        // set has no usable Main.)
         let brokenBody = Par2Builder.mainBody(sliceSize: 6, recoveryIDs: [])
         var file = Par2Builder.packet(
             type: Par2Parser.PacketType.main,
-            setID: MD5Digest.hash(brokenBody).bytes,
+            setID: good.setID,
             body: brokenBody)
         file.append(good.data)
         let url = try Par2Builder.write(file, name: "mixed.par2", in: dir)
@@ -415,10 +417,19 @@ struct Par1SynthesizedTests {
         let md5 = MD5Digest.hash(Data([7])).bytes
         let archive = Par1Builder.archive(files: [
             .init(name: "copy1.dat", size: 10, md5: md5, status: 1),
-            .init(name: "copy1.dat", size: 10, md5: md5, status: 1),  // same name AND content
+            .init(name: "copy2.dat", size: 10, md5: md5, status: 1),  // same content
         ])
         let parSet = ParSet(par1: try Par1Parser.parse(archive))
         #expect(Set(parSet.files.map(\.id)).count == 2)
+
+        // The parser refuses two entries with one name, but the bridge must still never
+        // produce one row id for two rows (that traps `Dictionary(uniqueKeysWithValues:)`).
+        let parsed = try Par1Parser.parse(archive)
+        let twin = Par1Archive(
+            clientID: parsed.clientID, controlHash: parsed.controlHash,
+            controlHashVerified: false, setHash: parsed.setHash, setHashVerified: false,
+            volumeNumber: 0, files: [parsed.files[0], parsed.files[0]], comment: nil)
+        #expect(Set(ParSet(par1: twin).files.map(\.id)).count == 2)
     }
 
     @Test func hostileNameWithPathComponentsIsStripped() throws {

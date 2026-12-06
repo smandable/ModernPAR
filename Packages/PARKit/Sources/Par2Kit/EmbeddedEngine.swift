@@ -24,6 +24,9 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
     /// Test seam: told the operation and the exact thread count of every shim call, just
     /// before it is made.
     let shimCallObserver: (@Sendable (ShimCall) -> Void)?
+    /// Test seam: told every line a create prints, on the engine thread as it prints it, with
+    /// the run's cancel token, so a test can press Cancel at an exact point of the run.
+    let createLineObserver: (@Sendable (String, CancelToken) -> Void)?
 
     /// A fixed thread count (0 = all cores).
     public convenience init(repairsAutomatically: Bool = true, threadCount: UInt32 = 0) {
@@ -41,11 +44,13 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
 
     init(
         repairsAutomatically: Bool, threadLimit: EngineThreadLimit,
-        shimCallObserver: (@Sendable (ShimCall) -> Void)?
+        shimCallObserver: (@Sendable (ShimCall) -> Void)?,
+        createLineObserver: (@Sendable (String, CancelToken) -> Void)? = nil
     ) {
         self.repairsAutomatically = repairsAutomatically
         self.threadLimit = threadLimit
         self.shimCallObserver = shimCallObserver
+        self.createLineObserver = createLineObserver
     }
 
     public func run(_ route: SessionRoute) -> AsyncStream<EngineEvent> {
@@ -97,6 +102,11 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
         if let rejection = roster.rejection {
             // The engine runs IN-PROCESS: a set it cannot survive must never reach it.
             continuation.yield(.finished(.failure(.launchFailed(rejection))))
+            return
+        }
+        if EngineRunSupport.stopsForDefect(
+            repairing: repairs, roster: roster, continuation: continuation)
+        {
             return
         }
         continuation.yield(.docStatusChanged(.checking))

@@ -161,6 +161,26 @@ struct PostProcessRulesTests {
         #expect(PostProcessRules.payloadName(for: FileEntry(name: "data.zip")) == "data.zip")
     }
 
+    @Test func anOpenRuleMustMatchTheFileOnDiskToo() throws {
+        let open = PostProcessRule(name: "Notes", pattern: "*.txt", action: .openInFinder)
+        let app = PostProcessRule(
+            name: "Editor", pattern: "*.txt",
+            action: .openWithApp(appPath: "/Applications/Editor.app", appName: "Editor"))
+        let otherOnDisk = FileEntry(name: "notes.txt", status: .ok, diskName: "notes.pdf")
+        for rule in [open, app] {
+            let rules = PostProcessRules(rules: [rule])
+            // Listed as .txt, stored under another extension: an Open rule does not fire.
+            #expect(rules.firstMatch(inRows: [otherOnDisk]) == nil)
+            // A later row whose file really is a .txt still matches.
+            let plain = FileEntry(name: "todo.txt", status: .ok, diskName: "todo.txt")
+            let match = try #require(rules.firstMatch(inRows: [otherOnDisk, plain]))
+            #expect(match.file.name == "todo.txt")
+        }
+        // A differently spelled name with the same extension still opens.
+        let respelled = FileEntry(name: "Café.txt", status: .ok, diskName: "Cafe.txt")
+        #expect(PostProcessRules(rules: [open]).firstMatch(inRows: [respelled]) != nil)
+    }
+
     @Test func aMemberInASubfolderIsMatchedByItsFileName() throws {
         let rows = [
             FileEntry(name: "CD1/readme.txt", status: .ok),
@@ -171,10 +191,20 @@ struct PostProcessRulesTests {
         #expect(PostProcessRules.payloadName(for: match.file) == "CD1/movie.part1.rar")
     }
 
+    /// A `/` followed by a combining mark still ends the folder part of a member's name.
+    @Test func aRuleSeesTheFileNameAfterEverySlash() throws {
+        let rule = PostProcessRule(
+            name: "Exact", pattern: "\u{301}x.rar", action: .builtInUnrar)
+        let row = FileEntry(name: "d/\u{301}x.rar", status: .ok)
+        let match = try #require(PostProcessRules(rules: [rule]).firstMatch(inRows: [row]))
+        #expect(PostProcessRules.payloadName(for: match.file) == "d/\u{301}x.rar")
+    }
+
     @Test func anUnsafeOnDiskNameIsRefusedEvenUnderASafeShownName() {
         for disk in [
             "%2E%2E/real.rar", ".hidden.rar", "", "sub/.hidden.rar", "a//b.rar", "sub/../x.rar",
-            "%2Fetc/x.rar", "sub/", "./x.rar",
+            "%2Fetc/x.rar", "sub/", "./x.rar", "a//\u{301}b.rar", "%2F\u{301}x.rar",
+            "sub/../\u{301}x.rar",
         ] {
             let file = FileEntry(name: "safe.rar", status: .ok, diskName: disk)
             #expect(PostProcessRules.payloadName(for: file) == nil, "\(disk)")

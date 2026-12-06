@@ -6,9 +6,11 @@ import Testing
 
 /// Segment disposal after extraction (ROADMAP Phase 7; doc-01 §5.4 "delete segments after
 /// extraction"): only a FULLY successful run may dispose of the set's volumes, only the
-/// volumes the engine actually used, and never the placed output. `swift test` runs
-/// unsandboxed, so `FileManager.trashItem` is exercised for real.
+/// volumes the engine actually used, and never the placed output. "The Trash" here is a
+/// temporary folder (`ScratchTrash`), never the user's.
 struct SegmentDisposalTests {
+
+    private let trash = ScratchTrash()
 
     static let fixtureDir = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
@@ -37,7 +39,7 @@ struct SegmentDisposalTests {
             mode: .extractArchive,
             folderBookmark: try? ScopedAccess.bookmark(for: folder),
             anchorBookmark: try ScopedAccess.bookmark(for: folder.appendingPathComponent(anchor)))
-        let stream = RARExtractor().extract(
+        let stream = RARExtractor(trash: trash.trash).extract(
             route, options: ExtractOptions(segmentDisposal: disposal),
             password: CountingPasswordProvider(password),
             conflicts: AutoConflictResolver(conflicts))
@@ -80,6 +82,7 @@ struct SegmentDisposalTests {
         }
         #expect(exists("vols/bigfile.txt", in: folder))
         #expect(logLines(events).contains("Moved 3 segment(s) to the Trash."))
+        #expect(Set(trash.trashedNames) == Set(volumes))
     }
 
     @Test func permanentDisposalDeletesEveryVolumeOfANewStyleSet() async throws {

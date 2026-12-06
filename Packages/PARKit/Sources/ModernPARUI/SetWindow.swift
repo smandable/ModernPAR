@@ -17,13 +17,9 @@ public struct SetWindow: View {
     /// Armed when the automatic post-process chain starts and `AutoCloseDocument` is on —
     /// the window closes once that extraction ends green. (doc-01 §5.1)
     @State private var closeWhenExtracted = false
-    /// This window's place in the one-by-one multi-open queue (nil when processing
-    /// simultaneously or the window wasn't a fresh auto-run). (doc-01 §5.6)
-    @State private var queueTicket: MultiOpenQueue.Ticket?
-    /// A Finder-opened URL this pristine window claimed but has not opened yet (its queue
-    /// ticket is still waiting behind another window's run). Set synchronously at claim
-    /// time, so the window stops looking pristine before the next delivery arrives.
-    @State private var claimedURL: URL?
+    /// This window's claim on the set it opens and its place in the one-by-one multi-open
+    /// queue (doc-01 §5.6): see `WindowOpenPlace`.
+    @State private var placeSlot = WindowOpenPlace.Slot()
     /// Table selection — powers Edit ▸ Copy (file names) and Select All Non-OK.
     @State private var selection: Set<UUID> = []
     /// The "verify/repair finished" notification, one per pipeline.
@@ -41,24 +37,37 @@ public struct SetWindow: View {
     let route: SessionRoute?
     public init(route: SessionRoute?) { self.route = route }
 
+    /// A window showing `session` (the tests drive a window's session directly).
+    init(route: SessionRoute?, session: OperationSession) {
+        self.route = route
+        _session = State(initialValue: session)
+    }
+
     public var body: some View {
         if route?.mode == .createSet {
-            // A create window can be the app's ONLY window (DefaultPar = create), so it must
-            // host the Finder open-with handler too — claimed documents open proper
-            // verify/extract windows; a create window never ingests a .par2 itself.
-            // (Phase 7 review)
-            CreateSetView(
-                session: session, kind: route?.createsPar1 == true ? .par1 : .par2,
-                routeID: route?.id
-            )
-            .environment(model)
-            .background(
-                // Never claims an open into itself: every opened URL gets its own window.
-                OpenFilesClaimant(
-                    model: model, route: route, canClaim: { false }, openFirst: { _ in }))
+            createBody
         } else {
             verifyExtractBody
         }
+    }
+
+    /// A create window can be the app's ONLY window (DefaultPar = create), so it must host
+    /// the Finder open-with handler too — claimed documents open proper verify/extract
+    /// windows; a create window never ingests a .par2 itself. (Phase 7 review)
+    private var createBody: some View {
+        CreateSetView(
+            session: session, kind: route?.createsPar1 == true ? .par1 : .par2,
+            routeID: route?.id
+        )
+        .environment(model)
+        // Closing the window cancels a create in progress, as it does a verify: a create
+        // left running has no window, no Cancel and no notice.
+        .onDisappear { windowClosed() }
+        .background(
+            // Never claims an open into itself: every opened URL gets its own window.
+            OpenFilesClaimant(
+                model: model, route: route, owner: place.owner, canClaim: { false },
+                openFirst: { _ in }))
     }
 
     // The window's view is built in stages, each a property of its own. As one modifier
@@ -69,7 +78,7 @@ public struct SetWindow: View {
             .toolbar { windowToolbar }
             .background(
                 OpenFilesClaimant(
-                    model: model, route: route, canClaim: { canClaimOpen },
+                    model: model, route: route, owner: place.owner, canClaim: { canClaimOpen },
                     openFirst: { claimFirstOpen($0) }))
     }
 
@@ -91,7 +100,7 @@ public struct SetWindow: View {
                 rows: session.rows, selection: $selection,
                 setFolder: session.fileListKind == .archive
                     ? nil : session.anchorURL?.deletingLastPathComponent(),
-                kind: session.fileListKind, log: session.note)
+                kind: session.fileListKind, log: session.note, placeholder: listPlaceholder)
 
             if isOutputShown {
                 Divider()
@@ -119,6 +128,7 @@ public struct SetWindow: View {
                 retryingPassword: session.lastError == .badPassword,
                 declinedPrompt: session.passwordPromptDeclined,
                 outcomeSequence: session.runEnded,
+                detail: session.failureReason,
                 onCancel: {
                     // Cancelling a chained extraction means "keep this window" — a stale
                     // armed flag would close it after a LATER successful extraction.
@@ -128,6 +138,14 @@ public struct SetWindow: View {
             )
         }
         .frame(minWidth: 560, minHeight: 360)
+    }
+
+    /// What the file list says while it is empty but the window has something open.
+    private var listPlaceholder: EmptyListPlaceholder? {
+        EmptyListPlaceholder.make(
+            openedName: (session.anchorURL ?? session.openedURL)?.lastPathComponent,
+            rowCount: session.rows.count, kind: session.fileListKind,
+            docStatus: session.docStatus, isBusy: session.isBusy)
     }
 
     /// Window-level state: pane and settings sync, title, focused values, drops, the route.
@@ -165,8 +183,8 @@ public struct SetWindow: View {
             )
             .dropDestination(for: URL.self) { urls, _ in
                 // No silent interruption: a stray drag must not abort a running repair.
-                guard !session.isBusy, let url = urls.first else { return false }
-                openUserInitiated(url)
+                guard !session.isBusy, !urls.isEmpty else { return false }
+                openDropped(urls)
                 return true
             }
             .task(id: route?.id) {
@@ -221,9 +239,9 @@ public struct SetWindow: View {
                 if model.settings.unattendedOperation, status.isFailureEndState {
                     ExtractionNotifier.shared.notifyFailure(
                         documentName: session.openedURL?.lastPathComponent ?? "this set",
-                        status: status.label)
+                        status: DocStatus.line(status.label, detail: session.failureReason))
                 }
-                if status == .extractionFailed {
+                if status.isFailureEndState {
                     closeWhenExtracted = false
                 }
                 // Notify only on the green end state — a partial/failed extraction may still
@@ -251,39 +269,54 @@ public struct SetWindow: View {
                 startExtraction(retryAfterFailure: true)
             }
             .onChange(of: session.postProcessReady) { _, generation in
-                // A verify/repair just ended green: chain into the first matching rule — the
-                // hands-off MacPAR/SABnzbd pipeline. AutoDeletePnn has already run inside the
-                // session if this was a restore. (ROADMAP Phase 5; Phase 7 prefs)
-                guard generation > 0 else { return }
-                guard model.settings.autoPostProcess else {
-                    completionNotifier.postProcessResolved(
-                        session, chainedIntoExtraction: false, settings: model.settings)
-                    return
-                }
-                let outcome = PostProcessor.apply(session: session, model: model, manual: false)
-                // A chained extraction's own notification stands for the whole pipeline.
-                completionNotifier.postProcessResolved(
-                    session, chainedIntoExtraction: outcome == .chained, settings: model.settings)
-                if model.settings.autoCloseAfterPostProcess {
-                    switch outcome {
-                    case .opened: dismiss()
-                    case .chained: closeWhenExtracted = true
-                    case .none: break
-                    }
-                }
+                postProcessReady(generation)
             }
             .onChange(of: session.runEnded) { _, _ in
                 completionNotifier.runEnded(session, settings: model.settings)
-                // Settle the multi-open ticket one runloop tick later: a post-process chain or a
-                // wrong-password retry fired by this same event has set the session busy again by
-                // then, and the queue keeps waiting. Settling twice is harmless (no-op).
-                guard let ticket = queueTicket else { return }
-                Task { @MainActor in
-                    if !session.isBusy, !session.awaitingFolderGrant {
-                        model.openQueue.settle(ticket)
-                    }
-                }
+                settleAfterRun()
             }
+    }
+
+    /// A verify/repair just ended green: chain into the first matching rule — the hands-off
+    /// MacPAR/SABnzbd pipeline. AutoDeletePnn has already run inside the session if this was
+    /// a restore. (ROADMAP Phase 5; Phase 7 prefs)
+    private func postProcessReady(_ generation: Int) {
+        guard generation > 0 else { return }
+        // Decided once this returns, destination panel and all: the queue may settle now.
+        defer {
+            place.postProcessDecided(generation)
+            settleAfterRun()
+        }
+        guard model.settings.autoPostProcess else {
+            completionNotifier.postProcessResolved(
+                session, chainedIntoExtraction: false, settings: model.settings)
+            return
+        }
+        let outcome = PostProcessor.apply(session: session, model: model, manual: false)
+        // A chained extraction's own notification stands for the whole pipeline.
+        completionNotifier.postProcessResolved(
+            session, chainedIntoExtraction: outcome == .chained, settings: model.settings)
+        if model.settings.autoCloseAfterPostProcess {
+            switch outcome {
+            case .opened: dismiss()
+            case .chained: closeWhenExtracted = true
+            case .none: break
+            }
+        }
+    }
+
+    /// Settles the multi-open ticket and the open claim one runloop tick after a run ended: a
+    /// post-process chain or a wrong-password retry fired by this same event has set the
+    /// session busy again by then, and the queue keeps waiting. Settling twice is harmless.
+    private func settleAfterRun() {
+        let place = place
+        let session = session
+        Task { @MainActor in place.settleIfDone(after: session) }
+    }
+
+    /// This window's claim and queue place (`WindowOpenPlace`), owned by its route's id.
+    private var place: WindowOpenPlace {
+        placeSlot.place(owner: route?.id, openingSets: model.openingSets, queue: model.openQueue)
     }
 
     private var otherSetsQuestion: String {
@@ -366,9 +399,19 @@ public struct SetWindow: View {
     /// body's modifier chain too slow to type-check on the CI toolchain.
     private func windowClosed() {
         session.cancel()
-        releaseQueueTicket()
+        // Also cancels a drop still being planned, so nothing opens for a closed window.
+        place.close()
         let scopes = scopes
         let session = session
+        if session.isFinishingAfterCancel {
+            // A create the Cancel may have come too late for: it ends cancelled or created,
+            // and with no window left to show which, the notification says so.
+            let settings = model.settings
+            Task {
+                await session.untilIdle()
+                CompletionNotifier().runEnded(session, settings: settings)
+            }
+        }
         let release: @MainActor @Sendable () async -> Void = {
             await scopes.release(after: session)
         }
@@ -378,7 +421,7 @@ public struct SetWindow: View {
     /// Whether this window may take a Finder-opened URL into itself: it was opened empty (no
     /// route payload), shows nothing, runs nothing, and has not already claimed a URL.
     private var canClaimOpen: Bool {
-        route?.anchorBookmark == nil && route?.folderBookmark == nil && claimedURL == nil
+        route?.anchorBookmark == nil && route?.folderBookmark == nil && place.waitingURL == nil
             && session.parSet == nil && session.anchorURL == nil && !session.isBusy
     }
 
@@ -387,34 +430,13 @@ public struct SetWindow: View {
     /// multi-open would run their pipelines concurrently under one-by-one mode.
     /// (doc-01 §5.6; Phase 7 review)
     private func claimFirstOpen(_ url: URL) {
-        if model.settings.simultaneousProcessing {
-            openUserInitiated(url)
-        } else {
-            claimedURL = url
-            // Keep the ticket while it is still queued, so closing or taking over the window
-            // withdraws it instead of leaving it to fire against a window that is gone.
-            queueTicket = model.openQueue.enqueue { ticket in
-                queueTicket = ticket
-                claimedURL = nil
-                // Taken over while the claim waited its turn: the URL gets its own window
-                // rather than being dropped.
-                guard session.parSet == nil, session.anchorURL == nil, !session.isBusy else {
-                    releaseQueueTicket()
-                    openWindow(value: model.makeRoute(opening: url))
-                    return
-                }
-                performOpen(url)
-            }
-        }
-    }
-
-    /// Settles and forgets this window's queue ticket (no-op without one). Settling an
-    /// already-settled ticket is harmless by contract.
-    private func releaseQueueTicket() {
-        if let ticket = queueTicket {
-            model.openQueue.settle(ticket)
-            queueTicket = nil
-        }
+        let session = session
+        place.takeFirstOpen(
+            url, simultaneous: model.settings.simultaneousProcessing,
+            // Taken over while the claim waited its turn: the URL gets its own window rather
+            // than being dropped.
+            isFree: { session.parSet == nil && session.anchorURL == nil && !session.isBusy },
+            open: { performOpen($0) }, handOff: { openClaimedElsewhere($0) })
     }
 
     /// The window's pane state overrides the persisted default once the user toggles it.
@@ -433,17 +455,135 @@ public struct SetWindow: View {
     /// the extraction flow; PAR files parse, then auto-verify — the MacPAR open → verify →
     /// repair loop.
     private func openUserInitiated(_ url: URL) {
+        guard !place.isClosed else { return }
         // The user took this window over — withdraw any queued auto-run so it can never
         // fire later and cancel this run, and drop a stale auto-close from prior content.
-        // (Phase 7 review)
-        releaseQueueTicket()
-        // A Finder-opened URL still waiting for this window moves to a window of its own.
-        if let claimed = claimedURL {
-            claimedURL = nil
-            openWindow(value: model.makeRoute(opening: claimed))
+        // (Phase 7 review) A Finder-opened URL still waiting for this window moves to a
+        // window of its own.
+        if let waiting = place.takeOver(with: url) {
+            openClaimedElsewhere(waiting)
         }
         closeWhenExtracted = false
         performOpen(url)
+    }
+
+    /// Items dropped on the window. One item opens here, as it always has. Several are
+    /// planned as a whole (`DropPlan`, folders scanned off the main thread), then checked
+    /// against the sets other windows hold (`DropOpening`): each set once, one question when
+    /// they would open many windows, a reason when there are too many. The first that opens
+    /// goes into this window when it is free, every other one into a window of its own, as
+    /// opening them from Finder would.
+    ///
+    /// Each dropped item is bookmarked the moment the drop arrives (`DropGrants`): its access
+    /// is not certain to last through the scan and the question. The planning is the window's
+    /// own work, cancelled if the window closes.
+    private func openDropped(_ urls: [URL]) {
+        guard urls.count > 1 else {
+            if let url = urls.first { openUserInitiated(url) }
+            return
+        }
+        guard urls.count <= FinderServiceRouting.maxItems else {
+            // After the drop has finished: an alert inside the drop handler holds the drag.
+            let refusal = DropPlan.Refusal.tooManyItems(urls.count)
+            Task { @MainActor in DropQuestions.refuse(refusal) }
+            return
+        }
+        let grants = DropGrants(urls)
+        let includingSubfolders = model.settings.scanSubfoldersForSets
+        let task = Task { @MainActor in
+            defer { grants.end() }
+            let result = await Task.detached {
+                DropPlan.make(urls, includingSubfolders: includingSubfolders)
+            }.value
+            guard !Task.isCancelled else { return }
+            openDropPlan(result, grants: grants)
+        }
+        place.track(task)
+    }
+
+    private func openDropPlan(_ result: Result<DropPlan, DropPlan.Refusal>, grants: DropGrants) {
+        guard !place.isClosed else { return }
+        let plan: DropPlan
+        switch result {
+        case .failure(let refusal):
+            DropQuestions.refuse(refusal)
+            return
+        case .success(let planned): plan = planned
+        }
+        let model = model
+        let opening = DropOpening.make(
+            plan, openingSets: model.openingSets, windowIsFree: !session.isBusy,
+            makeRoute: { Self.route(for: $0, model: model, grants: grants) })
+        model.openingSets.bringForward(opening.heldBy)
+        guard opening.windowCount > 0 else { return }
+        // The question is modal, and a run may start in the meantime, or the window close.
+        guard !opening.needsConfirmation || DropQuestions.confirm(opening), !place.isClosed
+        else { return }
+        if let here = opening.here {
+            if session.isBusy {
+                if let route = Self.route(for: here, model: model, grants: grants) {
+                    openElsewhere(DropOpening.Opening(item: here, route: route))
+                }
+            } else {
+                switch here {
+                case .open(let url):
+                    holdDropScope(of: url, grants: grants)
+                    openUserInitiated(url)
+                case .set(let found):
+                    holdDropScope(of: found.folder, grants: grants)
+                    openSetHere(found)
+                }
+            }
+        }
+        for item in opening.elsewhere { openElsewhere(item) }
+    }
+
+    /// A window of its own for a drop item, claiming the item's set first.
+    private func openElsewhere(_ opening: DropOpening.Opening) {
+        model.openingSets.claim(opening.item.claimURL, owner: opening.route.id)
+        openWindow(value: opening.route)
+    }
+
+    /// The route for a drop item's own window, from the bookmark minted when it was dropped.
+    private static func route(
+        for item: DropPlan.Item, model: AppModel, grants: DropGrants
+    ) -> SessionRoute? {
+        switch item {
+        case .open(let url):
+            return model.makeRoute(opening: url, bookmark: grants.bookmark(for: url))
+        case .set(let found):
+            return model.makeRoute(
+                openingSet: found.anchor, inFolder: found.folder,
+                folderBookmark: grants.bookmark(for: found.folder))
+        }
+    }
+
+    /// The item this window opens keeps its drop-time access for as long as the window lives.
+    private func holdDropScope(of url: URL, grants: DropGrants) {
+        guard let bookmark = grants.bookmark(for: url),
+            let resolved = try? ScopedAccess.resolve(bookmark)
+        else { return }
+        scopes.hold(resolved.url, didStart: resolved.didStart)
+    }
+
+    /// One of a dropped folder's sets, opened here: the folder is what the window opens (the
+    /// drop's access to it covers the set), and the set is the one the plan found.
+    private func openSetHere(_ found: FolderOpenPlan.FoundSet) {
+        if let waiting = place.takeOver(with: found.anchor) {
+            openClaimedElsewhere(waiting)
+        }
+        closeWhenExtracted = false
+        session.open(
+            found.folder, anchor: found.anchor, thenVerifyUsing: model.par2Engine,
+            autoRepair: model.settings.autoRepair)
+    }
+
+    /// A Finder-opened URL this window claimed but can no longer take gets a window of its
+    /// own, which inherits the claim on its set.
+    private func openClaimedElsewhere(_ url: URL) {
+        let route = model.makeRoute(opening: url)
+        model.openingSets.claim(url, owner: route.id)
+        openWindow(value: route)
     }
 
     /// The open body shared by user opens and the queued claimant path (which must keep its
@@ -456,7 +596,7 @@ public struct SetWindow: View {
             guard ensureFolderGrant() else { return }  // declined: runEnded settles the queue
             guard let run = ExtractionRunSupport.makeRun(model: model) else {
                 // Cancelled destination panel: nothing will run — release the queue.
-                releaseQueueTicket()
+                place.release()
                 return
             }
             session.requestExtract(
@@ -509,7 +649,12 @@ public struct SetWindow: View {
     private func autoRunFromRoute() {
         guard let route, session.parSet == nil, session.anchorURL == nil, !session.isBusy
         else { return }
-        guard let bookmark = route.anchorBookmark ?? route.folderBookmark else { return }
+        guard let bookmark = route.anchorBookmark ?? route.folderBookmark else {
+            // No bookmark could be made for what was opened: nothing will run here, and a
+            // claim kept on its set would leave every later open of that set out.
+            place.release()
+            return
+        }
         let isFresh = model.consumeFreshness(of: route.id)
         // A restored folder window — one a folder-open fanned out, or a folder opened plainly:
         // reopen the set it showed, or what the folder holds now when that set is gone. Before
@@ -531,9 +676,13 @@ public struct SetWindow: View {
                     "The set this window was showing can no longer be found (moved or deleted)."
                 )
             }
+            place.release()
             return
         }
-        guard route.mode == .extractArchive || route.mode == .verifyRepair else { return }
+        guard route.mode == .extractArchive || route.mode == .verifyRepair else {
+            place.release()
+            return
+        }
         if isFresh {
             // One-by-one multi-open (doc-01 §5.6): a fresh auto-run waits its turn unless
             // SimultaneousProcessing is on. Restored windows parse read-only and never queue.
@@ -546,11 +695,10 @@ public struct SetWindow: View {
                         setInFolder.folder, anchor: setInFolder.anchor,
                         thenVerifyUsing: model.par2Engine, autoRepair: autoRepair)
                 } else {
-                    queueTicket = model.openQueue.enqueue { ticket in
-                        queueTicket = ticket
+                    place.enqueue {
                         guard session.parSet == nil, session.anchorURL == nil, !session.isBusy
                         else {
-                            releaseQueueTicket()
+                            place.withdraw()
                             return
                         }
                         session.open(
@@ -565,14 +713,13 @@ public struct SetWindow: View {
             } else {
                 // Kept while queued so closing the window withdraws the auto-run (an unheld
                 // ticket would fire later against the closed window's session).
-                queueTicket = model.openQueue.enqueue { ticket in
-                    queueTicket = ticket
+                place.enqueue {
                     // Re-check at FIRE time: the window sat idle while queued, and the user
                     // may have dropped/opened something into it — the delayed auto-run must
-                    // not cancel that work. (Phase 7 review)
+                    // not cancel that work, nor drop its claim. (Phase 7 review)
                     guard session.parSet == nil, session.anchorURL == nil, !session.isBusy
                     else {
-                        releaseQueueTicket()
+                        place.withdraw()
                         return
                     }
                     startFreshRun(url, mode: mode, autoRepair: autoRepair)
@@ -599,7 +746,7 @@ public struct SetWindow: View {
     private func startFreshRun(_ url: URL, mode: SessionRoute.Mode, autoRepair: Bool) {
         if mode == .extractArchive {
             guard let extractor = model.extractor(forArchiveAt: url) else {
-                releaseQueueTicket()
+                place.release()
                 return
             }
             session.stageArchive(url)
@@ -611,7 +758,7 @@ public struct SetWindow: View {
                 // arrive — the queue must be released here or every window behind this
                 // one waits forever. (Phase 7 review)
                 session.noteRestoredArchive(url)
-                releaseQueueTicket()
+                place.release()
                 return
             }
             session.requestExtract(
@@ -742,13 +889,15 @@ public struct SetWindow: View {
     }
 
     /// The banner / File-menu action after a declined grant: re-run whatever the window
-    /// was about to do, which routes back through the grant flow.
+    /// was about to do, as it was asked for (a Verify Only stays one), which routes back
+    /// through the grant flow.
     private func grantFolderAccess() {
         guard !session.isBusy, session.anchorURL != nil else { return }
         if isArchiveSession {
             startExtraction()
         } else {
-            session.requestVerify(using: model.par2Engine, autoRepair: model.settings.autoRepair)
+            session.requestDeclinedVerify(
+                using: model.par2Engine, autoRepair: model.settings.autoRepair)
         }
     }
 
@@ -758,6 +907,19 @@ public struct SetWindow: View {
         case .extractArchive: return "Extract Archive"
         case .verifyRepair, .none: return "ModernPAR"
         }
+    }
+}
+
+/// When a window's place in the one-by-one queue (and its open claim) may be given up after
+/// a run ended. Not while it runs or waits for a folder grant, and not while the post-process
+/// decision for a green verify is still being made: that decision can show the destination
+/// panel modally, and a check scheduled by the run's end runs during a modal session. Settled
+/// early, the next window would start its run before this one's extraction.
+enum QueueSettlement {
+    static func mayRelease(
+        isBusy: Bool, awaitingFolderGrant: Bool, postProcessReady: Int, postProcessDecided: Int
+    ) -> Bool {
+        !isBusy && !awaitingFolderGrant && postProcessDecided >= postProcessReady
     }
 }
 
@@ -772,15 +934,22 @@ struct OpenFilesClaimant: View {
     @State private var token: OpenFilesRouter.Token?
     let model: AppModel
     let route: SessionRoute?
+    /// The window's identity in `OpeningSets` (`WindowOpenPlace.owner`).
+    let owner: UUID
     /// Whether the window can take an opened URL into itself right now (evaluated per
     /// delivery, so a claim made by the previous delivery is seen).
     let canClaim: () -> Bool
     /// Routes a claimed URL the same way the window's own opens do (PAR vs archive).
     let openFirst: (URL) -> Void
 
+    /// The window this claimant is in, for bringing it forward.
+    @State private var window = WindowReference()
+
     var body: some View {
-        Color.clear
+        WindowReader(reference: window)
             .onAppear {
+                let window = window
+                model.openingSets.register(owner: owner) { window.bringForward() }
                 // Read the window actions here, while the view is installed, rather than from
                 // the stored closure later, outside any view update.
                 let windowActions = WindowActions(open: openWindow, dismiss: dismiss)
@@ -794,6 +963,7 @@ struct OpenFilesClaimant: View {
             .onDisappear {
                 if let token { OpenFilesBroker.unregister(token) }
                 token = nil
+                model.openingSets.unregister(owner: owner)
             }
     }
 
@@ -830,10 +1000,18 @@ struct OpenFilesClaimant: View {
         _ plan: FolderOpenPlan, _ turn: FolderOpenSequencer.Turn, _ actions: WindowActions
     ) -> Bool {
         openPlainly(plan.plainOpens, actions)
+        // Sets a window already holds open nothing: that window comes forward, and the
+        // question counts only what opens. Every window opened claims its set.
+        var plan = plan
+        let sorted = model.openingSets.sort(plan.sets.map(\.anchor))
+        model.openingSets.bringForward(sorted.heldBy)
+        let admitted = Set(sorted.admitted.map(\.standardizedFileURL.path))
+        plan.sets.removeAll { !admitted.contains($0.anchor.standardizedFileURL.path) }
         var openedSets = false
         if !plan.sets.isEmpty, !plan.needsConfirmation || confirm(plan) {
             for found in plan.sets {
                 if let route = model.makeRoute(openingSet: found.anchor, inFolder: found.folder) {
+                    model.openingSets.claim(found.anchor, owner: route.id)
                     actions.open(value: route)
                 }
             }
@@ -845,14 +1023,21 @@ struct OpenFilesClaimant: View {
         return openedSets
     }
 
-    /// Opens each item as it always has: the first into this window when it is pristine.
+    /// Opens each item as it always has, the first into this window when it is pristine —
+    /// but each set once: several files of one set open one window, and a set a window is
+    /// already opening or working on is left out (`OpeningSets`).
     private func openPlainly(_ urls: [URL], _ actions: WindowActions) {
-        var remaining = urls[...]
+        let sorted = model.openingSets.sort(urls)
+        // An item left out because a window already has its set brings that window forward.
+        model.openingSets.bringForward(sorted.heldBy)
+        var remaining = sorted.admitted[...]
         if canClaim(), let first = remaining.popFirst() {
             openFirst(first)
         }
         for url in remaining {
-            actions.open(value: model.makeRoute(opening: url))
+            let route = model.makeRoute(opening: url)
+            model.openingSets.claim(url, owner: route.id)
+            actions.open(value: route)
         }
     }
 
@@ -866,7 +1051,7 @@ struct OpenFilesClaimant: View {
         alert.addButton(withTitle: "Don’t Open")
         // The open came from Finder or the Dock, so the app may be behind them: bring it
         // forward for the question, or it waits unseen.
-        NSApp.activate()
+        AppActivation.activate()
         return alert.runModal() == .alertFirstButtonReturn
     }
 
@@ -881,6 +1066,108 @@ struct OpenFilesClaimant: View {
         }
         actions.open(value: model.makeCreateRoute(staging: urls))
         if canClaim() { actions.dismiss() }
+    }
+}
+
+/// The drop's question and its refusal, as alerts.
+@MainActor
+enum DropQuestions {
+    /// The one question for a drop that would open many windows.
+    static func confirm(_ opening: DropOpening) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = opening.question.title
+        alert.informativeText = opening.question.message
+        let count = opening.windowCount
+        alert.addButton(withTitle: "Open \(count.formatted()) \(count == 1 ? "Window" : "Windows")")
+        alert.addButton(withTitle: "Don’t Open")
+        // The window may be behind another app's: bring the app forward, or the question
+        // waits unseen while the app is blocked.
+        AppActivation.activate()
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Why a drop opened nothing.
+    static func refuse(_ refusal: DropPlan.Refusal) {
+        let alert = NSAlert()
+        alert.messageText = "Too Many Items"
+        alert.informativeText = refusal.message
+        AppActivation.activate()
+        alert.runModal()
+    }
+}
+
+/// Bookmarks for the items of one drop, made the moment it arrived, with their scopes started
+/// until the drop has been opened (`end`): a dropped item's access is not certain to last
+/// through a folder scan and a question.
+@MainActor
+final class DropGrants {
+    private var bookmarks: [String: Data] = [:]
+    private var started: [URL] = []
+
+    init(_ urls: [URL]) {
+        for url in urls {
+            guard let data = try? ScopedAccess.bookmark(for: url) else { continue }
+            bookmarks[Self.key(url)] = data
+            if let resolved = try? ScopedAccess.resolve(data), resolved.didStart {
+                started.append(resolved.url)
+            }
+        }
+    }
+
+    func bookmark(for url: URL) -> Data? { bookmarks[Self.key(url)] }
+
+    /// Stops the scopes started for the drop (windows hold their own from here on).
+    func end() {
+        for url in started { url.stopAccessingSecurityScopedResource() }
+        started = []
+    }
+
+    private static func key(_ url: URL) -> String { url.standardizedFileURL.path }
+}
+
+/// Brings the app forward. Tests replace it, so a test run never takes focus from the
+/// developer's other apps.
+@MainActor
+enum AppActivation {
+    static var activate: () -> Void = { NSApp.activate() }
+}
+
+/// The window a view is in, once it is in one.
+@MainActor
+final class WindowReference {
+    weak var window: NSWindow?
+
+    /// Brings the window forward, as the selected tab when it is in a tab group.
+    func bringForward() {
+        guard let window else { return }
+        if let group = window.tabGroup, group.selectedWindow !== window {
+            group.selectedWindow = window
+        }
+        window.makeKeyAndOrderFront(nil)
+        AppActivation.activate()
+    }
+}
+
+/// An invisible view that records the window it is placed in.
+private struct WindowReader: NSViewRepresentable {
+    let reference: WindowReference
+
+    func makeNSView(context: Context) -> ReaderView {
+        let view = ReaderView()
+        view.reference = reference
+        return view
+    }
+
+    func updateNSView(_ view: ReaderView, context: Context) {
+        view.reference = reference
+    }
+
+    final class ReaderView: NSView {
+        var reference: WindowReference?
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            if let window { reference?.window = window }
+        }
     }
 }
 

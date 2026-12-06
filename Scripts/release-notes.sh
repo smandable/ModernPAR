@@ -55,7 +55,8 @@ def inline(text):
     text = re.sub(r"`([^`]+)`", lambda m: "<code>%s</code>" % m.group(1), text)
     text = re.sub(
         r"\[([^\]]+)\]\((https?://[^)\s]+)\)",
-        lambda m: '<a href="%s">%s</a>' % (html.escape(m.group(2), quote=True), m.group(1)),
+        # The text is already escaped; only the quote still needs it inside the attribute.
+        lambda m: '<a href="%s">%s</a>' % (m.group(2).replace('"', "&quot;"), m.group(1)),
         text,
     )
     return text

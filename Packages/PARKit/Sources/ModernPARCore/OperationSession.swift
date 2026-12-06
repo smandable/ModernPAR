@@ -50,7 +50,7 @@ public final class OperationSession {
     /// What to run once the folder grant resolves — verify (the Phase 3 flow) or extract
     /// (Phase 4; extraction writes its output into the granted folder).
     private enum PendingGrantAction {
-        case verify(autoRepair: Bool)
+        case verify(autoRepair: Bool, verifyOnly: Bool)
         case extract(
             extractor: any ArchiveExtractor,
             options: ExtractOptions,
@@ -59,6 +59,10 @@ public final class OperationSession {
             preservingHistory: Bool)
     }
     private var pendingGrantAction: PendingGrantAction?
+    /// The verify a declined folder grant set aside, kept so the banner's Grant Folder Access…
+    /// runs that same verify once access is given: a Verify Only must not come back as a
+    /// Verify that repairs and post-processes. Cleared when anything else runs or opens.
+    private var declinedVerify: (autoRepair: Bool, verifyOnly: Bool)?
     /// What the user opened (file or folder) and the `.par2`/`.par` it anchored to — kept so
     /// Verify can hand the engine a route with fresh security-scoped bookmarks.
     public private(set) var openedURL: URL?
@@ -82,6 +86,9 @@ public final class OperationSession {
     /// The terminal error of the last run, if it failed — the UI reacts to extraction's
     /// `.badPassword` / `.passwordNeeded` by re-prompting and re-running.
     public private(set) var lastError: EngineError?
+    /// Why the last extraction failed, in the extractor's own words ("This 7z archive is
+    /// encrypted…"), for the status area. Nil after any other run, and while one runs.
+    public private(set) var failureReason: String?
     /// Bumped each time a VERIFY/REPAIR run ends in a green state — the post-processing
     /// trigger (ROADMAP Phase 5). Extraction runs never bump it, so a chained extraction's
     /// own green end state cannot re-fire the chain.
@@ -126,6 +133,10 @@ public final class OperationSession {
     /// verify/repair, and the UI's archive affordances key off extraction.
     private enum RunKind { case verifyRepair, extract, create }
     private var runKind: RunKind = .verifyRepair
+    /// The running verify is Operation ▸ Verify Only: the deliberate check with no side
+    /// effects, so a green end does not arm the post-process chain (which extracts and can
+    /// move volumes to the Trash).
+    private var runIsVerifyOnly = false
 
     /// What the file list holds: an archive's entries once the window opened or chained into
     /// an archive (the extractors list entries with their own status meanings), the files a
@@ -208,17 +219,35 @@ public final class OperationSession {
         }
         return a.count - i < b.count - j
     }
-    private var task: Task<Void, Never>?
+    /// The running operation's task. Readable inside the module so a test can wait for a
+    /// cancelled run's work to wind down instead of sleeping.
+    private(set) var task: Task<Void, Never>?
     /// The running extraction's point of no return, shared with its extractor.
     private var extractGate: ExtractCommitGate?
     /// This run already said its Cancel came too late.
     private var reportedLateCancel = false
+    /// The running create's Cancel (`CreateCancel`), while it runs.
+    private var createCancel: CreateCancel?
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
-    public init() {}
+    /// Moves one file to the Trash. Injected so the test suite can sweep into a scratch
+    /// folder instead of the user's real Trash; the app always uses `moveToTrash`.
+    public typealias TrashItem = @MainActor (URL) throws -> Void
+    private let trashItem: TrashItem
 
-    public func start(_ route: SessionRoute, engine: any PAR2Engine) {
+    public init(trashItem: @escaping TrashItem = OperationSession.moveToTrash) {
+        self.trashItem = trashItem
+    }
+
+    /// The real Trash: what `AutoDeletePnn` uses in the app.
+    public nonisolated static func moveToTrash(_ url: URL) throws {
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+    }
+
+    public func start(_ route: SessionRoute, engine: any PAR2Engine, verifyOnly: Bool = false) {
         stopRun()
         reset(keepingDocument: true)
+        runIsVerifyOnly = verifyOnly && route.mode == .verifyRepair
         // Only a verify/repair run may arm the post-process chain — a future create run
         // (Phase 6) ending green over a roster that names the source archive must NOT
         // auto-extract the set the user just protected.
@@ -236,16 +265,19 @@ public final class OperationSession {
 
     /// Runs the engine against whatever `open(_:)` loaded, minting fresh security-scoped
     /// bookmarks for the route. `autoRepair: false` is the awaiting-consent path (restored
-    /// windows; explicit "Verify" runs) — the engine then stops at the verdict.
-    public func startVerify(using engine: any PAR2Engine, autoRepair: Bool = true) {
+    /// windows; explicit "Verify" runs) — the engine then stops at the verdict. `verifyOnly`
+    /// is Operation ▸ Verify Only: it repairs nothing and does not post-process either.
+    public func startVerify(
+        using engine: any PAR2Engine, autoRepair: Bool = true, verifyOnly: Bool = false
+    ) {
         guard let anchorURL else { return }
         // Last line of defence for the empty-file checksum defect: every repair in the app
         // funnels through here, so a flagged set can only ever be read. The UI hides Repair
         // as well, but a stale toolbar, a menu shortcut, or a restored route must not slip
         // past — this set's "damage" is an artifact of its own checksums.
-        let refusedRepair = autoRepair ? emptyFileDefect : nil
+        let refusedRepair = autoRepair && !verifyOnly ? emptyFileDefect : nil
         var route = SessionRoute(
-            mode: .verifyRepair, autoRepair: autoRepair && refusedRepair == nil)
+            mode: .verifyRepair, autoRepair: autoRepair && !verifyOnly && refusedRepair == nil)
         // Retry remembers this session's already-OK PAR1 files and skips re-hashing them —
         // collected BEFORE start() resets the rows. (ROADMAP Phase 8 exit criterion)
         if parSet?.kind == .par1 {
@@ -253,7 +285,7 @@ public final class OperationSession {
             if !sticky.isEmpty { route.assumeVerifiedNames = sticky }
         }
         mintBookmarks(into: &route, anchor: anchorURL)
-        start(route, engine: engine)
+        start(route, engine: engine, verifyOnly: verifyOnly)
         // After start(), which clears the log: the refusal has to survive into the run the
         // user is watching, not be wiped by the run it downgraded.
         if let refusedRepair {
@@ -310,8 +342,16 @@ public final class OperationSession {
 
     /// The user's Cancel. An extraction already past its point of no return (moving its output
     /// into place, see `ExtractCommitGate`) is not stopped: it finishes as it would have, and the
-    /// log says the Cancel came too late.
+    /// log says the Cancel came too late. A create that is writing is asked to stop and its run
+    /// read to the end: the creator removes a set it had not finished, and keeps (and reports
+    /// as created) one it had.
     public func cancel() {
+        if isBusy, runKind == .create, docStatus == .creating, let createCancel,
+            createCancel.isHeeded
+        {
+            createCancel.press()
+            return
+        }
         if isBusy, let extractGate, !extractGate.cancel() {
             if !reportedLateCancel {
                 reportedLateCancel = true
@@ -321,6 +361,18 @@ public final class OperationSession {
             return
         }
         stopRun()
+    }
+
+    /// Whether a create's Cancel was passed to its creator and the run has not ended yet: it
+    /// ends cancelled or created, and a window that closed meanwhile has not seen which.
+    public var isFinishingAfterCancel: Bool {
+        isBusy && runKind == .create && createCancel?.isPressed == true
+    }
+
+    /// Returns once no run is going.
+    public func untilIdle() async {
+        guard isBusy else { return }
+        await withCheckedContinuation { idleWaiters.append($0) }
     }
 
     /// Ends the current run now, if there is one: the user's Cancel that won, or a new run (or
@@ -409,6 +461,10 @@ public final class OperationSession {
         anchorURL = request.parFile
         anchorIsArchive = false
         setBusy(true)
+        let cancel = CreateCancel()
+        createCancel = cancel
+        var request = request
+        request.cancel = cancel
         // The engine emits .extractionPlaced(parFile) on success, which sets placedURL for
         // "Show in Finder" — the same machinery extraction uses.
         let stream = creator.create(request)
@@ -421,14 +477,25 @@ public final class OperationSession {
 
     /// The grant-aware verify entry point — menus, toolbar, and the open-chain all route
     /// through here so the one-time folder-grant flow can never be bypassed. (ROADMAP Phase 3)
-    public func requestVerify(using engine: any PAR2Engine, autoRepair: Bool) {
+    public func requestVerify(
+        using engine: any PAR2Engine, autoRepair: Bool, verifyOnly: Bool = false
+    ) {
         guard anchorURL != nil, !isBusy else { return }
         if needsFolderGrant {
-            pendingGrantAction = .verify(autoRepair: autoRepair)
+            pendingGrantAction = .verify(autoRepair: autoRepair, verifyOnly: verifyOnly)
             awaitingFolderGrant = true
         } else {
-            startVerify(using: engine, autoRepair: autoRepair)
+            startVerify(using: engine, autoRepair: autoRepair, verifyOnly: verifyOnly)
         }
+    }
+
+    /// Grant Folder Access… after a declined grant: asks again for the verify the decline set
+    /// aside, as it was asked for, or a verify with `autoRepair` when none was set aside.
+    public func requestDeclinedVerify(using engine: any PAR2Engine, autoRepair: Bool) {
+        let declined = declinedVerify
+        requestVerify(
+            using: engine, autoRepair: declined?.autoRepair ?? autoRepair,
+            verifyOnly: declined?.verifyOnly ?? false)
     }
 
     /// Makes `url` this window's archive WITHOUT starting anything: the UI can then check
@@ -580,7 +647,7 @@ public final class OperationSession {
         for url in ParSetMembers.files(of: parSet) {
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
             do {
-                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                try trashItem(url)
                 trashed += 1
             } catch {
                 failed += 1
@@ -609,6 +676,11 @@ public final class OperationSession {
     private func setBusy(_ busy: Bool) {
         isBusy = busy
         OperationRegistry.shared.setBusy(busy, session: self)
+        if !busy {
+            let waiters = idleWaiters
+            idleWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
     }
 
     // MARK: - Opening a set (native parse, then optional auto-verify)
@@ -690,7 +762,7 @@ public final class OperationSession {
             if let engine, runnable {
                 if self.needsFolderGrant {
                     // The UI presents the one-time "grant this folder" powerbox panel.
-                    self.pendingGrantAction = .verify(autoRepair: autoRepair)
+                    self.pendingGrantAction = .verify(autoRepair: autoRepair, verifyOnly: false)
                     self.awaitingFolderGrant = true
                 } else {
                     self.startVerify(using: engine, autoRepair: autoRepair)
@@ -713,8 +785,8 @@ public final class OperationSession {
             startExtractFromAnchor(
                 using: extractor, options: options, password: password, conflicts: conflicts,
                 preservingHistory: history)
-        case .verify(let autoRepair):
-            startVerify(using: engine, autoRepair: autoRepair)
+        case .verify(let autoRepair, let verifyOnly):
+            startVerify(using: engine, autoRepair: autoRepair, verifyOnly: verifyOnly)
         case nil:
             startVerify(using: engine, autoRepair: true)
         }
@@ -738,6 +810,9 @@ public final class OperationSession {
         awaitingFolderGrant = false
         let wasExtract =
             if case .extract = pendingGrantAction { true } else { anchorIsArchive }
+        if case .verify(let autoRepair, let verifyOnly) = pendingGrantAction {
+            declinedVerify = (autoRepair, verifyOnly)
+        }
         pendingGrantAction = nil
         docStatus = .folderAccessNeeded
         log.append(
@@ -878,6 +953,11 @@ public final class OperationSession {
                         "\(missing) file(s) in the recovery set have no surviving description — totals are a lower bound."
                     )
                 }
+                for stopped in set.scanStoppedEarly {
+                    outcome.logLines.append(
+                        "Stopped reading \"\(stopped.lastPathComponent)\" early: it holds more damaged packet headers than a damaged file would, so packets after that point were not used."
+                    )
+                }
                 if let defect = parSet.emptyFileDefect {
                     // Nothing may run against this set: verifying it would call intact files
                     // damaged and repairing would overwrite them. (`Par2EmptyFileDefect`)
@@ -887,16 +967,17 @@ public final class OperationSession {
                     return outcome
                 }
             } else {
-                let archive = try Par1Parser.parse(fileURL: anchor)
+                // A damaged index falls back to an intact file of the set for its file list,
+                // as the engine does, so the window shows the files and verifies them.
+                let resolved = try Par1Roster.resolve(anchor: anchor)
+                let archive = resolved.archive
                 let parSet = ParSet(par1: archive, file: anchor)
                 outcome.parSet = parSet
                 outcome.rows = parSet.files
                 outcome.logLines.append(
                     "Loaded PAR1 archive (\(archive.files.count) file(s), volume \(archive.volumeNumber))."
                 )
-                if !archive.controlHashVerified {
-                    outcome.logLines.append("Warning: control hash does not match — file damaged?")
-                }
+                outcome.logLines.append(contentsOf: resolved.notes)
             }
             outcome.docStatus = .waitingToStart
         } catch {
@@ -991,6 +1072,56 @@ public final class OperationSession {
         return Scope(url: url, didStart: url.startAccessingSecurityScopedResource())
     }
 
+    /// What a failed start tells the user. The extractors' launch failures are internal
+    /// wording ("session has no archive bookmark"), so an extraction gets a sentence of its
+    /// own; any other run keeps its engine's reason ("output already exists").
+    nonisolated static func launchFailureSentence(_ reason: String, extracting: Bool) -> String {
+        guard extracting else { return "Could not start the operation: \(reason)" }
+        switch reason {
+        case "session has no archive bookmark":
+            return
+                "ModernPAR could not reach the archive. Open it again; if it is on a disk that was disconnected, connect the disk first."
+        case "destination must be chosen before extraction starts":
+            return "No folder was chosen for the extracted files. Click Extract and choose one."
+        default:
+            return "The extraction could not start. Show par Output for the details."
+        }
+    }
+
+    /// A run that ended in failure reads as failed, whatever status it had reached: an
+    /// extractor can fail in its list pass, before it announces `.extracting`, and the status
+    /// line, the failure notice and the spoken announcement all go by a failure status. A
+    /// failure status the engine already published is the more specific verdict and stands.
+    private func settleFailure(verifyFallback: DocStatus) {
+        guard !docStatus.isFailureEndState else { return }
+        switch runKind {
+        case .verifyRepair: docStatus = verifyFallback
+        case .extract: docStatus = .extractionFailed
+        case .create: docStatus = .createFailed
+        }
+    }
+
+    /// For an extraction that failed after placing some or all of its files: what became of
+    /// each row. Nil when nothing was placed, or no row was extracted.
+    private func partialDelivery() -> ExtractTally? {
+        guard runKind == .extract, placedURL != nil else { return nil }
+        var extracted = 0
+        var failed = 0
+        var skipped = 0
+        var notReached = 0
+        for row in rows {
+            switch row.status {
+            case .ok: extracted += 1
+            case .notInSet: skipped += 1
+            case .unrecoverableCorrupt, .unrecoverableMissing: failed += 1
+            default: notReached += 1
+            }
+        }
+        guard extracted > 0 else { return nil }
+        return ExtractTally(
+            extracted: extracted, failed: failed, skipped: skipped, notReached: notReached)
+    }
+
     private func recordRunEnd(wasCancelled: Bool, triggersPostProcess: Bool, willRetry: Bool) {
         runEndSequence += 1
         let kind: RunEnd.Kind
@@ -1019,8 +1150,11 @@ public final class OperationSession {
         }
         placedURL = nil
         lastError = nil
+        failureReason = nil
+        declinedVerify = nil
         extractGate = nil
         reportedLateCancel = false
+        createCancel = nil
         if !keepingDocument {
             parSet = nil
             checksumFormat = nil
@@ -1101,52 +1235,71 @@ public final class OperationSession {
                 docStatus = status
             case .extractionPlaced(let url):
                 placedURL = url
+            case .emptyFileDefectFound(let defect):
+                if parSet?.kind == .par2 { parSet = parSet?.with(emptyFileDefect: defect) }
             case .finished(let result):
                 progress = 1
                 if case .failure(let error) = result {
                     lastError = error
+                    // Why it failed, in a sentence, when there is one.
+                    var failureLine: String?
                     switch error {
                     case .cancelled:
                         // Either cancel() already restored terminal state (task cancellation),
                         // or the ENGINE reported a user-cancel (e.g. Cancel at the destination-
                         // conflict dialog) — then the running status must be cleared here or
-                        // the window shows "Extracting files…" forever.
+                        // the window shows "Extracting files…" forever. Likewise a run that
+                        // was cancelled before it claimed a status.
                         if docStatus == .checking || docStatus == .repairing
                             || docStatus == .extracting || docStatus == .creating
+                            || docStatus == .waitingToStart
                         {
                             docStatus = .cancelled
                         }
                     case .notImplemented:
                         docStatus = .internalError
+                        failureLine = "Operation failed: not implemented yet."
                         log.append("Operation failed: not implemented yet.")
                     case .launchFailed(let reason):
-                        // The create engine already published .createFailed, and the checksum
-                        // engine .notChecksumFile, as the authoritative terminal status; don't
-                        // override either with the PAR parse-failure status.
-                        if docStatus != .createFailed, docStatus != .notChecksumFile {
-                            docStatus = .notValid
-                        }
+                        // A verdict the engine already published (the create engine's
+                        // .createFailed, the checksum engine's .notChecksumFile) stands.
+                        settleFailure(verifyFallback: .notValid)
+                        // The log keeps the engine's words; the status area gets a sentence
+                        // the user can act on.
+                        failureLine = Self.launchFailureSentence(
+                            reason, extracting: runKind == .extract)
                         log.append("Could not start the operation: \(reason)")
                     case .engine(let code, let message):
-                        if docStatus == .checking || docStatus == .repairing {
-                            docStatus = .internalError
-                        } else if docStatus == .extracting {
-                            docStatus = .extractionFailed
-                        } else if docStatus == .creating || docStatus == .createFailed {
-                            docStatus = .createFailed
+                        settleFailure(verifyFallback: .internalError)
+                        // The extractors log their reason themselves, just before finishing:
+                        // the window shows it once.
+                        if log.last != message {
+                            log.append("Engine failed (code \(code)): \(message)")
                         }
-                        log.append("Engine failed (code \(code)): \(message)")
+                        failureLine = message
                     case .passwordNeeded:
                         docStatus = .extractionFailed
+                        failureLine =
+                            "This archive is password-protected — enter the password to extract it."
                         log.append(
                             "This archive is password-protected — enter the password to extract it."
                         )
                     case .badPassword:
                         docStatus = .extractionFailed
+                        failureLine = "The password is wrong (or the encrypted data is damaged)."
                         log.append("The password is wrong (or the encrypted data is damaged).")
                     case .volumeMissing(let name):
                         docStatus = .extractionFailed
+                        failureLine = "A required volume is missing: \(name)"
                         log.append("A required volume is missing: \(name)")
+                    }
+                    // Every failure that has a reason shows it after the status line. Only an
+                    // extraction's reasons are sentences meant for the user.
+                    if runKind == .extract { failureReason = failureLine }
+                    // Some files were placed before the archive failed: say the result is
+                    // partial, not a bare failure.
+                    if docStatus == .extractionFailed, let tally = partialDelivery() {
+                        docStatus = .extractedPartly(tally)
                     }
                 }
                 // Terminal state must be atomic from an observer's perspective: the UI's
@@ -1166,7 +1319,11 @@ public final class OperationSession {
                     case .extract:
                         lastExtractionFullyDelivered = summary.payloadFullyDelivered
                     case .create:
-                        break
+                        if createCancel?.isPressed == true {
+                            log.append(
+                                "Too late to cancel: the PAR set was already written, so it was kept."
+                            )
+                        }
                     }
                 }
                 // AutoDeletePnn before the post-process chain fires: a restore's par files are
@@ -1181,7 +1338,9 @@ public final class OperationSession {
                 // A green verify/repair end is the post-processing trigger (ROADMAP Phase 5).
                 // Extraction runs never bump it — a chained extraction must not re-chain.
                 var triggersPostProcess = false
-                if case .success = result, runKind == .verifyRepair, docStatus.isGreenEndState {
+                if case .success = result, runKind == .verifyRepair, !runIsVerifyOnly,
+                    docStatus.isGreenEndState
+                {
                     triggersPostProcess = true
                 }
                 var wasCancelled = false

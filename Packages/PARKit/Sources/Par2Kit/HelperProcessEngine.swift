@@ -88,6 +88,11 @@ public final class HelperProcessEngine: PAR2Engine, Sendable {
             continuation.yield(.finished(.failure(.launchFailed(rejection))))
             return
         }
+        if EngineRunSupport.stopsForDefect(
+            repairing: repairs, roster: roster, continuation: continuation)
+        {
+            return
+        }
         continuation.yield(.docStatusChanged(.checking))
         EngineRunSupport.noteThreadLimit(
             threads, run: repairs ? .verifyAndRepair : .verify, continuation: continuation)

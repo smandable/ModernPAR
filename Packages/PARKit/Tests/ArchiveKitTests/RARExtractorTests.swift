@@ -10,6 +10,8 @@ import Testing
 /// from the rarfile corpus (see Fixtures/rar/README.md); the password everywhere is "password".
 struct RARExtractorTests {
 
+    private let trash = ScratchTrash()
+
     static let fixtureDir = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
         .appendingPathComponent("Fixtures/rar")
@@ -56,7 +58,7 @@ struct RARExtractorTests {
         } else {
             folder = try stage(staged ?? [archive])
         }
-        let extractor = RARExtractor()
+        let extractor = RARExtractor(trash: trash.trash)
         let events = await collect(
             extractor.extract(
                 try route(anchor: folder.appendingPathComponent(archive), folder: folder),
@@ -459,6 +461,7 @@ struct RARExtractorTests {
         #expect(samePath(placed(second), folder.appendingPathComponent("rar5-crc")))
         #expect(
             contents(of: folder.appendingPathComponent("rar5-crc")) == ["stest1.txt", "stest2.txt"])
+        #expect(trash.trashedNames == ["rar5-crc"], "the replaced output goes to the Trash")
     }
 
     @Test func cancelConflictPolicyLeavesTheExistingOutputUntouched() async throws {
@@ -477,34 +480,30 @@ struct RARExtractorTests {
 
     // MARK: - Cancellation (cooperative, no leftovers)
 
-    @Test func cancellationWhileWaitingForAPasswordUnwindsCleanly() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func cancellationWhileWaitingForAPasswordUnwindsCleanly() async throws {
         let folder = try stage(["rar5-psw.rar"])
         defer { try? FileManager.default.removeItem(at: folder) }
-        let extractor = RARExtractor()
-        let stream = extractor.extract(
+        let password = PromptedPasswordProvider()
+        let stream = RARExtractor(trash: trash.trash).extract(
             try route(anchor: folder.appendingPathComponent("rar5-psw.rar"), folder: folder),
             options: ExtractOptions(),
-            password: HangingPasswordProvider(),
+            password: password,
             conflicts: AutoConflictResolver(.cancel))
 
         let consumer = Task {
-            var count = 0
-            for await _ in stream { count += 1 }
-            return count
+            for await _ in stream {}
         }
-        // Give the engine time to reach the password prompt, then cancel the consumer —
-        // exactly what Cmd-. does. The token poll must unwind the blocked engine thread.
-        try await Task.sleep(for: .milliseconds(400))
+        // Once the engine is waiting at the password prompt, cancel the consumer — exactly
+        // what Cmd-. does. The token poll must unwind the blocked engine thread.
+        await password.untilAsked()
         consumer.cancel()
         _ = await consumer.value
 
-        // The engine queue run must complete and clean its staging folder.
-        for _ in 0..<50 {
-            if !contents(of: folder).contains(where: { $0.hasPrefix(".ModernPAR-extract-") }) {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(100))
-        }
+        // RAR runs take turns on one queue: once a later run has finished, the cancelled one
+        // has ended and cleaned up after itself.
+        let (_, other) = try await runExtract(archive: "rar5-crc.rar")
+        try? FileManager.default.removeItem(at: other)
         expectNoStagingLeftovers(in: folder)
         #expect(
             !FileManager.default.fileExists(atPath: folder.appendingPathComponent("rar5-psw").path))
@@ -533,11 +532,20 @@ final class CountingPasswordProvider: PasswordProvider, @unchecked Sendable {
     }
 }
 
-/// Never answers — models a password sheet the user leaves open, for cancellation tests.
-struct HangingPasswordProvider: PasswordProvider {
+/// Never answers — a password sheet the user leaves open — and lets a test wait until it was
+/// asked, so the test acts while the engine is surely at its password prompt.
+final class PromptedPasswordProvider: PasswordProvider, @unchecked Sendable {
+    private let asked = AsyncStream<Void>.makeStream()
+
     func password(forVolume name: String) async -> String? {
+        asked.continuation.yield()
         try? await Task.sleep(for: .seconds(60))
         return nil
+    }
+
+    func untilAsked() async {
+        var iterator = asked.stream.makeAsyncIterator()
+        _ = await iterator.next()
     }
 }
 

@@ -262,6 +262,16 @@ struct ChecksumEngineTests {
         #expect(run.statuses["alias.bin"] == .ok)
     }
 
+    /// A folder whose name starts with a combining mark is inside the checked folder.
+    @Test func aFolderStartingWithACombiningMarkIsInsideTheFolder() throws {
+        let scratch = try Scratch()
+        defer { scratch.cleanUp() }
+        let data = Data("inside".utf8)
+        try scratch.write("\u{301}d/data.bin", data)
+        let run = try check("\u{301}d/data.bin \(Self.crc(data))\n", format: .sfv, in: scratch)
+        #expect(run.statuses["\u{301}d/data.bin"] == .ok)
+    }
+
     // MARK: - Duplicates
 
     @Test func aFileListedWithTwoChecksumsMatchesOnlyOne() throws {

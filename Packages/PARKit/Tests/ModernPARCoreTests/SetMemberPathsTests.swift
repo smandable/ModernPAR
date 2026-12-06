@@ -23,7 +23,10 @@ struct SetMemberPathsTests {
         #expect(SetMemberPaths.containmentProblem(names: names, root: tree.root) == nil)
     }
 
-    @Test(arguments: ["", "..", ".", "sub/..", "a//b", "a/", "x/./y"])
+    @Test(arguments: [
+        "", "..", ".", "sub/..", "a//b", "a/", "x/./y", "../\u{301}b", "sub/../../\u{301}b",
+        "a//\u{301}b", "x/./\u{301}y", "/\u{301}b",
+    ])
     func dotAndEmptyComponentsAreRefused(name: String) throws {
         let tree = try makeTree()
         defer { try? FileManager.default.removeItem(at: tree.base) }

@@ -1219,6 +1219,18 @@ void Archive::ProcessExtra50(RawRead *Raw,size_t ExtraSize,const BaseBlock *bb)
               hd->DirTarget=(Flags & FHEXTRA_REDIR_DIR)!=0;
               Raw->GetB(&UtfName[0],NameSize);
               UtfToWide(&UtfName[0],hd->RedirName);
+
+              // LOCAL PATCH (ModernPAR, see ../VENDORED.txt #8): surface the
+              // stored target bytes. The decoder above can stop early or put a
+              // NUL inside RedirName (an overlong C0 80), and the DLL surface
+              // copies RedirName only up to its first NUL, so the caller could
+              // not otherwise tell that UnRAR reads more of the target than it
+              // hands over. The hook is defined in ../../UnrarShim.cpp.
+              {
+                extern void ModernPARCaptureRawRedirectName(const char *Bytes,
+                                                            size_t Size);
+                ModernPARCaptureRawRedirectName(UtfName.data(),UtfName.size());
+              }
 #ifdef _WIN_ALL
               UnixSlashToDos(hd->RedirName,hd->RedirName);
 #endif

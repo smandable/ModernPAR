@@ -123,15 +123,30 @@ public struct PostProcessRules: Sendable, Equatable, Codable {
     /// last component of a member in a subfolder, so `*.rar` finds `CD1/movie.rar`), and the
     /// matched row comes back so the caller can hand over the file on disk (`nameOnDisk`) —
     /// the one the engine verified, which a crafted Unicode name can differ from.
+    ///
+    /// An Open action hands that file to Finder or an app, which go by the file's own name, so
+    /// an Open rule must match the on-disk name as well as the listed one: a row listed as
+    /// `notes.txt` whose file is `notes.pdf` is not opened by a `*.txt` rule. An extractor
+    /// reads the file as its own format whatever it is called, so for it the listed name is
+    /// enough.
     public func firstMatch(inRows rows: [FileEntry]) -> (rule: PostProcessRule, file: FileEntry)? {
         for rule in allRules {
-            if let file = rows.first(where: {
-                rule.matches(String($0.name.split(separator: "/").last ?? ""))
-            }) {
+            if let file = rows.first(where: { Self.rule(rule, matches: $0) }) {
                 return (rule, file)
             }
         }
         return nil
+    }
+
+    private static func rule(_ rule: PostProcessRule, matches file: FileEntry) -> Bool {
+        func fileName(_ path: String) -> String { PathText.lastPart(path) }
+        guard rule.matches(fileName(file.name)) else { return false }
+        switch rule.action {
+        case .builtInUnrar, .builtInUnzip, .builtIn7z:
+            return true
+        case .openInFinder, .openWithApp:
+            return file.diskName == nil || rule.matches(fileName(file.nameOnDisk))
+        }
     }
 
     /// The path (inside the set's folder) of the file a post-process action may be handed for
@@ -143,10 +158,12 @@ public struct PostProcessRules: Sendable, Equatable, Codable {
     /// `SetMemberLocation`, which refuses a symbolic link out of the folder.
     public static func payloadName(for file: FileEntry) -> String? {
         let name = file.nameOnDisk
-        let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+        let parts = PathText.parts(name, omittingEmpty: false)
         guard !name.isEmpty, !parts.isEmpty,
-            !parts.contains(where: { $0.isEmpty || $0.hasPrefix(".") || $0 == "%2E%2E" }),
-            !name.hasPrefix("%2F")
+            !parts.contains(where: {
+                $0.isEmpty || PathText.hasPrefix($0, ".") || $0 == "%2E%2E"
+            }),
+            !PathText.hasPrefix(name, "%2F")
         else { return nil }
         return name
     }

@@ -274,6 +274,14 @@ struct CreateSubfolderTests {
         #expect(model.lastRejection?.contains("one common folder") == true)
     }
 
+    /// A folder whose name starts with a combining mark is still a folder of its own.
+    @Test func theCommonFolderSplitsAtEverySlash() {
+        #expect(CreateModel.commonFolder(of: ["/v/w/d/\u{301}a", "/v/w/d/\u{301}b"]) == "/v/w/d")
+        #expect(
+            CreateModel.validRoot(for: ["/v/\u{301}a/x", "/v/\u{301}b/y"], volume: { _ in nil })
+                == nil)
+    }
+
     @Test func backgroundAddsLandInTheOrderAsked() async throws {
         // A PAR1 window takes files from one folder: whichever add lands first wins. The first
         // add is a big folder (a slow walk), the second a single file elsewhere (a fast one).

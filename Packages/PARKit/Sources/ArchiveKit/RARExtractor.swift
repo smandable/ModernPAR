@@ -17,7 +17,21 @@ import ModernPARCore
 ///     Staging means a cancelled or failed run never leaves half-written output mixed into the
 ///     user's folder, and "keep both" is a simple rename.
 public final class RARExtractor: ArchiveExtractor, Sendable {
-    public init() {}
+    private let trash: ExtractTrash
+    private let nameRules: @Sendable (URL) -> DiskNameRules
+
+    /// `trash` moves replaced output and disposed volumes to the Trash (tests pass their own).
+    public init(trash: ExtractTrash = .system) {
+        self.trash = trash
+        self.nameRules = DiskNameRules.of
+    }
+
+    /// `nameRules` reads how the destination folder's disk compares names (tests fix them, so
+    /// the result does not depend on the disk they run on).
+    init(trash: ExtractTrash = .system, nameRules: @escaping @Sendable (URL) -> DiskNameRules) {
+        self.trash = trash
+        self.nameRules = nameRules
+    }
 
     /// All RAR runs serialize here — see the type comment.
     private static let queue = DispatchQueue(
@@ -29,7 +43,9 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         password: any PasswordProvider,
         conflicts: any ConflictResolver
     ) -> AsyncStream<EngineEvent> {
-        AsyncStream { continuation in
+        let trash = trash
+        let nameRules = nameRules
+        return AsyncStream { continuation in
             let token = ExtractCancelToken(gate: options.commitGate)
             continuation.onTermination = { _ in token.cancel() }
             Self.queue.async {
@@ -39,7 +55,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 defer { EngineDrainRegistry.shared.leave() }
                 Self.execute(
                     route: archive, options: options, password: password,
-                    conflicts: conflicts,
+                    conflicts: conflicts, trash: trash, nameRules: nameRules,
                     token: token, continuation: continuation)
                 continuation.finish()
             }
@@ -53,6 +69,8 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         options: ExtractOptions,
         password: any PasswordProvider,
         conflicts: any ConflictResolver,
+        trash: ExtractTrash,
+        nameRules: (URL) -> DiskNameRules,
         token: ExtractCancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) {
@@ -153,6 +171,47 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
             return
         }
 
+        // Where each entry lands in staging: names the Mac's disk treats as one (letter case,
+        // Unicode form, a folder where a file is) must not land on each other, because the
+        // engine replaces whatever is in the way. Every entry is written to its planned place
+        // (decoded legacy names included); one with no place is withheld, never left to the
+        // engine.
+        // UnRAR's library hands over at most `nameLimit` characters of a name, so a name that
+        // long may be cut short: its real place is unknown, and it is withheld. (Decoded legacy
+        // names come from the header's own bytes and are whole.)
+        let cutNames = Set(
+            entries.indices.filter {
+                decodePlan.relativePaths[$0] == nil
+                    && entries[$0].name.unicodeScalars.count >= Self.nameLimit
+            })
+        // Names that differ only in letter case are twins unless the destination's disk tells
+        // them apart.
+        let outputPlan = RAROutputPlan.plan(
+            entries.enumerated().map { index, entry in
+                RAROutputPlan.Entry(
+                    path: cutNames.contains(index)
+                        ? nil
+                        : decodePlan.relativePaths[index]
+                            ?? RAROutputPlan.enginePath(for: entry.name),
+                    isDirectory: entry.isDirectory,
+                    link: RAROutputPlan.Link(
+                        kind: entry.redirectKind, target: entry.redirectTarget,
+                        targetCut: entry.redirectTargetCut))
+            }, rules: nameRules(destFolder))
+        var withheld = outputPlan.withheld
+        var placeless: Set<Int> = []
+        for (index, entry) in entries.enumerated()
+        where outputPlan.paths[index] == nil && withheld[index] == nil {
+            // A folder entry with no place of its own is the destination itself.
+            if cutNames.contains(index) {
+                withheld[index] = "its name is too long to be read whole"
+            } else if entry.isDirectory && entry.redirectKind == 0 {
+                placeless.insert(index)
+            } else {
+                withheld[index] = "its name leads to no place inside the destination"
+            }
+        }
+
         // Rows and outcome bookkeeping key on the archive-order entry index (the shim's
         // entry_index): legacy mangled names collide or come out empty, so names cannot
         // identify entries. Rows display the decoded name where one applies.
@@ -162,7 +221,9 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         // Hostile headers can declare absurd sizes; the sum is only a progress denominator,
         // so saturate instead of trapping the whole app.
         var totalBytes: UInt64 = 0
-        for (index, entry) in entries.enumerated() where !entry.isDirectory {
+        // A link is one item whatever its directory flag says, so it has a row.
+        for (index, entry) in entries.enumerated()
+        where !entry.isDirectory || entry.redirectKind != 0 {
             let row = FileEntry(
                 name: decodePlan.relativePaths[index] ?? entry.name,
                 sizeBytes: entry.unpackedSize)
@@ -202,10 +263,12 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
             continuation: continuation, idsByName: [:], legacyEncryptedNames: [],
             totalBytes: totalBytes, broker: broker, token: token,
             rowsByIndex: rowsByIndex, legacyEncryptedIndices: legacyEncryptedIndices,
-            // Decoded redirects become absolute now that the staging folder exists.
-            overridePathsByIndex: decodePlan.relativePaths.mapValues {
+            // Planned places become absolute now that the staging folder exists.
+            overridePathsByIndex: outputPlan.paths.mapValues {
                 staging.appendingPathComponent($0).path
-            })
+            },
+            notesByIndex: outputPlan.notes,
+            withheldReasons: withheld, placelessFolders: placeless)
         let result = extractArchive(
             at: firstVolume, into: staging, keepBroken: keepBroken, bridge: bridge)
         bridge.endOpenEntries(
@@ -218,7 +281,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
             || result == UNRARSHIM_MISSING_PASSWORD || result == UNRARSHIM_VOLUME_MISSING
         let isPerFileFailure =
             result == UNRARSHIM_BAD_DATA || result == UNRARSHIM_BAD_PASSWORD
-            || result == UNRARSHIM_LARGE_DICT
+            || result == UNRARSHIM_LARGE_DICT || result == UNRARSHIM_CREATE_ERROR
         let completedLoop = result == UNRARSHIM_SUCCESS || isPerFileFailure
         let terminalError: EngineError? =
             (result == UNRARSHIM_SUCCESS && !token.isCancelled)
@@ -232,11 +295,29 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         // this run's leftovers would collide with the retry (plus "placed" looks like success).
         let placementAllowed = !aborted && completedLoop && terminalError != .badPassword
 
+        if placementAllowed,
+            let problem = checkStaging(
+                staging, entries: entries, plan: outputPlan, bridge: bridge)
+        {
+            continuation.yield(.logLine(problem))
+            bridge.withdrawUndelivered()
+            yieldExtractFailure(
+                .engine(
+                    code: Int32(UNRARSHIM_WRITE_ERROR.rawValue),
+                    message:
+                        "The extracted items were not where they were planned, so nothing was placed."
+                ), continuation: continuation)
+            return
+        }
+
         if placementAllowed {
             switch ExtractPlacement.place(
                 staging: staging, destFolder: destFolder, fallbackName: archiveBase,
+                archiveVolumes: [firstVolume]
+                    + bridge.visitedVolumes.map { URL(fileURLWithPath: $0) },
                 isReservedTarget: { RARVolumes.belongsToSet($0, firstVolume: firstVolume) },
                 conflicts: ConflictBroker(resolver: conflicts, token: token),
+                trash: trash,
                 commit: { token.commit() },
                 continuation: continuation)
             {
@@ -263,7 +344,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                         disposeSegments(
                             options.segmentDisposal, firstVolume: firstVolume,
                             visitedVolumes: bridge.visitedVolumes, placedOutput: url,
-                            continuation: continuation)
+                            trash: trash, continuation: continuation)
                     } else if options.segmentDisposal != .leave {
                         continuation.yield(
                             .logLine(
@@ -298,7 +379,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                         disposeSegments(
                             options.segmentDisposal, firstVolume: firstVolume,
                             visitedVolumes: bridge.visitedVolumes, placedOutput: nil,
-                            continuation: continuation)
+                            trash: trash, continuation: continuation)
                     } else if options.segmentDisposal != .leave {
                         continuation.yield(
                             .logLine(
@@ -344,6 +425,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         firstVolume: URL,
         visitedVolumes: [String],
         placedOutput: URL?,
+        trash: ExtractTrash,
         continuation: AsyncStream<EngineEvent>.Continuation
     ) {
         guard disposal != .leave else { return }
@@ -370,7 +452,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 case .leave:
                     return
                 case .moveToTrash:
-                    try manager.trashItem(at: url, resultingItemURL: nil)
+                    try trash(url)
                 case .deletePermanently:
                     try manager.removeItem(at: url)
                 }
@@ -422,7 +504,10 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                     isDirectory: entry.is_directory != 0,
                     isEncrypted: entry.is_encrypted != 0,
                     unpVersion: Int(entry.unp_version),
-                    rawNameBytes: rawNameBytes))
+                    rawNameBytes: rawNameBytes,
+                    redirectKind: entry.redirect_type,
+                    redirectTarget: entry.redirect_target_utf8.map { String(cString: $0) },
+                    redirectTargetCut: entry.redirect_target_cut != 0))
         }
         callbacks.volume_missing = { context, name in
             guard let context, let name else { return }
@@ -448,7 +533,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         }
     }
 
-    private static func extractArchive(
+    static func extractArchive(
         at url: URL, into staging: URL, keepBroken: Bool, bridge: ExtractBridge
     ) -> UnrarShimResult {
         let context = Unmanaged.passUnretained(bridge).toOpaque()
@@ -465,10 +550,11 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 .fileDone(String(cString: name), code: code, index: Int(index))
         }
         callbacks.destination_override = { context, index, _, buf, size in
-            guard let context else { return 0 }
-            let bridge = Unmanaged<ExtractBridge>.fromOpaque(context).takeUnretainedValue()
-            return RARExtractor.fill(
-                buffer: buf, size: size, with: bridge.overridePath(forEntry: Int(index)))
+            guard let context else { return -1 }
+            return RARExtractor.destination(
+                forEntry: Int(index),
+                bridge: Unmanaged<ExtractBridge>.fromOpaque(context).takeUnretainedValue(),
+                buffer: buf, size: size)
         }
         callbacks.bytes_extracted = { context, bytes in
             guard let context else { return }
@@ -503,8 +589,87 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         }
     }
 
+    /// Checks the staging folder before anything is placed, looking at each item itself and
+    /// never through a link: every delivered entry must be at its planned place, of its own
+    /// kind, with only real folders on the way. Then every written symlink's text must lead,
+    /// through the planned layout, to a delivered entry the archive names that way (or a
+    /// folder it names with that one spelling); one that does not is removed and reads as
+    /// skipped. Returns what was wrong when the layout is not as planned (nothing may then be
+    /// placed), nil when it is.
+    static func checkStaging(
+        _ staging: URL, entries: [RAREntry], plan: RAROutputPlan.Plan, bridge: ExtractBridge
+    ) -> String? {
+        // A folder unpacked with no permissions could not be looked into otherwise. (This
+        // never follows a link.)
+        ExtractPlacement.settleModes(staging)
+        let delivered = bridge.deliveredEntries
+        let root = staging.path
+        var symlinks: [Int] = []
+        for index in delivered.sorted() {
+            let entry = entries[index]
+            let link = RAROutputPlan.Link(kind: entry.redirectKind, target: entry.redirectTarget)
+            guard let path = plan.paths[index] else {
+                return "\"\(entry.name)\" was written although it had no planned place."
+            }
+            let expected: mode_t
+            if let link {
+                expected = link.isSymlink ? S_IFLNK : S_IFREG
+                if link.isSymlink { symlinks.append(index) }
+            } else {
+                expected = entry.isDirectory ? S_IFDIR : S_IFREG
+            }
+            guard StagingCheck.mode(of: path, under: root) == expected else {
+                return "\"\(entry.name)\" is not where it was planned, or not what it should be."
+            }
+        }
+        for index in symlinks {
+            guard let path = plan.paths[index] else { continue }
+            let full = root + "/" + path
+            let reach =
+                (try? FileManager.default.destinationOfSymbolicLink(atPath: full))
+                .map { plan.symlinkReach(index, writtenTarget: $0) } ?? .nothing
+            let reaches: Bool
+            switch reach {
+            case .entry(let target): reaches = delivered.contains(target)
+            case .folder(let folder):
+                reaches = StagingCheck.mode(of: folder, under: root) == S_IFDIR
+            default: reaches = false
+            }
+            guard !reaches else { continue }
+            guard unlink(full) == 0 else {
+                return "A link that may not stay, \"\(entries[index].name)\", could not be removed."
+            }
+            switch reach {
+            case .entry, .folder:
+                bridge.revoke(index, reason: "a link whose target was not extracted")
+            default:
+                bridge.revoke(index, reason: RAROutputPlan.reason(reach))
+            }
+        }
+        return nil
+    }
+
+    /// The characters of an entry name UnRAR's library hands over (`RARHeaderDataEx.FileNameW`
+    /// holds 1,024 with its terminator); a name this long may have been cut short.
+    static let nameLimit = 1023
+
+    /// Answers the shim's `destination_override` for one entry: 1 with its planned place in
+    /// `buffer`, or -1 to withhold it — when it has no place, or the place does not fit. Never
+    /// 0, which would leave the entry to the engine's own path.
+    static func destination(
+        forEntry index: Int, bridge: ExtractBridge, buffer: UnsafeMutablePointer<CChar>?,
+        size: Int
+    ) -> Int32 {
+        guard let path = bridge.overridePath(forEntry: index) else { return -1 }
+        guard fill(buffer: buffer, size: size, with: path) == 1 else {
+            bridge.withhold(index, reason: "its path is too long to be written")
+            return -1
+        }
+        return 1
+    }
+
     /// Copies a UTF-8 string (password / destination override) into the engine's callback
-    /// buffer; 0 declines the request (which keeps the engine default for overrides).
+    /// buffer; 0 when it does not fit (a declined password).
     private static func fill(
         buffer: UnsafeMutablePointer<CChar>?, size: Int, with value: String?
     ) -> Int32 {
@@ -538,7 +703,10 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
             return .badPassword
         case UNRARSHIM_VOLUME_MISSING:
             return .volumeMissing(missingVolume ?? "(unknown volume)")
-        case UNRARSHIM_BAD_DATA where passwordWasConsulted && wrongPasswordLikely:
+        case UNRARSHIM_BAD_DATA where passwordWasConsulted && wrongPasswordLikely,
+            // The first failure may be a file the disk refused, with the wrong-password
+            // signature in the data failures after it.
+            UNRARSHIM_CREATE_ERROR where passwordWasConsulted && wrongPasswordLikely:
             // RAR3 cannot distinguish a wrong password from corrupt data (no password check
             // value — decryption garbage just fails the CRC). When a password was asked for
             // and every failure was an encrypted entry, treat it as a wrong password so the
@@ -562,7 +730,8 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         case UNRARSHIM_OPEN_ERROR:
             return "The archive (or one of its volumes) could not be opened."
         case UNRARSHIM_CREATE_ERROR:
-            return "An output file could not be created in the destination."
+            return
+                "A file could not be created in the destination (its name may be too long or not allowed on this disk)."
         case UNRARSHIM_CLOSE_ERROR:
             return "A file could not be closed."
         case UNRARSHIM_READ_ERROR:

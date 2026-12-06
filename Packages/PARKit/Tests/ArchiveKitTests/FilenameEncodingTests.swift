@@ -222,6 +222,21 @@ struct FilenameEncodingTests {
         #expect(plan.relativePaths[2] == "ДИР 2/Пока.txt")
     }
 
+    /// A child whose name starts with a combining mark (windows-1258 0xEC is U+0301) still
+    /// follows its renamed folder.
+    @Test func planRenamedDirectoryCarriesAChildStartingWithACombiningMark() async {
+        let dir: [UInt8] = [0xC3]  // "Ă"
+        let plan = await makePlan(
+            entries: [
+                entry("\u{102}"),
+                entry("", raw: dir, isDirectory: true),
+                entry("", raw: dir + Array("\\".utf8) + [0xEC, 0x78]),
+            ],
+            preference: .fixed(ianaName: "windows-1258"))
+        #expect(plan.relativePaths[1] == "\u{102} 2")
+        #expect(plan.relativePaths[2] == "\u{102} 2/\u{301}x")
+    }
+
     @Test func planLossyFileAndDirectoryTwinsNeverShareAPath() async {
         // Under the lossy fallback a file and a directory decode identically — directories
         // plan first, the file is numbered away, and no path is shared.

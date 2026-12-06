@@ -28,6 +28,10 @@ public struct Par2RecoverySet: Sendable {
     public let sourceFiles: [URL]
     /// Candidate packets dropped because their MD5 did not validate (corruption tolerance).
     public let corruptPacketCount: Int
+    /// `.par2` files whose scan stopped early (`Par2Parser.failedHashBudget`): more of their
+    /// packet headers failed than a damaged file would give, and any packets after that point
+    /// were not used. The engine stops reading them at the same point.
+    public var scanStoppedEarly: [URL] = []
 
     // MARK: Derived display facts (03 §4; ROADMAP Phase 1)
 

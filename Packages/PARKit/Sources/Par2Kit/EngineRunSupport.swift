@@ -54,6 +54,30 @@ enum EngineRunSupport {
         /// Set when the set is malformed in a way the in-process engine cannot survive; the
         /// caller must fail the run instead of starting the engine (see `rejectionReason`).
         var rejection: String? = nil
+        /// The set as read for this run carries the empty-file checksum defect: it may be
+        /// verified, never repaired (see `stopsForDefect(repairing:roster:continuation:)`).
+        var emptyFileDefect: Par2EmptyFileDefect? = nil
+    }
+
+    /// Whether this run ends before the engine starts: a repair is never run against a set
+    /// with the empty-file checksum defect, whatever the route asked for. The session checks
+    /// the set it read when the window opened; this is the set the engine is about to read,
+    /// and every caller goes through it. A repair route then ends as a set found defective
+    /// at open does (`.unreliableChecksums`); a verify still runs, and only reports the defect.
+    static func stopsForDefect(
+        repairing requested: Bool, roster: Roster,
+        continuation: AsyncStream<EngineEvent>.Continuation
+    ) -> Bool {
+        guard let defect = roster.emptyFileDefect else { return false }
+        continuation.yield(.emptyFileDefectFound(defect))
+        guard requested else { return false }
+        continuation.yield(.logLine(defect.explanation))
+        continuation.yield(.logLine(defect.detail))
+        continuation.yield(
+            .logLine("Repair was not started: it would overwrite files that are intact."))
+        continuation.yield(.docStatusChanged(.unreliableChecksums))
+        continuation.yield(.finished(.success(OperationSummary())))
+        return true
     }
 
     /// Why the engine must not be handed this set, if it must not be.
@@ -114,7 +138,7 @@ enum EngineRunSupport {
             duplicateBlockCounts: duplicateBlockCounts(for: set),
             nonRecoveryIDs: Set(set.nonRecoveryFileIDs.map(\.uuid))
                 .subtracting(set.recoveryFileIDs.map(\.uuid)),
-            targetNames: names)
+            targetNames: names, emptyFileDefect: set.emptyFileDefect)
     }
 
     /// Why the set's own path can't be handed to the engine, if it can't. The engine prints

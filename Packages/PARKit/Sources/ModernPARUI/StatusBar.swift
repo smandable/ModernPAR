@@ -18,6 +18,9 @@ public struct StatusBar: View {
     /// Changes whenever the window's pipeline ends (the session's `runEnded`) — including a
     /// declined folder grant, which can end where the last one did without a busy run.
     let outcomeSequence: Int
+    /// Why the run failed, in the engine's words, shown after the status once the run is
+    /// over (the session's `failureReason`).
+    let detail: String?
     let onCancel: () -> Void
     @State private var announcer = OutcomeAnnouncer()
     @State private var presence = Presence()
@@ -29,6 +32,7 @@ public struct StatusBar: View {
         retryingPassword: Bool = false,
         declinedPrompt: Bool = false,
         outcomeSequence: Int = 0,
+        detail: String? = nil,
         onCancel: @escaping () -> Void
     ) {
         self.docStatus = docStatus
@@ -37,6 +41,7 @@ public struct StatusBar: View {
         self.retryingPassword = retryingPassword
         self.declinedPrompt = declinedPrompt
         self.outcomeSequence = outcomeSequence
+        self.detail = detail
         self.onCancel = onCancel
     }
 
@@ -49,12 +54,13 @@ public struct StatusBar: View {
                     .foregroundStyle(.green)
                     .accessibilityHidden(true)
             }
-            Text(label)
+            Text(statusLine)
                 .font(.callout)
                 .foregroundStyle(docStatus.isGreenEndState ? Color.green : Color.primary)
-                .lineLimit(1)
+                .lineLimit(2)
+                .help(statusLine)
                 .accessibilityLabel("Status")
-                .accessibilityValue(docStatus.spokenLabel)
+                .accessibilityValue(spoken(docStatus.spokenLabel))
             Spacer()
             if isBusy {
                 ProgressView(value: progress)
@@ -65,7 +71,8 @@ public struct StatusBar: View {
             }
         }
         .padding(.horizontal, 12)
-        .frame(height: 28)
+        .padding(.vertical, 4)
+        .frame(minHeight: 28)
         .background(.bar)
         // One announcement per outcome — a finished run (verify, repair, extract, create, or
         // a cancel), and the states a window reaches without running (a declined folder
@@ -85,7 +92,7 @@ public struct StatusBar: View {
                 docStatus, isBusy: isBusy, retryingPassword: retryingPassword,
                 declinedPrompt: declinedPrompt)
             {
-                AccessibilityNotification.Announcement(text).post()
+                AccessibilityNotification.Announcement(spoken(text)).post()
             }
         }
     }
@@ -99,13 +106,22 @@ public struct StatusBar: View {
         // Posted a turn later, and only if the window is still open: closing a busy window
         // cancels its run, and that cancel is not news.
         let presence = presence
+        let announcement = spoken(text)
         Task { @MainActor in
             guard presence.isShown else { return }
-            AccessibilityNotification.Announcement(text).post()
+            AccessibilityNotification.Announcement(announcement).post()
         }
     }
 
     private var label: String { docStatus.label }
+
+    /// The reason a run failed, once it is over.
+    private var shownDetail: String? { isBusy ? nil : detail }
+
+    /// The status, followed by why the run failed when the engine said.
+    private var statusLine: String { DocStatus.line(label, detail: shownDetail) }
+
+    private func spoken(_ text: String) -> String { DocStatus.line(text, detail: shownDetail) }
 }
 
 /// Whether the status bar is still on screen, read by announcements posted a turn later.
@@ -188,6 +204,12 @@ extension DocStatus {
 /// The user-facing status line per document state — shared by the status bar and the
 /// unattended-mode failure notifications. (doc-01 §5.1)
 extension DocStatus {
+    /// A status line followed by the reason a run failed, when there is one.
+    static func line(_ text: String, detail: String?) -> String {
+        guard let detail, !detail.isEmpty else { return text }
+        return text + " " + detail
+    }
+
     var label: String {
         switch self {
         case .waitingToStart: return "Waiting to start"
@@ -218,6 +240,7 @@ extension DocStatus {
         case .extracting: return "Extracting files…"
         case .extractedSuccessfully: return "Extraction finished successfully."
         case .extractionFailed: return "Extraction failed."
+        case .extractedPartly(let tally): return tally.statusLine
         case .creating: return "Creating recovery data…"
         case .createdSuccessfully: return "Recovery set created successfully."
         case .createFailed: return "Could not create the recovery set."

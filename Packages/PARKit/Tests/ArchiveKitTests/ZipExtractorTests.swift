@@ -271,26 +271,26 @@ struct ZipExtractorTests {
         #expect(placed(second)?.lastPathComponent == "plain 2")
     }
 
-    @Test func cancellationWhileWaitingForThePasswordUnwindsCleanly() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func cancellationWhileWaitingForThePasswordUnwindsCleanly() async throws {
         let folder = try stage(["zipcrypto.zip"])
         defer { try? FileManager.default.removeItem(at: folder) }
+        let password = PromptedPasswordProvider()
         let stream = ZipExtractor().extract(
             try route(anchor: folder.appendingPathComponent("zipcrypto.zip"), folder: folder),
             options: ExtractOptions(),
-            password: HangingPasswordProvider(),
+            password: password,
             conflicts: AutoConflictResolver(.cancel))
         let consumer = Task {
             for await _ in stream {}
         }
-        try await Task.sleep(for: .milliseconds(400))
+        await password.untilAsked()
         consumer.cancel()
         _ = await consumer.value
-        for _ in 0..<50 {
-            if !contents(of: folder).contains(where: { $0.hasPrefix(".ModernPAR-extract-") }) {
-                break
-            }
-            try await Task.sleep(for: .milliseconds(100))
-        }
+        // Zip runs take turns on one queue: once a later run has finished, the cancelled one
+        // has ended and cleaned up after itself.
+        let (_, other) = try await runExtract(archive: "plain.zip")
+        try? FileManager.default.removeItem(at: other)
         expectNoStagingLeftovers(in: folder)
         #expect(
             !FileManager.default.fileExists(atPath: folder.appendingPathComponent("zipcrypto").path)
@@ -305,6 +305,10 @@ struct ZipExtractorTests {
         #expect(ZipExtractor.safeRelativePath("/tmp/x.txt") == "tmp/x.txt")  // re-rooted
         #expect(ZipExtractor.safeRelativePath("a\\b\\c.txt") == "a/b/c.txt")  // Windows zips
         #expect(ZipExtractor.safeRelativePath("../escape.txt") == nil)
+        #expect(ZipExtractor.safeRelativePath("../\u{301}x") == nil)
+        #expect(ZipExtractor.safeRelativePath("a\\..\\..\\\u{301}x") == nil)
+        #expect(ZipExtractor.safeRelativePath("a\\\u{301}b") == "a/\u{301}b")
+        #expect(ZipExtractor.safeRelativePath(".ModernPAR-extract-\u{301}x/a") == nil)
         #expect(ZipExtractor.safeRelativePath("a/../../escape.txt") == nil)
         #expect(ZipExtractor.safeRelativePath("..") == nil)
         #expect(ZipExtractor.safeRelativePath("") == nil)

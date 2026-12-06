@@ -86,6 +86,41 @@ All notable changes to ModernPAR are documented here. The format follows
   file through a symbolic link), or when its recovery files disagree about which files
   belong to it. The window says why. Members that are hard links of each other are fine: a
   repair restores each name as a file of its own.
+- A PAR2 verify or repair now reaches every file through the set's own folder and never
+  through a link that leads out of it, even if the folder changes while the run is going.
+  Sets whose files are linked inside their folder, by any spelling, work as before. A
+  repair that cannot go ahead safely (a name the disk cannot hold, or a file in the way
+  that cannot be read) stops before any damaged file is moved aside, and says why.
+- PAR1 repair now rebuilds every damaged file, reads it back and checks it before it renames
+  or moves anything, so a repair that fails or is cancelled leaves the folder as it was. If
+  a rebuilt file can't be put in place, the damaged original goes back or the rebuilt copy
+  is kept beside it; a complete rebuilt copy is never deleted, and the next repair uses it.
+  A repair never replaces a file that appears at a name while it works.
+- When a PAR1 index file is damaged, ModernPAR takes the file names from the set's intact
+  parity volumes, provided they agree, and says so. Otherwise it checks the files but
+  renames and rebuilds nothing, and says why.
+- Extracting with "Overwrite" never deletes anything: the item being replaced goes to the
+  Trash, and if the Trash refuses it both are kept. A folder that holds the archive itself
+  is never replaced; the output is saved under another name. If the new output then can't
+  be moved in, the old item is put back.
+- Every RAR entry is now written to a place of its own. Entries whose names differ only in
+  letter case or Unicode form are saved side by side as "name 2", as zip entries are, and an
+  entry with no safe place is held back and the archive kept. A RAR link (symbolic link,
+  hard link or file copy) is made only when it points at exactly one entry of the same
+  archive, and nothing is written beneath a link's name.
+- Extracted files never keep set-user-ID, set-group-ID or sticky bits, and named pipes and
+  device entries in an archive are skipped.
+- An extraction that fails after delivering some files now reads "Partly extracted", with
+  how many files were extracted, failed, skipped or not reached, and a failed run shows its
+  reason beside the status.
+- Operation ▸ Verify Only is a check with no side effects: it never goes on to
+  post-processing, and it stays Verify Only after a folder-access prompt.
+- A set opens in one window. Opening a set that a window already shows, from Finder, the
+  Dock, a drop or Services, brings that window forward instead of opening a second one.
+- Dropping several items on a window opens each set once: the first in that window when it
+  is free, the others in windows of their own, with one question before many windows open.
+- Cancel during a create that has already written the whole set keeps the set and says it
+  was created, as a late Cancel during an extraction keeps its output.
 
 ### Fixed
 - The Help window no longer opens every time you double-click a .par2/.rar in Finder or drop
@@ -125,6 +160,59 @@ All notable changes to ModernPAR are documented here. The format follows
 - A file named `x.001` that isn't a regular file (such as a named pipe) can no longer hang
   a folder scan.
 - Adding thousands of files to a New PAR 2 Set window no longer freezes the app.
+- Extracting with "Overwrite" could move the folder that holds the archive to the Trash.
+- A RAR entry could replace another entry, or a file outside the output folder, through
+  names with "." parts, backslashes, links or look-alike spellings.
+- A RAR file the disk refuses is no longer written under another name, and no longer hides a
+  wrong password; entries with names too long to pass on whole are held back instead of
+  being written under a cut name. On a network share or another non-Mac disk, names with
+  characters Windows does not allow are saved with "_" in their place.
+- "Extracted 9 of 4 files": folder entries of a RAR archive were counted as files.
+- Folders stored without any access permissions no longer leave the output locked or the
+  working folder undeletable.
+- A failed extraction no longer says all files were extracted, and a run that fails before
+  it starts no longer stays at "Waiting to start".
+- A crafted or damaged PAR1 file that lists more than 255 files, or one file twice, is
+  refused with a plain reason; before, it could stop the app or move an intact file aside.
+- PAR1 sets near the format's 255-file limit create and repair without running out of open
+  files, and a repair tries other parity volumes when the first ones chosen cannot solve
+  the damage.
+- A PAR1 file reached through a symbolic link is checked instead of reported missing, and
+  one file that cannot be read no longer stops the whole verify.
+- A PAR1 create fails, keeping nothing, if a file changes while the set is being made.
+- PAR1 repair accepts every name the disk itself accepts, including long names in Chinese,
+  Japanese or Korean on exFAT, Mac OS Extended and network disks.
+- An out-of-range "Files per Pnn volume" value no longer crashes the New PAR 1 Set window.
+- Unfinished hidden files left by a PAR1 repair that was stopped by a crash or a forced quit
+  are removed the next time that set is repaired.
+- A `.par2` file built to be slow to read no longer stalls opening a set, the log says when
+  ModernPAR stops reading a badly damaged recovery file, and Cancel stops the read.
+- Opening a damaged `.par2` file whose folder holds another set no longer shows the other
+  set's files.
+- A set with the checksum problem from ModernPAR 1.0.1 and earlier is never repaired,
+  however the run is started; it shows the same warning as when it is opened.
+- A PAR2 repair that stops partway no longer leaves empty files in place of the set's
+  files.
+- PAR2 sets that name files with very long names, or names in an older text encoding,
+  verify again: such a file shows as missing, and its data is still found if it was renamed.
+- Closing a New PAR Set window just as the set finishes no longer deletes the finished set,
+  and closing one mid-create stops the create.
+- A post-processing "Open" rule could act on a different file of the same displayed name.
+- A `/` or `\` followed by a combining accent is now read as a folder break everywhere, as
+  the disk reads it: in RAR, zip and 7z names and link targets, PAR1 and PAR2 file names,
+  SFV and MD5 entries and post-processing names. Such a name can no longer climb out of the
+  output or the set's folder, replace another entry or lead through a link.
+- A RAR link whose stored target hides an end-of-text byte is held back instead of linking
+  to, copying or changing another file, and a RAR symlink that climbs to the top of the
+  output and back into its own folder is held back as well.
+- A file in a folder whose name starts with a combining accent is now found by SFV/MD5
+  checks and by Show in Finder.
+- On exFAT and FAT disks, a PAR2 repair that fails partway removes the files it started.
+- A PAR2 repair no longer loses a damaged file when the set itself has a file with the name
+  the damaged one would be moved aside to (such as "name.1"), and never replaces a file when
+  it moves a found copy into place.
+- A PAR2 repair that could not make a missing file, because a file sits where its folder
+  should be or the folder cannot be opened, now stops before moving anything and says why.
 
 ## [1.1.0] — 2026-09-15
 

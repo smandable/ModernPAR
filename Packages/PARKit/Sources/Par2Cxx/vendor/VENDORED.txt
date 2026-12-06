@@ -203,6 +203,121 @@ applied to 1.5.0 without conflicts.
    set could pass the checks and still repair through a symbolic link out of the folder or
    onto another member. Regression tests: EngineTargetVetTests (one per route, all through
    the real engine).
+19. src/diskfile.{h,cpp} ContainUnder + ResolveContained + Open/Create/Delete/Rename (POSIX) and
+   src/par2repairer.{h,cpp} VetTargetFiles/Contain — the run opens the set's folder (basepath)
+   once, with open(O_SEARCH), before the vet hook sees the names, and every target the run
+   opens, creates, moves aside, moves into place or deletes is reached from that descriptor
+   one component at a time (fstatat AT_SYMLINK_NOFOLLOW, then openat O_SEARCH|O_NOFOLLOW). A
+   symbolic link on the way is read and its destination walked in its place from the current
+   folder, at most 32 links per name. A destination that is absolute, or that climbs above the
+   set's folder with "..", is followed only back into the folder: its leading parts are opened
+   by path (read-only, O_SEARCH; the kernel follows links outside the folder), and the first
+   that is the set's folder or a folder below it — decided by device and inode against the
+   root descriptor, climbing ".." from the folder reached, never by spelling — is where the
+   walk goes on; a destination that is itself a link outside the folder is followed the same
+   way. So a link that leaves and comes back (`../set/data/a.bin`), or is spelled with another
+   case or Unicode form, or goes through another alias of the folder or of a folder in it,
+   works as the app's realpath check expects, and anything that leads out refuses the file
+   with a message naming the reason and errno; when a folder on the way could not be opened
+   (a sandbox denial, a folder without search permission, no descriptors left) the reason is
+   that, not that the link leads out. A link to a file that does not exist is refused
+   too (a repair could not create the file at its name). The walk holds at most 8 folder
+   descriptors per path besides the root and reopens released levels by name (O_NOFOLLOW)
+   from the nearest held one, so a deep tree on several file threads cannot run the process
+   out of descriptors. The ".." climb that enters by identity holds two at a time: each level
+   it passes is named as it is in its parent (its F_GETPATH leaf, checked there by device and
+   inode) and closed, to be reopened by name like the rest; only the folder the walk goes on
+   from stays open, and a level that cannot be named that way (renamed meanwhile, or a mount
+   point) stays open too, the one case past 8. A refusal is never "missing": ContainedTargets, run right after
+   PlainTargetNames (20), resolves every target once before anything is opened for writing,
+   moved or created and refuses the run with the file's name and the reason; a refusal that
+   only appears later (the folder changed during the run) fails VerifySourceFiles instead of
+   reporting the member missing. An answer a plain path lookup would also give (ENOENT,
+   EACCES, EPERM, ENOTDIR, and ENAMETOOLONG/EILSEQ/EINVAL for a name the volume cannot hold:
+   over 255 characters anywhere, or not text exFAT takes) is not a refusal and prints nothing,
+   as upstream: the member reads missing and its data can still be found under another name.
+   Before a repair moves anything, UsableTargetNames checks that every recoverable target not
+   already there under its own name can be made (DiskFile::CheckCreatable): a lookup answering
+   one of those three, or, for a name that is not UTF-8 (which APFS looks up as absent and
+   refuses only when it is made), an O_EXCL create that fails with one, refuses the repair
+   (eFileIOError, "…cannot be made in the set's folder: this volume cannot hold its name (…).
+   Nothing was changed."); the probe file is removed at once, only if it is still the one
+   made. A folder on the way that cannot be used refuses it too: a file where a folder should
+   be ("something that is not a folder is in the way of a folder it goes in") or a folder that
+   cannot be opened, such as one without search permission ("a folder on the way could not be
+   opened (…)"); only a missing folder passes, for the repair to make. An entry already there
+   under the name of a target the run counts missing (a file it cannot read, a folder) refuses
+   the repair the same way ("…a file is already there under its
+   name that cannot be read (…)"), since making the file would never replace it. Upstream
+   moved the damaged files aside first and then failed the rename or create ("File exists"),
+   leaving them only as "name.1". A member whose open fails with any other answer (EIO,
+   EMFILE, ENFILE) fails the run at VerifySourceFiles with the file's name and the reason,
+   before anything moves; upstream (c71a4f9) read every failed open as missing, and in a
+   repair that ended at the create as above. Not covered: a missing folder whose own name APFS would
+   refuse when made (it fails at create, as upstream). A link at the
+   file's own name is followed the same way for reads; Create
+   (O_CREAT|O_EXCL|O_NOFOLLOW, missing folders made with mkdirat), Rename and Delete act on
+   the entry itself, as before. Moving a damaged file aside probes "name.N" without following
+   links, skips every name that is a target of the set (RenameTargetFiles reserves the whole
+   roster, compared in ASCII lower case: upstream could move a.bin aside to a.bin.1 when a.bin.1
+   was a missing member, and then move a.bin.1's found copy onto it with a plain rename,
+   replacing the damaged original), and uses renameatx_np(RENAME_EXCL), so it never replaces an
+   entry. Moving a found copy into place (Rename(name)) never replaces either: the same
+   exclusive rename, and an entry already at the name fails it ("… cannot be renamed to …:
+   File exists"). On a volume that cannot rename exclusively — exFAT, FAT, SMB answer ENOTSUP —
+   both fall back to renameat after a no-follow probe of the new name, as upstream's
+   stat-then-rename did. The exclusive rename is called through the modernpar_exclusive_rename
+   pointer, which only the test helper, Par2HelperCLI, repoints: with
+   MODERNPAR_TEST_NO_EXCLUSIVE_RENAME it answers ENOTSUP, so a test runs the fallback on any
+   volume, and with MODERNPAR_TEST_RACE_RENAME the first rename finds a file just written at
+   its new name; a file opened this
+   way takes its size from fstat. An extra file whose path is inside the folder
+   (VerifyExtraFiles) is opened the same way, so one swapped for a link out of the folder is
+   refused rather than read. Files outside this (the .par2 files, extra files named outside
+   the folder, and a found copy's own source path when it lies outside the folder) use
+   upstream's path calls.
+   Why: the app's checks look at the folder before the run, and the engine used plain paths
+   afterwards, so a folder swapped for a link between the two — or a member that is a link
+   out of the folder — let a repair write, rename or delete outside it. Links that stay inside
+   the folder verify and repair exactly as before. Not covered: CreateSourceFileList's size
+   probe for the progress total (a stat by path, nothing is read). Par2Shim.cpp also ends an
+   explicit base path with '/', as the CLI does for -B. When CreateTargetFiles fails after
+   RenameTargetFiles, Process now removes the empty files it created so far
+   (DeleteIncompleteTargetFiles deletes only files this run created, each only while the entry
+   at its name is still the file Create made; otherwise "Cannot delete …: it is no longer the
+   file this run made", so a folder swapped meanwhile for a link to another folder of the set
+   never removes a same-named file there) instead of leaving them standing in for the members.
+   The identity is the device and inode read through Create's own descriptor once the file has
+   its size (flushed first), and read again as that descriptor closes: exFAT and FAT give an
+   empty file a placeholder inode that changes when the file gets data, and again when its
+   vnode is recycled. A file that was empty when last read is matched by being an empty
+   regular file on the same device, since its inode cannot be trusted; an empty file is all a
+   wrong match could remove. If the identity could not be read, or the entry cannot be
+   examined, Delete refuses ("Cannot delete …: <reason>") rather than remove it unchecked. Regression tests: EngineContainmentPatchTests (links in and
+   out of the folder in every spelling, swaps at each step, refusals before anything moves).
+20. src/par2repairer.{h,cpp} PlainTargetNames, called from VetTargetFiles — every target must
+   be a plain path below basepath: a target whose name (after the par2-to-local translation) is
+   empty or has an empty, "." or ".." component refuses the run (eLogicError, "The recovery
+   files name a file "…", which is not a plain path inside the set's folder."), before any
+   target is opened: right after the vet hook when one is set and accepts (so the embedding
+   app's own reason wins), and on its own when none is set. The translation rewrites a leading
+   '/' and every "../" but left a bare ".." or ".", a trailing "/.." and empty components: on a
+   name of "..", a repair took the parent folder for a damaged member and tried to rename it
+   aside. Regression test: EngineContainmentPatchTests.aNameThatIsNotAPlainPathIsRefusedByTheEngine.
+21. src/par2repairer.cpp LoadPacketsFromFile — the scan of one .par2 file stops once candidates
+   whose packet hash did not match have cost 8 × the file's size + 64 MiB of hashing, and says
+   so ("Stopped reading "…" early: …"). Each failed candidate resumes the search one byte on,
+   so a file of packet headers that each claim the rest of the file made the engine hash time
+   in the square of the file's size before a run could start. In a damaged real file the
+   packets with damaged bodies fail about once over between them; only a damaged length can
+   claim up to the rest of the file, and the bound leaves room for seven of those. The app's
+   own parser (ModernPARCore Par2Parser.scan) stops at the same point by the same count, so
+   both see the same packets. The scan also flushes its output stream after every 16 MiB it
+   hashes: a flush is where the embedding app's cancel is noticed, and one candidate can hash
+   the whole file without printing a line. The read buffer and the DiskFile are owned by
+   smart pointers so that cancel's unwind frees them. Regression tests:
+   Par2ParserScanBudgetTests (theEngineStopsScanningWhereTheAppDoes,
+   aDamagedRealFileStillYieldsEveryOtherPacket, theEnginesScanHeedsCancelInsideOneLongCandidate).
 
 Success-path behavior is unchanged by all patches.
 

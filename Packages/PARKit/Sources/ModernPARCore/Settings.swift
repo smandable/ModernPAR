@@ -68,13 +68,24 @@ public final class Settings {
     public var par1VolumeMode: Par1VolumeMode {
         didSet { defaults.set(par1VolumeMode.rawValue, forKey: Keys.par1VolumeMode) }
     }
-    /// "Number of files per Pnn" when deriving by file count. 1…99 (`WrongNumFilesPerPARErr`).
+    /// "Number of files per Pnn" when deriving by file count. Kept within 1…99
+    /// (`WrongNumFilesPerPARErr`) when set and when read back, so a bad stored value can never
+    /// reach a build window.
     public var par1FilesPerVolume: Int {
-        didSet { defaults.set(par1FilesPerVolume, forKey: Keys.par1FilesPerVolume) }
+        didSet {
+            let clamped = CreateModel.clampedFilesPerVolume(par1FilesPerVolume)
+            if par1FilesPerVolume != clamped { par1FilesPerVolume = clamped }
+            defaults.set(par1FilesPerVolume, forKey: Keys.par1FilesPerVolume)
+        }
     }
-    /// The fixed Pnn count, independent of the number of files. 0…99 (`WrongNumPARErr`).
+    /// The fixed Pnn count, independent of the number of files. Kept within 0…99
+    /// (`WrongNumPARErr`) when set and when read back.
     public var par1FixedVolumeCount: Int {
-        didSet { defaults.set(par1FixedVolumeCount, forKey: Keys.par1FixedVolumeCount) }
+        didSet {
+            let clamped = CreateModel.clampedFixedVolumeCount(par1FixedVolumeCount)
+            if par1FixedVolumeCount != clamped { par1FixedVolumeCount = clamped }
+            defaults.set(par1FixedVolumeCount, forKey: Keys.par1FixedVolumeCount)
+        }
     }
 
     // MARK: - Par2 create defaults (doc-01 §5.3)
@@ -266,8 +277,10 @@ public final class Settings {
         par1VolumeMode =
             defaults.string(forKey: Keys.par1VolumeMode).flatMap(Par1VolumeMode.init(rawValue:))
             ?? .byFileCount
-        par1FilesPerVolume = Self.int(Keys.par1FilesPerVolume, default: 10, in: defaults)
-        par1FixedVolumeCount = Self.int(Keys.par1FixedVolumeCount, default: 9, in: defaults)
+        par1FilesPerVolume = CreateModel.clampedFilesPerVolume(
+            Self.int(Keys.par1FilesPerVolume, default: 10, in: defaults))
+        par1FixedVolumeCount = CreateModel.clampedFixedVolumeCount(
+            Self.int(Keys.par1FixedVolumeCount, default: 9, in: defaults))
 
         par2Redundancy = Self.int(Keys.par2Redundancy, default: 10, in: defaults)
         par2BlockSizeAutomatic = Self.bool(Keys.par2BlockSizeChoice, default: true, in: defaults)

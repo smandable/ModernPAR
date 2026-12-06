@@ -40,6 +40,9 @@ public enum DocStatus: Sendable, Equatable {
     case extracting
     case extractedSuccessfully  // (green)
     case extractionFailed
+    /// The extraction failed after placing some of its files (or all of them): the rows say
+    /// which.
+    case extractedPartly(ExtractTally)
     // Create (ROADMAP Phase 6; the original's create progress states).
     case creating
     case createdSuccessfully  // (green)
@@ -65,12 +68,57 @@ public enum DocStatus: Sendable, Equatable {
     /// `repairNeeded` are not failures.
     public var isFailureEndState: Bool {
         switch self {
-        case .notValid, .internalError, .extractionFailed, .createFailed, .needMoreRecovery,
-            .needMoreFiles, .cannotRestore, .unreliableChecksums, .checksumMismatch,
-            .notChecksumFile:
+        case .notValid, .internalError, .extractionFailed, .extractedPartly, .createFailed,
+            .needMoreRecovery, .needMoreFiles, .cannotRestore, .unreliableChecksums,
+            .checksumMismatch, .notChecksumFile:
             return true
         default:
             return false
         }
+    }
+
+    /// A failed extraction that still placed some of its files.
+    public var isPartialExtraction: Bool {
+        if case .extractedPartly = self { return true }
+        return false
+    }
+}
+
+/// How much of an archive a failed extraction delivered, counted from its rows.
+public struct ExtractTally: Sendable, Hashable {
+    /// Rows extracted and placed.
+    public let extracted: Int
+    /// Rows that could not be extracted (damage, a file that could not be created).
+    public let failed: Int
+    /// Rows left out on purpose (links, unsupported entries, duplicate names).
+    public let skipped: Int
+    /// Rows the run never reached.
+    public let notReached: Int
+    /// Every row the archive listed.
+    public var total: Int { extracted + failed + skipped + notReached }
+
+    public init(
+        extracted: Int, failed: Int = 0, skipped: Int = 0, notReached: Int = 0
+    ) {
+        self.extracted = extracted
+        self.failed = failed
+        self.skipped = skipped
+        self.notReached = notReached
+    }
+
+    /// The status line: what was extracted, then what happened to the rest, naming only the
+    /// counts that are not zero. A failed run never says every file was extracted: an entry
+    /// without a row can fail while every row reads as extracted.
+    public var statusLine: String {
+        let files = total == 1 ? "file" : "files"
+        let head =
+            extracted == total
+            ? "Extracted \(extracted) \(files), but the extraction ended with an error, so some of the archive may be missing"
+            : "Partly extracted: \(extracted) of \(total) \(files)"
+        var rest: [String] = []
+        if failed > 0 { rest.append("\(failed) failed") }
+        if skipped > 0 { rest.append("\(skipped) skipped") }
+        if notReached > 0 { rest.append("\(notReached) not reached") }
+        return rest.isEmpty ? head + "." : head + "; " + rest.joined(separator: ", ") + "."
     }
 }

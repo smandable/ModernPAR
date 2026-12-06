@@ -39,6 +39,13 @@ static_assert(UNRARSHIM_REFERENCE_ERROR == ERAR_EREFERENCE, "ERAR drift");
 static_assert(UNRARSHIM_BAD_PASSWORD == ERAR_BAD_PASSWORD, "ERAR drift");
 static_assert(UNRARSHIM_LARGE_DICT == ERAR_LARGE_DICT, "ERAR drift");
 
+static_assert(UNRARSHIM_REDIRECT_NONE == FSREDIR_NONE, "FSREDIR drift");
+static_assert(UNRARSHIM_REDIRECT_UNIX_SYMLINK == FSREDIR_UNIXSYMLINK, "FSREDIR drift");
+static_assert(UNRARSHIM_REDIRECT_WINDOWS_SYMLINK == FSREDIR_WINSYMLINK, "FSREDIR drift");
+static_assert(UNRARSHIM_REDIRECT_JUNCTION == FSREDIR_JUNCTION, "FSREDIR drift");
+static_assert(UNRARSHIM_REDIRECT_HARD_LINK == FSREDIR_HARDLINK, "FSREDIR drift");
+static_assert(UNRARSHIM_REDIRECT_FILE_COPY == FSREDIR_FILECOPY, "FSREDIR drift");
+
 static_assert(UNRARSHIM_FLAG_VOLUME == ROADF_VOLUME, "ROADF drift");
 static_assert(UNRARSHIM_FLAG_COMMENT == ROADF_COMMENT, "ROADF drift");
 static_assert(UNRARSHIM_FLAG_LOCK == ROADF_LOCK, "ROADF drift");
@@ -62,11 +69,17 @@ namespace {
 std::string RawEntryName;
 bool RawEntryNameCaptured = false;
 bool EntryNameHadUnicode = true;
+// The link target bytes as the archive stores them (vendor LOCAL PATCH #8),
+// for RAR 5 headers with a file system redirection record.
+std::string RawRedirectName;
+bool RawRedirectNameCaptured = false;
 
 void ResetRawEntryName() {
     RawEntryName.clear();
     RawEntryNameCaptured = false;
     EntryNameHadUnicode = true;  // RAR5 / non-file headers never call the hook
+    RawRedirectName.clear();
+    RawRedirectNameCaptured = false;
 }
 }  // namespace
 
@@ -75,6 +88,12 @@ void ModernPARCaptureRawEntryName(const char *Bytes, size_t Size, bool HadUnicod
     RawEntryName.assign(Bytes, Size);
     RawEntryNameCaptured = true;
     EntryNameHadUnicode = HadUnicode;
+}
+
+// Referenced by the patch site in vendor/unrar/arcread.cpp (declared there).
+void ModernPARCaptureRawRedirectName(const char *Bytes, size_t Size) {
+    RawRedirectName.assign(Bytes, Size);
+    RawRedirectNameCaptured = true;
 }
 
 namespace {
@@ -211,9 +230,13 @@ UnrarShimResult MapResult(int code, const ShimContext &ctx) {
     }
 }
 
-// Per-file data problems where the CLI convention is "report and move on".
+// Per-file problems where the CLI convention is "report and move on". A
+// create failure belongs to one entry (a name too long or not allowed on this
+// disk): the engine skips that entry's data, or unpacks it to nowhere in a
+// solid archive, and the next entry is unaffected.
 bool IsPerFileError(int code) {
-    return code == ERAR_BAD_DATA || code == ERAR_BAD_PASSWORD || code == ERAR_LARGE_DICT;
+    return code == ERAR_BAD_DATA || code == ERAR_BAD_PASSWORD || code == ERAR_LARGE_DICT ||
+           code == ERAR_ECREATE;
 }
 
 // Warning-class per-file outcomes: the engine skipped the entry (e.g. an
@@ -301,6 +324,10 @@ UnrarShimResult unrarshim_list(const char *archive_path_utf8,
             CleanStickyEngineState();
             ResetRawEntryName();
             RARHeaderDataEx header{};
+            // A link's target; one that fills the buffer may be cut short.
+            std::vector<wchar> redirectName(4096, 0);
+            header.RedirName = redirectName.data();
+            header.RedirNameSize = static_cast<unsigned int>(redirectName.size());
             int rh = RARReadHeaderEx(arc.handle, &header);
             if (rh == ERAR_END_ARCHIVE) break;
             if (rh != ERAR_SUCCESS) {
@@ -327,6 +354,27 @@ UnrarShimResult unrarshim_list(const char *archive_path_utf8,
                         : nullptr;
                 entry.raw_name_size = RawEntryNameCaptured ? RawEntryName.size() : 0;
                 entry.name_had_unicode = EntryNameHadUnicode ? 1 : 0;
+                entry.redirect_type = static_cast<int>(header.RedirType);
+                std::string redirectUtf8;
+                const size_t redirectLength = wcslen(redirectName.data());
+                bool redirectKnown = header.RedirType != FSREDIR_NONE &&
+                                     redirectLength > 0 &&
+                                     redirectLength < redirectName.size() - 1;
+                if (redirectKnown) WideToUtf(std::wstring(redirectName.data()), redirectUtf8);
+                // The target UnRAR works with is the whole decoded record; what
+                // came through is only up to its first NUL. Unless the two read
+                // back as the very bytes the archive stores, the caller is told
+                // the target is not known whole.
+                if (redirectKnown && RawRedirectNameCaptured &&
+                    redirectUtf8 != RawRedirectName) {
+                    redirectKnown = false;
+                }
+                entry.redirect_target_utf8 = redirectKnown ? redirectUtf8.c_str() : nullptr;
+                entry.redirect_target_cut =
+                    header.RedirType != FSREDIR_NONE && !redirectKnown &&
+                            (RawRedirectNameCaptured || redirectLength > 0)
+                        ? 1
+                        : 0;
                 ctx.cb.entry(ctx.cb.context, &entry);
             }
             int pc = RARProcessFileW(arc.handle, RAR_SKIP, nullptr, nullptr);
@@ -403,22 +451,33 @@ UnrarShimResult unrarshim_extract(const char *archive_path_utf8,
 
             // Optional caller redirect: a non-empty override becomes the
             // dll DestName (the full output path for this entry), which the
-            // engine honors verbatim — the lever for legacy-codepage names
-            // whose UTF-8 mangling would otherwise collide or fail creation.
+            // engine honors verbatim. A negative answer, or an override that
+            // cannot be passed on, withholds the entry: a redirect the
+            // caller asked for never falls back to the engine's own path.
             std::vector<wchar> destNameWide;
+            bool withheld = false;
             if (ctx.cb.destination_override != nullptr) {
                 char overrideUtf8[8192] = {0};
-                if (ctx.cb.destination_override(ctx.cb.context, current, nameUtf8.c_str(),
-                                                overrideUtf8, sizeof(overrideUtf8)) != 0 &&
-                    overrideUtf8[0] != 0) {
+                const int answer = ctx.cb.destination_override(
+                    ctx.cb.context, current, nameUtf8.c_str(), overrideUtf8, sizeof(overrideUtf8));
+                if (answer < 0) {
+                    withheld = true;
+                } else if (answer > 0) {
                     std::wstring overrideWide;
-                    if (UtfToWide(overrideUtf8, overrideWide) && !overrideWide.empty())
+                    if (overrideUtf8[0] != 0 && UtfToWide(overrideUtf8, overrideWide) &&
+                        !overrideWide.empty())
                         destNameWide = MutableWide(overrideWide);
+                    else
+                        withheld = true;
                 }
             }
 
-            int pc = RARProcessFileW(arc.handle, RAR_EXTRACT, destWideBuf.data(),
-                                     destNameWide.empty() ? nullptr : destNameWide.data());
+            // A withheld entry is skipped (in a solid archive the engine
+            // still unpacks it, to nowhere, to reach the next one).
+            int pc = withheld ? RARProcessFileW(arc.handle, RAR_SKIP, nullptr, nullptr)
+                              : RARProcessFileW(arc.handle, RAR_EXTRACT, destWideBuf.data(),
+                                                destNameWide.empty() ? nullptr
+                                                                     : destNameWide.data());
 
             if (ctx.cancelled.load(std::memory_order_relaxed) || ctx.volumeMissing ||
                 ctx.passwordDeclined) {
@@ -428,8 +487,12 @@ UnrarShimResult unrarshim_extract(const char *archive_path_utf8,
                 break;
             }
             if (ctx.cb.file_done != nullptr)
-                ctx.cb.file_done(ctx.cb.context, current, nameUtf8.c_str(), pc);
+                ctx.cb.file_done(ctx.cb.context, current, nameUtf8.c_str(),
+                                 withheld ? UNRARSHIM_WITHHELD : pc);
             if (pc == ERAR_SUCCESS) continue;
+            // Skipping a withheld entry can only meet per-file trouble in its
+            // (unwritten) data; the entry is already reported as withheld.
+            if (withheld && (IsPerFileWarning(pc) || IsPerFileError(pc))) continue;
             if (IsPerFileWarning(pc)) continue;  // skipped entry: warn, never fail the run
             if (IsPerFileError(pc)) {
                 if (result == UNRARSHIM_SUCCESS) result = MapResult(pc, ctx);

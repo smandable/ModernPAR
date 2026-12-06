@@ -433,8 +433,9 @@ enum ChecksumFileIO {
             default: return .missing
             }
         }
-        let prefix = base.hasSuffix("/") ? base : base + "/"
-        guard resolved.hasPrefix(prefix), resolved.count > prefix.count else { return .outside }
+        // Byte for byte: both are real paths, and a folder whose name starts with a combining
+        // mark must not read as outside.
+        guard SetMemberPaths.isInside(resolved, base, allowingRoot: false) else { return .outside }
         var info = stat()
         guard stat(resolved, &info) == 0 else {
             return errno == EACCES || errno == EPERM

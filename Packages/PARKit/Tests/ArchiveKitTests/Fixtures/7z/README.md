@@ -113,6 +113,13 @@ re-running gives identical bytes). The shared entry list is `dir/`,
   name as the second entry, then `after.txt`: the skip must not touch the
   real file's row.
 - `huge-count.7z` — a header claiming 99 999 999 files for two entries.
+- `special-modes.7z` — Unix modes stored as p7zip does: `ok.txt`, a named
+  pipe `pipe`, a folder `locked/` with no permissions holding `locked/f.txt`
+  with none. The pipe is skipped; the folder and file come out openable.
+- `combining-slash.7z` — `ok.txt`, `../<U+0301>x`, a symlink `abs` →
+  `/<U+0301>x`, a folder `sub`, a symlink `l` → `sub`, then `l/<U+0301>y`. A
+  `/` followed by a combining mark is still a `/`: the second entry climbs out,
+  the link is absolute, and the last entry leads through `l`.
 
 ## From the libarchive test corpus (BSD-2-Clause)
 
