@@ -14,6 +14,9 @@ public enum Par2Parser {
         case noValidPackets
         /// Packets validated but no Main packet was found, so no set can be assembled.
         case noMainPacket
+        /// The anchor holds no valid packet, and the files the engine would read next hold
+        /// packets of more than one set: which set a run would use cannot be known.
+        case moreThanOneSet
     }
 
     // MARK: - Wire constants
@@ -148,6 +151,58 @@ public enum Par2Parser {
         return result
     }
 
+    /// Whether the engine, given `anchor`, reads `url` while looking for the rest of the set
+    /// (par2repairer.cpp LoadPacketsFromOtherFiles, DiskFile::FindFiles): a regular file
+    /// beside the anchor named `<base>.*.par2` or `<base>.*.PAR2`, byte for byte, where
+    /// `<base>` is the anchor's name up to its last ".par2" (any case) less a ".volN+M" part.
+    static func engineReadsNext(_ url: URL, anchor: URL) -> Bool {
+        guard
+            url.deletingLastPathComponent().standardizedFileURL.path
+                == anchor.deletingLastPathComponent().standardizedFileURL.path,
+            url.standardizedFileURL.path != anchor.standardizedFileURL.path,
+            (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true
+        else { return false }
+        let base = engineBaseName(Array(anchor.lastPathComponent.utf8))
+        let name = Array(url.lastPathComponent.utf8)
+        let front = base.isEmpty ? [] : base + Array(".".utf8)
+        return [".par2", ".PAR2"].contains { suffix in
+            let back = Array(suffix.utf8)
+            // "*" matches anything; the name must be at least as long as the wildcard.
+            return name.count >= front.count + 1 + back.count
+                && name.starts(with: front) && name.suffix(back.count).elementsEqual(back)
+        }
+    }
+
+    private static func engineBaseName(_ anchorName: [UInt8]) -> [UInt8] {
+        let dot = UInt8(ascii: ".")
+        var name = anchorName
+        while let last = name.lastIndex(of: dot) {
+            let tail = name[(last + 1)...]
+            name = Array(name[..<last])
+            if String(decoding: tail, as: UTF8.self).lowercased() == "par2" { break }
+        }
+        if let last = name.lastIndex(of: dot) {
+            // vol, then digits, then '-' or '+', then digits; matched if no character breaks
+            // the pattern (so a prefix of it counts too, as in the engine).
+            var state = 0
+            var matched = true
+            for byte in name[(last + 1)...] {
+                let ch = Character(Unicode.Scalar(byte))
+                let lower = ch.lowercased()
+                switch state {
+                case 0 where lower == "v", 1 where lower == "o", 2 where lower == "l": state += 1
+                case 3 where ch.isASCII && ch.isNumber: break
+                case 3 where ch == "-" || ch == "+": state = 4
+                case 4 where ch.isASCII && ch.isNumber: break
+                default: matched = false
+                }
+                if !matched { break }
+            }
+            if matched { name = Array(name[..<last]) }
+        }
+        return name
+    }
+
     /// MD5 of `data`, a few MiB at a time so a long packet can be abandoned; nil if cancelled.
     private static func hashInChunks(_ data: Data, isCancelled: () -> Bool) -> MD5Digest? {
         let chunk = 4 << 20
@@ -191,13 +246,17 @@ public enum Par2Parser {
     /// across volumes are deduplicated by their packet MD5. (03 §1, §3.1)
     public static func assembleSet(from urls: [URL]) throws -> Par2RecoverySet {
         var fileScans: [(url: URL, packets: [Packet])] = []
+        var setIDsByFile: [(url: URL, setIDs: Set<MD5Digest>)] = []
+        var anchorSetID: MD5Digest?
         var corrupt = 0
         var seenPacketMD5s = Set<MD5Digest>()
 
-        for url in urls {
+        for (index, url) in urls.enumerated() {
             guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { continue }
             let scan = Self.scan(data)
             if scan.cancelled { throw CancellationError() }
+            if index == 0 { anchorSetID = scan.packets.first?.setID }
+            setIDsByFile.append((url, Set(scan.packets.map(\.setID))))
             corrupt += scan.corruptCandidates
             var kept: [Packet] = []
             for packet in scan.packets {
@@ -220,11 +279,27 @@ public enum Par2Parser {
             packets
             .filter { $0.type == PacketType.main }
             .compactMap { p in decodeMain(p.body).map { (p, $0) } }
-        let anchorSetIDs = Set(fileScans.first?.packets.map(\.setID) ?? [])
-        guard
-            let chosen = decodableMains.first(where: { anchorSetIDs.contains($0.packet.setID) })
-                ?? decodableMains.first
-        else { throw ParseError.noMainPacket }
+        // The set is the one the engine will use: it takes the Recovery Set ID of the first
+        // valid packet it reads, which is the anchor's first when the anchor has one.
+        let chosenSetID: MD5Digest
+        if let anchorSetID {
+            chosenSetID = anchorSetID
+        } else {
+            // Otherwise the engine goes on to the anchor's own volumes (`<base>.*.par2` beside
+            // it), in directory order: only a single set among those is a certain answer. Files
+            // the engine does not read by name only count when none of those has a packet.
+            let read =
+                urls.first.map { anchor in
+                    setIDsByFile.filter { engineReadsNext($0.url, anchor: anchor) }
+                } ?? []
+            let pool = read.contains { !$0.setIDs.isEmpty } ? read : setIDsByFile
+            let ids = pool.reduce(into: Set<MD5Digest>()) { $0.formUnion($1.setIDs) }
+            guard ids.count == 1, let only = ids.first else { throw ParseError.moreThanOneSet }
+            chosenSetID = only
+        }
+        guard let chosen = decodableMains.first(where: { $0.packet.setID == chosenSetID }) else {
+            throw ParseError.noMainPacket
+        }
 
         let mainPacket = chosen.packet
         let main = chosen.main
@@ -332,6 +407,8 @@ public enum Par2Parser {
             return nil
         }
         let m = (body.count - idsStart - 16 * n) / 16
+        // The engine refuses a Main with more than 32768 File IDs and takes the next one.
+        guard n + m <= 32768 else { return nil }
         func ids(at start: Int, count: Int) -> [MD5Digest]? {
             var out: [MD5Digest] = []
             out.reserveCapacity(count)

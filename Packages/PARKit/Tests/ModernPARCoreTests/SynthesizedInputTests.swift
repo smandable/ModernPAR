@@ -278,11 +278,13 @@ struct Par2AssemblyEdgeTests {
         let dir = try Par2Builder.tempDir()
         defer { try? FileManager.default.removeItem(at: dir) }
         let good = Par2Builder.indexFile(sliceSize: 1000, recoveryFiles: [("x.bin", 1500)])
-        // MD5-valid but semantically broken Main: slice size not a multiple of 4.
+        // MD5-valid but semantically broken Main of the same set: slice size not a multiple
+        // of 4. (Under another set ID it would name the set, as the engine reads it, and that
+        // set has no usable Main.)
         let brokenBody = Par2Builder.mainBody(sliceSize: 6, recoveryIDs: [])
         var file = Par2Builder.packet(
             type: Par2Parser.PacketType.main,
-            setID: MD5Digest.hash(brokenBody).bytes,
+            setID: good.setID,
             body: brokenBody)
         file.append(good.data)
         let url = try Par2Builder.write(file, name: "mixed.par2", in: dir)
