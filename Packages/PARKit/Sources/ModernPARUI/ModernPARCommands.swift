@@ -10,6 +10,9 @@ public struct ModernPARCommands: Commands {
     @FocusedValue(\.fileRowActions) private var fileRowActions
     @FocusedValue(\.grantFolderAccessAction) private var grantFolderAccessAction
     @FocusedValue(\.createSetAction) private var createSetAction
+    @FocusedValue(\.logPaneToggle) private var logPaneToggle
+    @FocusedValue(\.extractAction) private var extractAction
+    @FocusedValue(\.addFilesAction) private var addFilesAction
     private let model: AppModel
 
     public init(model: AppModel) {
@@ -93,18 +96,17 @@ public struct ModernPARCommands: Commands {
             .disabled(fileRowActions?.toggleQuickLook == nil && !QuickLookOwner.shared.isShowing)
         }
 
-        CommandMenu("Operation") {
-            // Always verify-only — the deliberate no-side-effects check, distinct from the
-            // toolbar Verify which follows the auto-repair preference: it neither repairs nor
-            // post-processes. Disabled for archive sessions: running the PAR2 engine against
-            // a .rar anchor is never meaningful.
-            Button(MenuTitles.verifyOnly) {
-                activeSession?.requestVerify(
-                    using: model.par2Engine, autoRepair: false, verifyOnly: true)
+        // The Log pane, as the toolbar's Log button shows and hides it.
+        CommandGroup(before: .toolbar) {
+            Button(logPaneToggle?.title ?? LogPaneTitles.toggle(isShown: false)) {
+                logPaneToggle?.perform()
             }
-            .keyboardShortcut("k")
-            .disabled(par2CommandsUnavailable)
+            .disabled(logPaneToggle == nil)
 
+            Divider()
+        }
+
+        CommandMenu("Operation") {
             // Verifies and repairs whatever "Repair automatically" says: the deliberate repair.
             Button(MenuTitles.verifyAndRepair) {
                 activeSession?.requestVerify(using: model.par2Engine, autoRepair: true)
@@ -117,12 +119,40 @@ public struct ModernPARCommands: Commands {
                 par2CommandsUnavailable || activeSession?.emptyFileDefect != nil
                     || activeSession?.checksumFormat != nil)
 
+            // Always verify-only — the deliberate no-side-effects check, distinct from the
+            // toolbar Verify which follows the auto-repair preference: it neither repairs nor
+            // post-processes. Disabled for archive sessions: running the PAR2 engine against
+            // a .rar anchor is never meaningful.
+            Button(MenuTitles.verifyOnly) {
+                activeSession?.requestVerify(
+                    using: model.par2Engine, autoRepair: false, verifyOnly: true)
+            }
+            .keyboardShortcut("k")
+            .disabled(par2CommandsUnavailable)
+
+            // An archive window's Extract button: extracts the open archive again.
+            Button(MenuTitles.extract) {
+                extractAction?.perform()
+            }
+            .disabled(extractAction?.isEnabled != true)
+
+            Divider()
+
+            // A create window's Add Files button.
+            Button(MenuTitles.addFiles) {
+                addFilesAction?.perform()
+            }
+            .keyboardShortcut("a", modifiers: [.command, .shift])
+            .disabled(addFilesAction?.isEnabled != true)
+
             // The create window's Create button. Not ⇧⌘S: that is File ▸ New PAR2 Set.
             Button(MenuTitles.createSet) {
                 createSetAction?.perform()
             }
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(createSetAction?.isEnabled != true)
+
+            Divider()
 
             Button(MenuTitles.cancelOperation) {
                 activeSession?.cancel()
@@ -177,6 +207,8 @@ enum MenuTitles {
     static let selectFilesWithProblems = "Select Files with Problems"
     static let verifyAndRepair = "Verify and Repair"
     static let verifyOnly = "Verify Only"
+    static let extract = "Extract"
+    static let addFiles = "Add Files…"
     static let createSet = "Create Set"
     static let cancelOperation = "Cancel Operation"
     static let runPostProcessing = "Run Post-Processing"

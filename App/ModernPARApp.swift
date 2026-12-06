@@ -65,6 +65,8 @@ struct ModernPARApp: App {
         )
         .commands {
             ModernPARCommands(model: model)
+            // View ▸ Show Toolbar and Customize Toolbar…, for the windows' customizable toolbars.
+            ToolbarCommands()
             UpdaterCommands(support: updaterSupport)
         }
 

@@ -199,9 +199,18 @@ public struct SetWindow: View {
             }
     }
 
+    /// The window's toolbar actions, for the menus: View ▸ Show Log and Operation ▸ Extract.
+    private var windowMenuValues: some View {
+        windowBasics
+            .focusedSceneValue(
+                \.logPaneToggle, LogPaneToggle(isShown: isOutputShown, toggle: toggleLog)
+            )
+            .focusedSceneValue(\.extractAction, extractAction)
+    }
+
     /// What follows an open: the set a folder window took, further sets, the folder grant.
     private var folderOpenHandlers: some View {
-        windowBasics
+        windowMenuValues
             .onChange(of: session.openedSetPath) { _, path in
                 // Every open replaces it; an archive chained in later is no open, so the set stays.
                 if let path, let folder = session.openedURL {
@@ -348,9 +357,7 @@ public struct SetWindow: View {
             .disabled(session.isBusy)
 
             Button {
-                let next = !isOutputShown
-                showOutput = next
-                model.settings.showParOutput = next
+                toggleLog()
             } label: {
                 Label(ParOutputPane.name, systemImage: "text.alignleft")
             }
@@ -358,11 +365,11 @@ public struct SetWindow: View {
 
             if isArchiveSession {
                 Button {
-                    startExtraction()
+                    extractAction?.perform()
                 } label: {
                     Label("Extract", systemImage: "archivebox")
                 }
-                .disabled(session.isBusy || session.anchorURL == nil)
+                .disabled(extractAction?.isEnabled != true)
                 .help("Extract the open archive")
             } else if session.docStatus == .repairNeeded, session.emptyFileDefect == nil {
                 Button {
@@ -448,6 +455,21 @@ public struct SetWindow: View {
 
     /// The window's pane state overrides the persisted default once the user toggles it.
     private var isOutputShown: Bool { showOutput ?? model.settings.showParOutput }
+
+    /// Shows or hides this window's Log pane; new windows open with the last choice.
+    private func toggleLog() {
+        let next = !isOutputShown
+        showOutput = next
+        model.settings.showParOutput = next
+    }
+
+    /// The toolbar's Extract button and Operation ▸ Extract: extract the open archive again.
+    /// Nil in a window that shows no archive.
+    private var extractAction: WindowCommandAction? {
+        guard isArchiveSession else { return nil }
+        return WindowCommandAction(
+            isEnabled: !session.isBusy && session.anchorURL != nil, run: { startExtraction() })
+    }
 
     /// Whether this window is currently showing an archive extraction. The session's anchor
     /// wins over the route mode: window content can change after creation (a PAR set opened

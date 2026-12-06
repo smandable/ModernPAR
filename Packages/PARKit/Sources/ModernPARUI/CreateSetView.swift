@@ -85,6 +85,10 @@ struct CreateSetView: View {
         }
         .focusedSceneValue(\.activeSession, session)
         .focusedSceneValue(\.createSetAction, createAction)
+        .focusedSceneValue(\.addFilesAction, addFilesAction)
+        .focusedSceneValue(
+            \.logPaneToggle, LogPaneToggle(isShown: showOutput, toggle: { showOutput.toggle() })
+        )
         .modifier(CreateSourcesInbox(routeID: routeID, create: create, session: session))
         .dropDestination(for: URL.self) { urls, _ in
             guard !session.isBusy else { return false }
@@ -103,10 +107,7 @@ struct CreateSetView: View {
         .toolbar {
             ToolbarItemGroup(placement: .primaryAction) {
                 Button {
-                    if let urls = AddFilesPanel.present(startingIn: create.root, kind: create.kind)
-                    {
-                        Task { await create.addInBackground(urls) }
-                    }
+                    addFilesAction.perform()
                 } label: {
                     Label("Add Files", systemImage: "plus")
                 }
@@ -115,7 +116,7 @@ struct CreateSetView: View {
                         ? "Add source files to protect (all must be in one folder)"
                         : "Add files or folders to protect (a folder adds everything inside it)"
                 )
-                .disabled(session.isBusy || create.isCollecting)
+                .disabled(!addFilesAction.isEnabled)
 
                 Button {
                     showOutput.toggle()
@@ -501,6 +502,16 @@ struct CreateSetView: View {
     private func removeSelected() {
         create.remove(selection)
         selection.removeAll()
+    }
+
+    /// What the toolbar's Add Files button and Operation ▸ Add Files… run.
+    private var addFilesAction: WindowCommandAction {
+        let create = create
+        return WindowCommandAction(isEnabled: !session.isBusy && !create.isCollecting) {
+            if let urls = AddFilesPanel.present(startingIn: create.root, kind: create.kind) {
+                Task { await create.addInBackground(urls) }
+            }
+        }
     }
 
     /// What the toolbar Create button and Operation ▸ Create Set run.
