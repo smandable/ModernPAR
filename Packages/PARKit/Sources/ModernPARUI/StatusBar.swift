@@ -293,9 +293,11 @@ extension DocStatus {
         case .restoredWithRenames: return "Repair complete; misnamed files got their names back."
         case .repairNeeded: return "Damage found — repair is possible."
         case .needMoreRecovery(let b):
-            return "Repair not possible: \(b) more recovery block\(b == 1 ? "" : "s") needed."
+            return
+                "Repair not possible: \(b.formatted()) more recovery block\(b == 1 ? "" : "s") needed."
         case .needMoreFiles(let n):
-            return "Repair not possible: \(n) more recovery file\(n == 1 ? "" : "s") needed."
+            return
+                "Repair not possible: \(n.formatted()) more recovery file\(n == 1 ? "" : "s") needed."
         case .cannotRestore: return "Repair not possible."
         case .onlyNonRecoverableMissing: return "Only files without recovery data are missing."
         case .onlyNonRecoverableMissingWithRenames:
