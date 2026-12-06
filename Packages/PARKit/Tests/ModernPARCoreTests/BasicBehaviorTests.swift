@@ -7,6 +7,9 @@ import Testing
 /// Trash (ROADMAP Phase 7). When it fires is covered by `ParFileCleanupTests`.
 @MainActor
 struct BasicBehaviorTests {
+    /// Sweeps go here, never into the real Trash.
+    private let trash = ScratchTrash()
+
 
     static let fixtures = Bundle.module.url(forResource: "Fixtures", withExtension: nil)!
 
@@ -28,7 +31,7 @@ struct BasicBehaviorTests {
     }
 
     @Test func parsedSetRecordsItsContributingParFiles() async throws {
-        let session = OperationSession()
+        let session = OperationSession(trashItem: trash.move)
         session.open(Self.fixtures.appendingPathComponent("par2cmdline/set.par2"))
         try await waitUntilIdle(session)
         let parFiles = try #require(session.parSet?.parFiles)
@@ -40,7 +43,7 @@ struct BasicBehaviorTests {
     @Test func trashParFilesMovesEveryContributingParFileAndLogsIt() async throws {
         let folder = try stageFixtureSet()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let session = OperationSession()
+        let session = OperationSession(trashItem: trash.move)
         session.open(folder.appendingPathComponent("set.par2"))
         try await waitUntilIdle(session)
         let parFiles = try #require(session.parSet?.parFiles)
@@ -59,10 +62,12 @@ struct BasicBehaviorTests {
         #expect(!remaining.isEmpty)
         #expect(remaining.allSatisfy { $0.pathExtension.lowercased() != "par2" })
         #expect(session.log.contains { $0.contains("to the Trash") })
+        // Through the session's trash call: the files are in the stand-in Trash.
+        #expect(trash.names == parFiles.map(\.lastPathComponent).sorted())
     }
 
     @Test func trashParFilesWithoutADocumentIsANoOp() {
-        let session = OperationSession()
+        let session = OperationSession(trashItem: trash.move)
         session.trashParFiles()
         #expect(session.log.isEmpty)
     }
@@ -70,7 +75,7 @@ struct BasicBehaviorTests {
     @Test func trashParFilesIsIdempotent() async throws {
         let folder = try stageFixtureSet()
         defer { try? FileManager.default.removeItem(at: folder) }
-        let session = OperationSession()
+        let session = OperationSession(trashItem: trash.move)
         session.open(folder.appendingPathComponent("set.par2"))
         try await waitUntilIdle(session)
 

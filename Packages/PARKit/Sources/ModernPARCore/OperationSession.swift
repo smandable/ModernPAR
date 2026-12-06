@@ -223,7 +223,19 @@ public final class OperationSession {
     /// This run already said its Cancel came too late.
     private var reportedLateCancel = false
 
-    public init() {}
+    /// Moves one file to the Trash. Injected so the test suite can sweep into a scratch
+    /// folder instead of the user's real Trash; the app always uses `moveToTrash`.
+    public typealias TrashItem = @MainActor (URL) throws -> Void
+    private let trashItem: TrashItem
+
+    public init(trashItem: @escaping TrashItem = OperationSession.moveToTrash) {
+        self.trashItem = trashItem
+    }
+
+    /// The real Trash: what `AutoDeletePnn` uses in the app.
+    public nonisolated static func moveToTrash(_ url: URL) throws {
+        try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+    }
 
     public func start(_ route: SessionRoute, engine: any PAR2Engine, verifyOnly: Bool = false) {
         stopRun()
@@ -595,7 +607,7 @@ public final class OperationSession {
         for url in ParSetMembers.files(of: parSet) {
             guard FileManager.default.fileExists(atPath: url.path) else { continue }
             do {
-                try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+                try trashItem(url)
                 trashed += 1
             } catch {
                 failed += 1
