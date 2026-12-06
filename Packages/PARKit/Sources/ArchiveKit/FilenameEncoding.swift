@@ -61,12 +61,12 @@ enum LegacyFilenameDecoder {
         if let chosen {
             continuation.yield(
                 .logLine(
-                    "Decoding \(affected.count) legacy file name(s) as \(localizedName(forIANA: chosen) ?? chosen)."
+                    "Decoding \(Plural.count(affected.count, "legacy file name")) as \(localizedName(forIANA: chosen) ?? chosen)."
                 ))
         } else {
             continuation.yield(
                 .logLine(
-                    "\(affected.count) legacy file name(s) are not valid UTF-8 — keeping a lossy UTF-8 reading."
+                    "\(Plural.count(affected.count, "legacy file name")) \(Plural.word(affected.count, "is", "are")) not valid UTF-8 — keeping a lossy UTF-8 reading."
                 ))
         }
 

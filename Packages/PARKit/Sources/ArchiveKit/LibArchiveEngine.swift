@@ -200,7 +200,7 @@ enum LibArchiveEngine {
         if format == .sevenZip, encryptedCount > 0 {
             continuation.yield(
                 .logLine(
-                    "7z archive: \(encryptedCount) of \(files.count + listing.unnamed) file(s) are encrypted."
+                    "7z archive: \(encryptedCount.formatted()) of \(Plural.count(files.count + listing.unnamed, "file")) \(Plural.word(encryptedCount, "is", "are")) encrypted."
                 ))
             yieldExtractFailure(
                 .engine(code: unsupportedCode, message: sevenZipEncryptedMessage),
@@ -226,7 +226,7 @@ enum LibArchiveEngine {
         let volumeNote = volumes.count > 1 ? " in \(volumes.count) volumes" : ""
         continuation.yield(
             .logLine(
-                "\(format.displayName) archive: \(rows.count) file(s), \(size)\(volumeNote)\(encryptedCount > 0 ? " (\(encryptedCount) encrypted)" : "") — \(String(cString: archive_version_string()))"
+                "\(format.displayName) archive: \(Plural.count(rows.count, "file")), \(size)\(volumeNote)\(encryptedCount > 0 ? " (\(encryptedCount) encrypted)" : "") — \(String(cString: archive_version_string()))"
             ))
         for name in listing.hostile {
             continuation.yield(
@@ -321,7 +321,7 @@ enum LibArchiveEngine {
                 if let terminalError {
                     continuation.yield(
                         .logLine(
-                            "Extracted \(bridge.succeeded) of \(rows.count) file(s); \(bridge.failed) failed."
+                            "Extracted \(bridge.succeeded.formatted()) of \(Plural.count(rows.count, "file")); \(bridge.failed.formatted()) failed."
                         ))
                     if stoppedWhileReading {
                         continuation.yield(
@@ -343,12 +343,12 @@ enum LibArchiveEngine {
                 }
                 return
             case .cancelledByUser:
-                continuation.yield(.logLine("Extraction cancelled at the destination conflict."))
+                continuation.yield(.logLine("Extraction canceled at the destination conflict."))
                 bridge.withdrawUndelivered()
                 continuation.yield(.finished(.failure(.cancelled)))
                 return
             case .cancelledBeforePlacing:
-                continuation.yield(.logLine("Extraction cancelled."))
+                continuation.yield(.logLine("Extraction canceled."))
                 bridge.withdrawUndelivered()
                 continuation.yield(.finished(.failure(.cancelled)))
                 return

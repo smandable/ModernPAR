@@ -252,7 +252,7 @@ struct EmbeddedCreateTests {
                 logs.contains(
                     "Skipping empty file “\(name)” — a 0-byte file has no data to protect."))
         }
-        #expect(logs.contains { $0.hasPrefix("Creating folder.par2: 2 file(s),") })
+        #expect(logs.contains { $0.hasPrefix("Creating folder.par2: 2 files,") })
 
         // Only the files with data are in the set...
         let set = try Par2Parser.loadSet(anchor: parFile)

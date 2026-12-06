@@ -114,7 +114,7 @@ extension EmbeddedEngine: Par2Creator {
         if let fileCount, fileCount < 1 || fileCount > recoveryBlocks {
             continuation.yield(
                 .logLine(
-                    "[err] \(fileCount) recovery file(s) were requested, but the set has \(recoveryBlocks) recovery block(s) to put in them."
+                    "[err] \(Plural.count(fileCount, "recovery file")) \(Plural.word(fileCount, "was", "were")) requested, but the set has \(Plural.count(recoveryBlocks, "recovery block")) to put in them."
                 ))
             continuation.yield(.docStatusChanged(.createFailed))
             continuation.yield(.finished(.failure(.launchFailed("too many recovery files"))))
@@ -123,7 +123,7 @@ extension EmbeddedEngine: Par2Creator {
 
         continuation.yield(
             .logLine(
-                "Creating \(request.parFile.lastPathComponent): \(files.count) file(s), block size \(blockSize) bytes, \(sourceBlocks) source + \(recoveryBlocks) recovery block(s) (\(request.options.redundancyPercent)%)\(fileCount.map { ", \($0) recovery file(s)" } ?? "")."
+                "Creating \(request.parFile.lastPathComponent): \(Plural.count(files.count, "file")), block size \(blockSize) bytes, \(sourceBlocks) source + \(Plural.count(recoveryBlocks, "recovery block")) (\(request.options.redundancyPercent)%)\(fileCount.map { ", \(Plural.count($0, "recovery file"))" } ?? "")."
             ))
 
         // A set already using this name is never this run's to delete. The engine refuses to

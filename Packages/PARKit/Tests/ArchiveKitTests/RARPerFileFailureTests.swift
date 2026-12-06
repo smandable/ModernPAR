@@ -219,6 +219,6 @@ struct RARPerFileFailureTests {
         let (events, folder) = try await extract("corrupt-middle.rar")
         defer { try? FileManager.default.removeItem(at: folder) }
         let lines = events.compactMap { if case .logLine(let line) = $0 { line } else { nil } }
-        #expect(lines.contains("Extracted 3 of 4 file(s); 1 failed."), "got \(lines)")
+        #expect(lines.contains("Extracted 3 of 4 files; 1 failed."), "got \(lines)")
     }
 }

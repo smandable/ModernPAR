@@ -57,6 +57,11 @@ struct SegmentDisposalTests {
         return false
     }
 
+    /// A line saying segments were moved to the Trash or deleted.
+    static func isDisposalLine(_ line: String) -> Bool {
+        (line.hasPrefix("Moved ") || line.hasPrefix("Deleted ")) && line.contains(" segment")
+    }
+
     private func logLines(_ events: [EngineEvent]) -> [String] {
         events.compactMap {
             if case .logLine(let line) = $0 { return line }
@@ -81,7 +86,7 @@ struct SegmentDisposalTests {
             #expect(!exists(volume, in: folder), "\(volume) should have been trashed")
         }
         #expect(exists("vols/bigfile.txt", in: folder))
-        #expect(logLines(events).contains("Moved 3 segment(s) to the Trash."))
+        #expect(logLines(events).contains("Moved 3 segments to the Trash."))
         #expect(Set(trash.trashedNames) == Set(volumes))
     }
 
@@ -97,7 +102,7 @@ struct SegmentDisposalTests {
         }
         #expect(exists("vols/bigfile.txt", in: folder))
         #expect(exists("vols/smallfile.txt", in: folder))
-        #expect(logLines(events).contains("Deleted 3 segment(s)."))
+        #expect(logLines(events).contains("Deleted 3 segments."))
     }
 
     @Test func leaveDisposalTouchesNothing() async throws {
@@ -110,7 +115,7 @@ struct SegmentDisposalTests {
         for volume in volumes {
             #expect(exists(volume, in: folder), "\(volume) must be left in place")
         }
-        #expect(!logLines(events).contains { $0.contains("segment(s)") })
+        #expect(!logLines(events).contains(where: Self.isDisposalLine))
     }
 
     @Test func singleVolumeArchiveIsDisposedToo() async throws {
@@ -121,7 +126,7 @@ struct SegmentDisposalTests {
         #expect(succeeded(events))
         #expect(!exists("rar5-crc.rar", in: folder))
         #expect(exists("rar5-crc/stest1.txt", in: folder))
-        #expect(logLines(events).contains("Deleted 1 segment(s)."))
+        #expect(logLines(events).contains("Deleted 1 segment."))
     }
 
     // MARK: - Never on anything but full success
@@ -135,7 +140,7 @@ struct SegmentDisposalTests {
             anchor: "corrupt-middle.rar", in: folder, disposal: .deletePermanently)
         #expect(!succeeded(events))
         #expect(exists("corrupt-middle.rar", in: folder))
-        #expect(!logLines(events).contains { $0.contains("segment(s)") })
+        #expect(!logLines(events).contains(where: Self.isDisposalLine))
     }
 
     @Test func wrongPasswordLeavesEveryVolumeInPlace() async throws {
@@ -148,7 +153,7 @@ struct SegmentDisposalTests {
             password: "wrong-password")
         #expect(!succeeded(events))
         #expect(exists("rar5-psw.rar", in: folder))
-        #expect(!logLines(events).contains { $0.contains("segment(s)") })
+        #expect(!logLines(events).contains(where: Self.isDisposalLine))
     }
 
     @Test func missingVolumeLeavesThePresentVolumesInPlace() async throws {
@@ -159,7 +164,7 @@ struct SegmentDisposalTests {
         #expect(!succeeded(events))
         #expect(exists("rar5-vols.part1.rar", in: folder))
         #expect(exists("rar5-vols.part2.rar", in: folder))
-        #expect(!logLines(events).contains { $0.contains("segment(s)") })
+        #expect(!logLines(events).contains(where: Self.isDisposalLine))
     }
 
     // MARK: - The placed output is sacrosanct

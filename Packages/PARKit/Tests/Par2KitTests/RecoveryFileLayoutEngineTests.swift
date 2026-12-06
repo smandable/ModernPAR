@@ -338,7 +338,7 @@ struct RecoveryFileLayoutEngineTests {
         #expect(
             events.contains {
                 if case .logLine(let line) = $0 {
-                    return line.contains("3 recovery file(s) were requested")
+                    return line.contains("3 recovery files were requested")
                 }
                 return false
             })
