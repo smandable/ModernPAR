@@ -191,10 +191,20 @@ struct PostProcessRulesTests {
         #expect(PostProcessRules.payloadName(for: match.file) == "CD1/movie.part1.rar")
     }
 
+    /// A `/` followed by a combining mark still ends the folder part of a member's name.
+    @Test func aRuleSeesTheFileNameAfterEverySlash() throws {
+        let rule = PostProcessRule(
+            name: "Exact", pattern: "\u{301}x.rar", action: .builtInUnrar)
+        let row = FileEntry(name: "d/\u{301}x.rar", status: .ok)
+        let match = try #require(PostProcessRules(rules: [rule]).firstMatch(inRows: [row]))
+        #expect(PostProcessRules.payloadName(for: match.file) == "d/\u{301}x.rar")
+    }
+
     @Test func anUnsafeOnDiskNameIsRefusedEvenUnderASafeShownName() {
         for disk in [
             "%2E%2E/real.rar", ".hidden.rar", "", "sub/.hidden.rar", "a//b.rar", "sub/../x.rar",
-            "%2Fetc/x.rar", "sub/", "./x.rar",
+            "%2Fetc/x.rar", "sub/", "./x.rar", "a//\u{301}b.rar", "%2F\u{301}x.rar",
+            "sub/../\u{301}x.rar",
         ] {
             let file = FileEntry(name: "safe.rar", status: .ok, diskName: disk)
             #expect(PostProcessRules.payloadName(for: file) == nil, "\(disk)")

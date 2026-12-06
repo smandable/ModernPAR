@@ -282,11 +282,11 @@ public enum Par1Parser {
                 String(data: trimTrailingZeroPairs(nameBytes), encoding: .utf16LittleEndian) ?? ""
             // Spec says the name carries no path; never trust that on disk-bound input. Strip any
             // path components here so Phase 2 verify can't be steered outside the set folder.
-            let name = decoded.split(separator: "/").last.map(String.init) ?? decoded
+            let name = PathText.lastPart(decoded)
             // What survives must still be a file name: an empty name, `.`, `..` or `/` would make
             // the set's own folder (or its parent) a member, which a repair moves aside, and no
             // file on disk can carry a NUL.
-            guard !name.isEmpty, name != ".", name != "..", !name.contains("/"),
+            guard !name.isEmpty, name != ".", name != "..", !PathText.containsSlash(name),
                 !name.unicodeScalars.contains("\u{0}")
             else {
                 throw ParseError.malformedFileList

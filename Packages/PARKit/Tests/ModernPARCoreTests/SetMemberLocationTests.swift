@@ -20,6 +20,10 @@ struct SetMemberLocationTests {
         for name in ["", "../escape.bin", "a/../../escape.bin", "..", ".", "./"] {
             #expect(SetMemberLocation.url(ofMember: name, inSetFolder: folder) == nil, "\(name)")
         }
+        #expect(SetMemberLocation.url(ofMember: "../\u{301}x", inSetFolder: folder) == nil)
+        #expect(
+            SetMemberLocation.url(ofMember: "\u{301}d/x", inSetFolder: folder)?.path
+                == "/Users/someone/Downloads/Set/\u{301}d/x")
         // A sibling folder sharing the set folder's name as a prefix is still outside.
         #expect(SetMemberLocation.url(ofMember: "../Set2/x", inSetFolder: folder) == nil)
     }

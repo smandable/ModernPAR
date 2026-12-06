@@ -188,6 +188,18 @@ struct Par1HardeningTests {
         }
     }
 
+    /// A `/` followed by a combining mark is still a separator: only the last part is the
+    /// name, so the member stays in the set's folder.
+    @Test func aRosterNameIsCutAtEverySlash() throws {
+        let parsed = try Par1Parser.parse(
+            Par1Builder.archive(files: [entry("../\u{301}b", Data([1, 2]))]))
+        #expect(parsed.files.map(\.name) == ["\u{301}b"])
+        #expect(throws: Par1Parser.ParseError.malformedFileList) {
+            _ = try Par1Parser.parse(
+                Par1Builder.archive(files: [entry("a/\u{301}/", Data([1, 2]))]))
+        }
+    }
+
     // MARK: - Roster names
 
     /// Two roster entries with one name: the intact file on disk stays where it is.

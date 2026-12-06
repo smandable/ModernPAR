@@ -439,7 +439,7 @@ public final class CreateModel {
     }
 
     private nonisolated static func components(_ path: String) -> [String] {
-        path.split(separator: "/").map(String.init)
+        PathText.parts(path)
     }
 
     nonisolated static func volumeID(_ path: String) -> (any NSObjectProtocol)? {

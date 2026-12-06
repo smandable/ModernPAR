@@ -54,7 +54,7 @@ public enum SetMemberPaths {
         let rootReal = realPath(root.path) ?? root.standardizedFileURL.path
         var relatives: Set<String> = []
         for name in names where shapeProblem(name) == nil {
-            var parts = name.split(separator: "/", omittingEmptySubsequences: false)
+            var parts = PathText.parts(name, omittingEmpty: false)
             guard parts.count > 1 else { continue }
             parts.removeLast()
             relatives.insert(parts.joined(separator: "/"))
@@ -75,7 +75,7 @@ public enum SetMemberPaths {
 
     /// An empty name, or a component that is empty, `.` or `..`.
     public static func shapeProblem(_ name: String) -> String? {
-        let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+        let parts = PathText.parts(name, omittingEmpty: false)
         guard !name.isEmpty, !parts.contains(where: { $0.isEmpty || $0 == "." || $0 == ".." })
         else {
             return
@@ -131,7 +131,7 @@ public enum SetMemberPaths {
     /// exists (a link member resolves to its target), otherwise of its deepest existing folder
     /// plus the rest of the name.
     private static func resolvedKey(_ name: String, root: URL, caseSensitive: Bool) -> String? {
-        var parts = name.split(separator: "/").map(String.init)
+        var parts = PathText.parts(name)
         var rest: [String] = []
         while true {
             let path = parts.isEmpty ? root.path : root.path + "/" + parts.joined(separator: "/")
@@ -152,7 +152,7 @@ public enum SetMemberPaths {
     private static func linkProblem(
         _ name: String, root: URL, rootReal: String, safeFolders: inout Set<String>
     ) -> String? {
-        let parts = name.split(separator: "/").map(String.init)
+        let parts = PathText.parts(name)
         var relative = ""
         for (index, part) in parts.enumerated() {
             relative = relative.isEmpty ? part : relative + "/" + part

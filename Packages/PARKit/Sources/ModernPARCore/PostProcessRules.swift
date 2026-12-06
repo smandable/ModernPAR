@@ -139,7 +139,7 @@ public struct PostProcessRules: Sendable, Equatable, Codable {
     }
 
     private static func rule(_ rule: PostProcessRule, matches file: FileEntry) -> Bool {
-        func fileName(_ path: String) -> String { String(path.split(separator: "/").last ?? "") }
+        func fileName(_ path: String) -> String { PathText.lastPart(path) }
         guard rule.matches(fileName(file.name)) else { return false }
         switch rule.action {
         case .builtInUnrar, .builtInUnzip, .builtIn7z:
@@ -158,10 +158,12 @@ public struct PostProcessRules: Sendable, Equatable, Codable {
     /// `SetMemberLocation`, which refuses a symbolic link out of the folder.
     public static func payloadName(for file: FileEntry) -> String? {
         let name = file.nameOnDisk
-        let parts = name.split(separator: "/", omittingEmptySubsequences: false)
+        let parts = PathText.parts(name, omittingEmpty: false)
         guard !name.isEmpty, !parts.isEmpty,
-            !parts.contains(where: { $0.isEmpty || $0.hasPrefix(".") || $0 == "%2E%2E" }),
-            !name.hasPrefix("%2F")
+            !parts.contains(where: {
+                $0.isEmpty || PathText.hasPrefix($0, ".") || $0 == "%2E%2E"
+            }),
+            !PathText.hasPrefix(name, "%2F")
         else { return nil }
         return name
     }

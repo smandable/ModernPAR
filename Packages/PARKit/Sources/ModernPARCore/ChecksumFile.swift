@@ -461,16 +461,16 @@ public enum ChecksumFileParser {
         for scalar in name.unicodeScalars where scalar.value < 0x20 || scalar.value == 0x7F {
             return nil
         }
-        let slashed = name.replacingOccurrences(of: "\\", with: "/")
-        if slashed.hasPrefix("/") { return nil }
+        let slashed = PathText.slashed(name)
+        if PathText.hasPrefix(slashed, "/") { return nil }
         let utf8 = Array(slashed.utf8)
         if utf8.count >= 2, utf8[1] == UInt8(ascii: ":"),
             (0x41...0x5A).contains(utf8[0]) || (0x61...0x7A).contains(utf8[0])
         {
             return nil
         }
-        var components: [Substring] = []
-        for component in slashed.split(separator: "/", omittingEmptySubsequences: true) {
+        var components: [String] = []
+        for component in PathText.parts(slashed) {
             if component == "." { continue }
             if component == ".." { return nil }
             components.append(component)

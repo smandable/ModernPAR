@@ -184,6 +184,17 @@ struct ChecksumFileParserTests {
         )
     }
 
+    /// A `/` or `\\` followed by a combining mark is still a separator.
+    @Test func aSeparatorBeforeACombiningMarkIsStillASeparator() throws {
+        let text =
+            "../\u{301}b 00000001\n/\u{301}x 00000002\n\\\u{301}x 00000003\n"
+            + "sub/..\\..\\\u{301}y 00000004\nd/\u{301}e 00000005\nf\\\u{301}g 00000006\n"
+        let list = try parse(text, .sfv)
+        #expect(
+            list.entries.map(\.relativePath) == [nil, nil, nil, nil, "d/\u{301}e", "f/\u{301}g"])
+        #expect(ChecksumFileParser.safeRelativePath("a/./\u{301}b") == "a/\u{301}b")
+    }
+
     @Test func controlCharactersAndNULAreRefused() throws {
         var data = Data("a".utf8)
         data.append(0)
