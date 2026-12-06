@@ -97,15 +97,20 @@ struct Par1TestHooks: Sendable {
     /// Repair: each rebuilt temporary, after its last byte is handed to the disk and before
     /// it is checked.
     var beforeCheckingRebuild: (@Sendable (URL) -> Void)?
+    /// Repair: each rebuilt file's final location, after whatever occupied it moved aside and
+    /// before the rebuilt file moves in.
+    var beforePlacingRebuild: (@Sendable (URL) -> Void)?
 
     init(
         afterHashing: (@Sendable () -> Void)? = nil,
         beforeFinishingVolume: (@Sendable (URL) -> Void)? = nil,
-        beforeCheckingRebuild: (@Sendable (URL) -> Void)? = nil
+        beforeCheckingRebuild: (@Sendable (URL) -> Void)? = nil,
+        beforePlacingRebuild: (@Sendable (URL) -> Void)? = nil
     ) {
         self.afterHashing = afterHashing
         self.beforeFinishingVolume = beforeFinishingVolume
         self.beforeCheckingRebuild = beforeCheckingRebuild
+        self.beforePlacingRebuild = beforePlacingRebuild
     }
 }
 
@@ -188,5 +193,58 @@ final class Par1ChunkReader {
         }
         position += UInt64(length)
         return chunk
+    }
+}
+
+/// Picks the names a repair moves files to inside one folder — `name.1` for a damaged file
+/// moved aside, `name.restored` for a rebuilt copy kept beside it — so that every one fits
+/// the folder's file-name limit and none is taken twice. A name too long for a suffix keeps
+/// as much of its start as fits, cut between characters.
+struct Par1NamePlanner {
+    let folder: URL
+    /// The longest file name the folder's volume accepts, in UTF-8 bytes.
+    let nameMax: Int
+    private var reserved: Set<String>
+
+    init(folder: URL, reserving names: [String]) {
+        self.folder = folder
+        let limit = pathconf(folder.path, _PC_NAME_MAX)
+        self.nameMax = limit > 0 ? limit : 255
+        self.reserved = Set(names.map(Self.key))
+    }
+
+    /// True when `name` can be a file name in this folder at all.
+    func fits(_ name: String) -> Bool { name.utf8.count <= nameMax }
+
+    /// A free `name.1`, `name.2`, … (for a damaged file moved aside).
+    mutating func backupName(for name: String) -> String {
+        free(name) { ".\($0)" }
+    }
+
+    /// A free `name.restored`, `name.restored2`, … (for a rebuilt copy kept beside it).
+    mutating func keptName(for name: String) -> String {
+        free(name) { $0 == 1 ? ".restored" : ".restored\($0)" }
+    }
+
+    private mutating func free(_ name: String, suffix: (Int) -> String) -> String {
+        var counter = 1
+        while true {
+            let tail = suffix(counter)
+            var stem = name
+            while !stem.isEmpty, stem.utf8.count + tail.utf8.count > nameMax { stem.removeLast() }
+            let candidate = stem + tail
+            let path = folder.appendingPathComponent(candidate).path
+            if !reserved.contains(Self.key(candidate)),
+                (try? FileManager.default.attributesOfItem(atPath: path)) == nil
+            {
+                reserved.insert(Self.key(candidate))
+                return candidate
+            }
+            counter += 1
+        }
+    }
+
+    private static func key(_ name: String) -> String {
+        name.precomposedStringWithCanonicalMapping.lowercased()
     }
 }

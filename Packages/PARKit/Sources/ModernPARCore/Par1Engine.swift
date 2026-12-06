@@ -412,6 +412,26 @@ public final class Par1Engine: PAR2Engine, Sendable {
         }
 
         // ── 1. Check ──────────────────────────────────────────────────────────────────
+        // Every name the commit step will create must fit this disk, and the damaged files
+        // it will move aside get their backup names now.
+        let targets = badInSet.map { outcomes[$0].file }
+        let targetNames = renames.map(\.file.name) + targets.map(\.name)
+        var planner = Par1NamePlanner(folder: set.folder, reserving: targetNames)
+        if let long = targetNames.first(where: { !planner.fits($0) }) {
+            continuation.yield(
+                .logLine(
+                    "\"\(long)\" is longer than a file name on this disk can be, so it cannot be restored here."
+                ))
+            throw EngineError.engine(
+                code: 7, message: "a file name in the set is too long for this disk")
+        }
+        var backups: [String: String] = [:]
+        for name in targetNames {
+            let path = set.folder.appendingPathComponent(name).path
+            if (try? FileManager.default.attributesOfItem(atPath: path)) != nil {
+                backups[name] = planner.backupName(for: name)
+            }
+        }
         for rename in renames {
             let source = set.folder.appendingPathComponent(rename.from)
             do {
@@ -425,9 +445,11 @@ public final class Par1Engine: PAR2Engine, Sendable {
             }
         }
 
+        // Rebuilds not yet placed when the run ends are deleted: their damaged originals
+        // were never moved, so the folder holds what it held, and the next repair rebuilds
+        // them again. Only a rebuild whose original was already moved aside is kept (below).
         var writers: [Par1RecoveryWriter] = []
         defer { for writer in writers { writer.discardIfUnfinished() } }
-        let targets = badInSet.map { outcomes[$0].file }
         if let decoder, !badInSet.isEmpty {
             // Sources: intact in-set files (per the decoder's positions) and the used volumes,
             // read where they are now — a renamed file under the name it was found with.
@@ -504,14 +526,39 @@ public final class Par1Engine: PAR2Engine, Sendable {
         pool.closeAll()
 
         // ── 3. Commit ─────────────────────────────────────────────────────────────────
+        // If a move fails, the file moved aside for it goes back; a rebuilt file whose
+        // original cannot go back is kept beside it, so the folder never ends up with the
+        // original moved aside and its verified replacement deleted.
         committing = true
         let manager = FileManager.default
+        func moveAside(_ url: URL) throws -> URL? {
+            let name = url.lastPathComponent
+            guard (try? manager.attributesOfItem(atPath: url.path)) != nil else { return nil }
+            let backup = set.folder.appendingPathComponent(
+                backups[name] ?? planner.backupName(for: name))
+            try Self.move(url, asideTo: backup, continuation: continuation)
+            return backup
+        }
+        func putBack(_ backup: URL, to url: URL) -> Bool {
+            do {
+                try manager.moveItem(at: backup, to: url)
+                continuation.yield(
+                    .logLine("Put the damaged \"\(url.lastPathComponent)\" back where it was."))
+                return true
+            } catch {
+                continuation.yield(
+                    .logLine(
+                        "Could not put the damaged \"\(url.lastPathComponent)\" back: \(error.localizedDescription). It is still \"\(backup.lastPathComponent)\"."
+                    ))
+                return false
+            }
+        }
         for rename in renames {
             let source = set.folder.appendingPathComponent(rename.from)
             let target = set.folder.appendingPathComponent(rename.file.name)
             // The target name is bad (missing/corrupt) or this entry would not be renamed;
             // a lingering corrupt file under the roster name moves aside as a .1 backup.
-            try moveAside(target, continuation: continuation)
+            let backup = try moveAside(target)
             do {
                 try manager.moveItem(at: source, to: target)
                 continuation.yield(
@@ -521,6 +568,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
                     .logLine(
                         "Could not rename \"\(rename.from)\" to \"\(rename.file.name)\": \(error.localizedDescription)"
                     ))
+                if let backup { _ = putBack(backup, to: target) }
                 throw EngineError.engine(code: 1, message: "a misnamed file could not be renamed")
             }
         }
@@ -529,7 +577,8 @@ public final class Par1Engine: PAR2Engine, Sendable {
         // squatting on a "missing" file's name, which must never be deleted to land the
         // recovered file. (Phase 8 review: removeItem on a directory is recursive.)
         for (writer, file) in zip(writers, targets) {
-            try moveAside(writer.finalURL, continuation: continuation)
+            let backup = try moveAside(writer.finalURL)
+            hooks.beforePlacingRebuild?(writer.finalURL)
             do {
                 try writer.commit()
             } catch {
@@ -537,6 +586,9 @@ public final class Par1Engine: PAR2Engine, Sendable {
                     .logLine(
                         "Could not put the restored \"\(file.name)\" in place: \(error.localizedDescription)"
                     ))
+                if let backup, !putBack(backup, to: writer.finalURL) {
+                    writer.keep(as: planner.keptName(for: file.name), continuation: continuation)
+                }
                 throw EngineError.engine(
                     code: 3, message: "a restored file could not be put in place")
             }
@@ -548,13 +600,11 @@ public final class Par1Engine: PAR2Engine, Sendable {
         }
     }
 
-    /// Moves whatever occupies `url` (a file, a link, a folder) to the first free
-    /// `name.N`, and logs it only once it has moved.
-    private static func moveAside(
-        _ url: URL, continuation: AsyncStream<EngineEvent>.Continuation
+    /// Moves whatever occupies `url` (a file, a link, a folder) to `backup`, and logs it only
+    /// once it has moved. Never replaces: a backup name taken since it was chosen fails.
+    private static func move(
+        _ url: URL, asideTo backup: URL, continuation: AsyncStream<EngineEvent>.Continuation
     ) throws {
-        guard (try? FileManager.default.attributesOfItem(atPath: url.path)) != nil else { return }
-        let backup = uniqueBackupURL(for: url)
         do {
             try FileManager.default.moveItem(at: url, to: backup)
         } catch {
@@ -595,19 +645,6 @@ public final class Par1Engine: PAR2Engine, Sendable {
             values.isRegularFile == true, let size = values.fileSize
         else { return nil }
         return UInt64(size)
-    }
-
-    /// `name.1`, `name.2`, … — the PAR2 engine's damaged-file backup convention. A name held
-    /// by anything, a dangling link included, is taken.
-    private static func uniqueBackupURL(for url: URL) -> URL {
-        var counter = 1
-        while true {
-            let candidate = url.appendingPathExtension("\(counter)")
-            if (try? FileManager.default.attributesOfItem(atPath: candidate.path)) == nil {
-                return candidate
-            }
-            counter += 1
-        }
     }
 }
 
@@ -954,6 +991,25 @@ private final class Par1RecoveryWriter {
     func discardIfUnfinished() {
         guard !committed else { return }
         try? FileManager.default.removeItem(at: tempURL)
+    }
+
+    /// Keeps the sealed file under the visible name `name` beside its final location, for a
+    /// commit that cannot place it; logs where it is. If even that move fails, the file stays
+    /// under its hidden temporary name, and the log says so.
+    func keep(as name: String, continuation: AsyncStream<EngineEvent>.Continuation) {
+        committed = true
+        let kept = finalURL.deletingLastPathComponent().appendingPathComponent(name)
+        do {
+            try FileManager.default.moveItem(at: tempURL, to: kept)
+            continuation.yield(
+                .logLine(
+                    "Kept the restored \"\(finalURL.lastPathComponent)\" as \"\(name)\"."))
+        } catch {
+            continuation.yield(
+                .logLine(
+                    "Kept the restored \"\(finalURL.lastPathComponent)\" as the hidden file \"\(tempURL.lastPathComponent)\"."
+                ))
+        }
     }
 }
 

@@ -626,4 +626,119 @@ struct Par1HardeningTests {
         #expect(try contents(of: folder) == before)
         #expect(try Data(contentsOf: target) == damaged)
     }
+
+    // MARK: - Long names and commit failures
+
+    /// A damaged file whose name is as long as the disk allows is still repaired; the
+    /// damaged copy moved aside gets a backup name shortened to fit.
+    @Test func aDamagedFileWithTheLongestNameIsRepaired() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let longName = String(repeating: "n", count: 251) + ".dat"
+        #expect(longName.utf8.count == 255)
+        let urls = try makeFiles(2, in: folder)
+        let long = folder.appendingPathComponent(longName)
+        let original = Data([0x51, 0x52])
+        try original.write(to: long)
+        #expect(
+            await create("set.par", files: urls + [long], volumes: 1, in: folder)
+                == .createdSuccessfully)
+        try Data([0, 0]).write(to: long)
+
+        let events = try await run(anchor: "set.par", in: folder, autoRepair: true)
+        #expect(finalStatus(events) == .restoredSuccessfully)
+        #expect(try Data(contentsOf: long) == original)
+        let backup = String(repeating: "n", count: 251) + ".d.1"
+        #expect(try Data(contentsOf: folder.appendingPathComponent(backup)) == Data([0, 0]))
+    }
+
+    /// A roster name longer than any file name on the disk is refused before the folder is
+    /// touched.
+    @Test func aNameTooLongForTheDiskIsRefusedBeforeAnythingChanges() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let present = Data([0x41, 0x42])
+        try present.write(to: folder.appendingPathComponent("a.bin"))
+        let longName = String(repeating: "q", count: 300)
+        // Volume 1 is the XOR of both files: "x" (78 00) = 41 42 ^ 39 42.
+        try writeSet([entry("a.bin", present), entry(longName, Data([0x39, 0x42]))], in: folder)
+        let before = try contents(of: folder)
+
+        let events = try await run(anchor: "set.par", in: folder, autoRepair: true)
+        #expect(finalStatus(events) == .cannotRestore)
+        #expect(logs(events).contains { $0.contains("longer than a file name on this disk") })
+        #expect(logs(events).contains { $0.contains("Nothing in the folder was changed") })
+        #expect(try contents(of: folder) == before)
+    }
+
+    /// A rebuilt file that cannot be put in place after its damaged original was moved
+    /// aside — and whose original cannot go back — is kept beside it under a visible name.
+    /// The other damaged file, not reached yet, is left as it was.
+    @Test func aRebuildThatCannotBePlacedIsKept() async throws {
+        let folder = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        var damaged: [String: Data] = [:]
+        var originals: [String: Data] = [:]
+        for name in ["two.dat", "four.dat"] {
+            let url = folder.appendingPathComponent(name)
+            originals[name] = try Data(contentsOf: url)
+            var data = originals[name]!
+            data[3] ^= 0xFF
+            try data.write(to: url)
+            damaged[name] = data
+        }
+        // Something takes the name back the moment the damaged file has moved aside.
+        let engine = Par1Engine(
+            openFileBudget: Par1FilePool.defaultBudget,
+            hooks: Par1TestHooks(beforePlacingRebuild: { url in
+                try? Data("squatter".utf8).write(to: url)
+            }))
+        let events = try await run(
+            anchor: "fivefiles.par", in: folder, autoRepair: true, engine: engine)
+
+        #expect(finalStatus(events) == .cannotRestore)
+        #expect(logs(events).contains { $0.contains("stopped part way") })
+        let first = try #require(
+            ["two.dat", "four.dat"].first {
+                FileManager.default.fileExists(
+                    atPath: folder.appendingPathComponent("\($0).restored").path)
+            })
+        let second = first == "two.dat" ? "four.dat" : "two.dat"
+        #expect(
+            try Data(contentsOf: folder.appendingPathComponent("\(first).restored"))
+                == originals[first])
+        #expect(try Data(contentsOf: folder.appendingPathComponent("\(first).1")) == damaged[first])
+        #expect(try Data(contentsOf: folder.appendingPathComponent(second)) == damaged[second])
+        #expect(try !contents(of: folder).contains { $0.hasPrefix(".modernpar-recover-") })
+    }
+
+    /// When the damaged original can go back, it does, and the folder holds what it held.
+    @Test func aRebuildThatCannotBePlacedPutsTheOriginalBack() async throws {
+        let folder = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let target = folder.appendingPathComponent("three.dat")
+        var damaged = try Data(contentsOf: target)
+        damaged[5] ^= 0xFF
+        try damaged.write(to: target)
+        let before = try contents(of: folder)
+        // The rebuilt file disappears before it can move in.
+        let engine = Par1Engine(
+            openFileBudget: Par1FilePool.defaultBudget,
+            hooks: Par1TestHooks(beforePlacingRebuild: { url in
+                let names =
+                    (try? FileManager.default.contentsOfDirectory(
+                        atPath: url.deletingLastPathComponent().path)) ?? []
+                for name in names where name.hasPrefix(".modernpar-recover-") {
+                    try? FileManager.default.removeItem(
+                        at: url.deletingLastPathComponent().appendingPathComponent(name))
+                }
+            }))
+        let events = try await run(
+            anchor: "fivefiles.par", in: folder, autoRepair: true, engine: engine)
+
+        #expect(finalStatus(events) == .cannotRestore)
+        #expect(logs(events).contains { $0.contains("Put the damaged \"three.dat\" back") })
+        #expect(try contents(of: folder) == before)
+        #expect(try Data(contentsOf: target) == damaged)
+    }
 }
