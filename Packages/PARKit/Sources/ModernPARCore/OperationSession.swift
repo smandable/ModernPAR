@@ -1191,6 +1191,8 @@ public final class OperationSession {
                 progress = 1
                 if case .failure(let error) = result {
                     lastError = error
+                    // Why it failed, in a sentence, when there is one.
+                    var failureLine: String?
                     switch error {
                     case .cancelled:
                         // Either cancel() already restored terminal state (task cancellation),
@@ -1206,11 +1208,13 @@ public final class OperationSession {
                         }
                     case .notImplemented:
                         docStatus = .internalError
+                        failureLine = "Operation failed: not implemented yet."
                         log.append("Operation failed: not implemented yet.")
                     case .launchFailed(let reason):
                         // A verdict the engine already published (the create engine's
                         // .createFailed, the checksum engine's .notChecksumFile) stands.
                         settleFailure(verifyFallback: .notValid)
+                        failureLine = "Could not start the operation: \(reason)"
                         log.append("Could not start the operation: \(reason)")
                     case .engine(let code, let message):
                         settleFailure(verifyFallback: .internalError)
@@ -1219,21 +1223,26 @@ public final class OperationSession {
                         if log.last != message {
                             log.append("Engine failed (code \(code)): \(message)")
                         }
-                        if runKind == .extract { failureReason = message }
+                        failureLine = message
                     case .passwordNeeded:
                         docStatus = .extractionFailed
+                        failureLine =
+                            "This archive is password-protected — enter the password to extract it."
                         log.append(
                             "This archive is password-protected — enter the password to extract it."
                         )
                     case .badPassword:
                         docStatus = .extractionFailed
+                        failureLine = "The password is wrong (or the encrypted data is damaged)."
                         log.append("The password is wrong (or the encrypted data is damaged).")
                     case .volumeMissing(let name):
                         docStatus = .extractionFailed
-                        let line = "A required volume is missing: \(name)"
-                        log.append(line)
-                        failureReason = line
+                        failureLine = "A required volume is missing: \(name)"
+                        log.append("A required volume is missing: \(name)")
                     }
+                    // Every failure that has a reason shows it after the status line. Only an
+                    // extraction's reasons are sentences meant for the user.
+                    if runKind == .extract { failureReason = failureLine }
                     // Some files were placed before the archive failed: say the result is
                     // partial, not a bare failure.
                     if docStatus == .extractionFailed, let tally = partialDelivery() {

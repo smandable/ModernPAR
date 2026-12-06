@@ -97,6 +97,29 @@ struct RunFailureStatusTests {
         session.apply([.finished(.failure(.launchFailed("session has no archive bookmark")))])
         #expect(session.docStatus == .extractionFailed)
         #expect(session.lastRunEnd?.status == .extractionFailed)
+        // The reason shows after the status line, as an engine failure's does.
+        #expect(
+            session.failureReason
+                == "Could not start the operation: session has no archive bookmark")
+    }
+
+    /// Every extraction failure that has a reason carries it to the status area.
+    @Test func everyExtractionFailureCarriesItsReason() {
+        let cases: [(EngineError, String)] = [
+            (.badPassword, "The password is wrong (or the encrypted data is damaged)."),
+            (
+                .passwordNeeded,
+                "This archive is password-protected — enter the password to extract it."
+            ),
+            (.volumeMissing("movie.part2.rar"), "A required volume is missing: movie.part2.rar"),
+        ]
+        for (error, reason) in cases {
+            let session = extracting()
+            session.apply([.finished(.failure(error))])
+            #expect(session.failureReason == reason)
+            #expect(session.log.filter { $0 == reason }.count == 1)
+            session.cancel()
+        }
     }
 
     /// A verify that fails before claiming a status reads as failed, and one whose engine
