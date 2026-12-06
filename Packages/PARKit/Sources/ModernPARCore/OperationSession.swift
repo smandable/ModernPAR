@@ -59,6 +59,10 @@ public final class OperationSession {
             preservingHistory: Bool)
     }
     private var pendingGrantAction: PendingGrantAction?
+    /// The verify a declined folder grant set aside, kept so the banner's Grant Folder Access…
+    /// runs that same verify once access is given: a Verify Only must not come back as a
+    /// Verify that repairs and post-processes. Cleared when anything else runs or opens.
+    private var declinedVerify: (autoRepair: Bool, verifyOnly: Bool)?
     /// What the user opened (file or folder) and the `.par2`/`.par` it anchored to — kept so
     /// Verify can hand the engine a route with fresh security-scoped bookmarks.
     public private(set) var openedURL: URL?
@@ -458,6 +462,15 @@ public final class OperationSession {
         }
     }
 
+    /// Grant Folder Access… after a declined grant: asks again for the verify the decline set
+    /// aside, as it was asked for, or a verify with `autoRepair` when none was set aside.
+    public func requestDeclinedVerify(using engine: any PAR2Engine, autoRepair: Bool) {
+        let declined = declinedVerify
+        requestVerify(
+            using: engine, autoRepair: declined?.autoRepair ?? autoRepair,
+            verifyOnly: declined?.verifyOnly ?? false)
+    }
+
     /// Makes `url` this window's archive WITHOUT starting anything: the UI can then check
     /// `needsFolderGrant` and show the one-time folder grant BEFORE the extraction run is
     /// configured (destination panel, prompts). Two back-to-back open panels — destination,
@@ -765,6 +778,9 @@ public final class OperationSession {
         awaitingFolderGrant = false
         let wasExtract =
             if case .extract = pendingGrantAction { true } else { anchorIsArchive }
+        if case .verify(let autoRepair, let verifyOnly) = pendingGrantAction {
+            declinedVerify = (autoRepair, verifyOnly)
+        }
         pendingGrantAction = nil
         docStatus = .folderAccessNeeded
         log.append(
@@ -1070,6 +1086,7 @@ public final class OperationSession {
         placedURL = nil
         lastError = nil
         failureReason = nil
+        declinedVerify = nil
         extractGate = nil
         reportedLateCancel = false
         if !keepingDocument {

@@ -824,13 +824,15 @@ public struct SetWindow: View {
     }
 
     /// The banner / File-menu action after a declined grant: re-run whatever the window
-    /// was about to do, which routes back through the grant flow.
+    /// was about to do, as it was asked for (a Verify Only stays one), which routes back
+    /// through the grant flow.
     private func grantFolderAccess() {
         guard !session.isBusy, session.anchorURL != nil else { return }
         if isArchiveSession {
             startExtraction()
         } else {
-            session.requestVerify(using: model.par2Engine, autoRepair: model.settings.autoRepair)
+            session.requestDeclinedVerify(
+                using: model.par2Engine, autoRepair: model.settings.autoRepair)
         }
     }
 

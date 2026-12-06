@@ -63,4 +63,79 @@ struct VerifyOnlyTests {
                 documentName: "set.par2", revealURL: nil, unattended: false))
         #expect(notice?.outcome == .allFilesOK)
     }
+
+    // MARK: After a declined folder grant
+
+    /// Records the route of each run it is asked for, and stays silent.
+    final class RecordingEngine: PAR2Engine, @unchecked Sendable {
+        var routes: [SessionRoute] = []
+        func run(_ route: SessionRoute) -> AsyncStream<EngineEvent> {
+            routes.append(route)
+            return AsyncStream { _ in }
+        }
+    }
+
+    /// A copy of the fixture set opened (parse only) in a folder the test process can then
+    /// no longer read, so a verify needs the folder grant. Callers must `restore` the folder.
+    private func setNeedingAGrant() async throws -> (session: OperationSession, folder: URL) {
+        let source = OpenSessionTests.fixtures.appendingPathComponent("par2cmdline")
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("declined-verify-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.copyItem(at: source, to: folder)
+        let session = OperationSession()
+        session.open(folder.appendingPathComponent("set.par2"))
+        await session.task?.value
+        try #require(session.anchorURL != nil)
+        try FileManager.default.setAttributes([.posixPermissions: 0o300], ofItemAtPath: folder.path)
+        try #require(session.needsFolderGrant)
+        return (session, folder)
+    }
+
+    private func restore(_ folder: URL) {
+        try? FileManager.default.setAttributes(
+            [.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        try? FileManager.default.removeItem(at: folder)
+    }
+
+    /// Verify Only, grant panel cancelled, then Grant Folder Access…: the run that follows is
+    /// still Verify Only — no repair, and a green end arms no post-processing.
+    @Test func aDeclinedVerifyOnlyComesBackAsVerifyOnly() async throws {
+        let (session, folder) = try await setNeedingAGrant()
+        defer { restore(folder) }
+        defer { session.cancel() }
+        let engine = RecordingEngine()
+        session.requestVerify(using: engine, autoRepair: false, verifyOnly: true)
+        #expect(session.awaitingFolderGrant)
+        session.folderGrantDeclined()
+        #expect(session.docStatus == .folderAccessNeeded)
+
+        // Access is given (here: the folder becomes readable) and the banner asks again,
+        // with automatic repair on in Settings.
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        session.requestDeclinedVerify(using: engine, autoRepair: true)
+        #expect(engine.routes.count == 1)
+        #expect(engine.routes.first?.autoRepair == false)
+        session.apply([
+            .docStatusChanged(.allFilesOK), .finished(.success(OperationSummary())),
+        ])
+        #expect(session.postProcessReady == 0)
+        #expect(session.lastRunEnd?.triggersPostProcess == false)
+    }
+
+    /// The set-aside verify belongs to the decline: once a run has started, the banner's
+    /// fallback (the Settings choice) applies again.
+    @Test func theSetAsideVerifyIsUsedOnce() async throws {
+        let (session, folder) = try await setNeedingAGrant()
+        defer { restore(folder) }
+        defer { session.cancel() }
+        let engine = RecordingEngine()
+        session.requestVerify(using: engine, autoRepair: false, verifyOnly: true)
+        session.folderGrantDeclined()
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.path)
+        session.requestDeclinedVerify(using: engine, autoRepair: true)
+        session.apply([.docStatusChanged(.allFilesOK), .finished(.success(OperationSummary()))])
+        session.requestDeclinedVerify(using: engine, autoRepair: true)
+        #expect(engine.routes.count == 2)
+        #expect(engine.routes.last?.autoRepair == true)
+    }
 }
