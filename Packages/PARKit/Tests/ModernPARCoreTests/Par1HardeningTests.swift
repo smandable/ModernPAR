@@ -371,4 +371,63 @@ struct Par1HardeningTests {
         #expect(try Data(contentsOf: urls[1]) == Data([0xEE, 0xEE]))
         #expect(!logs(events).contains { $0.contains("aside") || $0.contains("Renamed") })
     }
+
+    // MARK: - Decoder
+
+    /// With three volumes on hand and two files missing, a volume pair that happens to be
+    /// singular is not the end: another pair solves it.
+    @Test func decoderFindsASolvableVolumeChoice() throws {
+        let missing = [7, 24]
+        let intact = (1...24).filter { !missing.contains($0) }
+        #expect(
+            Par1RS.Decoder(
+                missing: missing, intact: intact, availableVolumes: [1, 4], fileCount: 24) == nil)
+        #expect(
+            Par1RS.Decoder(
+                missing: missing, intact: intact, availableVolumes: [1, 5], fileCount: 24) != nil)
+        let decoder = try #require(
+            Par1RS.Decoder(
+                missing: missing, intact: intact, availableVolumes: [1, 4, 5], fileCount: 24))
+        #expect(decoder.usedVolumes == [1, 5])
+    }
+
+    /// The same damage end to end: files 7 and 24 of a 24-file set gone, only p01, p04 and
+    /// p05 left. The repair restores both.
+    @Test func aRepairUsesAnotherVolumeChoiceWhenTheFirstIsSingular() async throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let urls = try makeFiles(24, in: folder)
+        #expect(
+            await create("set.par", files: urls, volumes: 5, in: folder) == .createdSuccessfully)
+        for name in ["set.p02", "set.p03"] {
+            try FileManager.default.removeItem(at: folder.appendingPathComponent(name))
+        }
+        try FileManager.default.removeItem(at: urls[6])
+        try FileManager.default.removeItem(at: urls[23])
+
+        let events = try await run(anchor: "set.par", in: folder, autoRepair: true)
+        #expect(finalStatus(events) == .restoredSuccessfully)
+        #expect(try Data(contentsOf: urls[6]) == Data([6, 0x01]))
+        #expect(try Data(contentsOf: urls[23]) == Data([23, 0x01]))
+    }
+
+    /// When no choice can work the search ends in "cannot restore" rather than grinding
+    /// through every combination. 7³ = 24³ in this field, so any two volumes whose numbers
+    /// differ by a multiple of 3 give two proportional rows for files 7 and 24: with 85 such
+    /// volumes (3,570 pairs) none solves, and the search stops at its cap.
+    @Test func anUnsolvableChoiceEndsTheBoundedSearch() {
+        let missing = [7, 24]
+        let intact = (1...24).filter { !missing.contains($0) }
+        let volumes = Array(stride(from: 1, through: 253, by: 3))
+        #expect(volumes.count == 85)
+        #expect(
+            Par1RS.Decoder(
+                missing: missing, intact: intact, availableVolumes: volumes, fileCount: 24)
+                == nil)
+        // One volume from another residue class makes it solvable again.
+        #expect(
+            Par1RS.Decoder(
+                missing: missing, intact: intact, availableVolumes: volumes + [2], fileCount: 24)
+                != nil)
+    }
 }

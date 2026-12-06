@@ -120,9 +120,10 @@ public enum Par1RS {
         let usedVolumes: [Int]
 
         /// Builds the decode matrix for `missing` (1-based file indices) given `intact`
-        /// (the remaining 1-based file indices) and the available volume numbers, of which
-        /// the first `missing.count` are used. nil when there aren't enough volumes or the
-        /// submatrix is singular.
+        /// (the remaining 1-based file indices) and the available volume numbers. The first
+        /// `missing.count` volumes are used when they solve the system; when they happen to
+        /// be singular for this damage, other choices are tried (`solvableVolumes`). nil when
+        /// there aren't enough volumes or no choice tried solves it.
         public init?(
             missing: [Int], intact: [Int], availableVolumes: [Int], fileCount: Int
         ) {
@@ -131,7 +132,8 @@ public enum Par1RS {
                     missing: missing, intact: intact, volumes: availableVolumes,
                     fileCount: fileCount)
             else { return nil }
-            let used = Array(availableVolumes.prefix(missing.count))
+            guard let used = Par1RS.solvableVolumes(missing: missing, available: availableVolumes)
+            else { return nil }
             let n = fileCount
 
             // Build the n×n system: identity rows for intact files, Vandermonde rows for the
@@ -181,6 +183,38 @@ public enum Par1RS {
                 return out
             }
         }
+    }
+
+    /// How much matrix work one search for a solvable volume choice may do, in GF(2⁸)
+    /// multiply-adds (each choice costs about k³ for k missing files): a fraction of a second.
+    static let volumeSearchBudget = 50_000_000
+    /// The most volume choices one search tries.
+    static let maxVolumeChoices = 1000
+
+    /// The first `missing.count` volumes of `available`, in order, whose rows solve for the
+    /// missing files — the leading choice first, so a set that solved before uses the same
+    /// volumes. The full system is solvable exactly when the k×k block of those volumes'
+    /// coefficients at the missing positions is (the intact files' rows are identity rows).
+    /// The search is bounded by `volumeSearchBudget` and `maxVolumeChoices`.
+    static func solvableVolumes(missing: [Int], available: [Int]) -> [Int]? {
+        let k = missing.count
+        guard k >= 1, k <= available.count else { return nil }
+        let attempts = min(maxVolumeChoices, max(1, volumeSearchBudget / (k * k * k)))
+        var choice = Array(0..<k)  // indices into `available`, increasing
+        for _ in 0..<attempts {
+            let volumes = choice.map { available[$0] }
+            let block = volumes.map { v in
+                missing.map { j in coefficient(volume: v, fileIndex: j) }
+            }
+            if invert(block) != nil { return volumes }
+            // Next k-combination in lexicographic order; nil after the last.
+            var i = k - 1
+            while i >= 0, choice[i] == available.count - k + i { i -= 1 }
+            guard i >= 0 else { return nil }
+            choice[i] += 1
+            for j in (i + 1)..<k { choice[j] = choice[j - 1] + 1 }
+        }
+        return nil
     }
 
     /// True when the positions and volume numbers describe a system the math can build:
