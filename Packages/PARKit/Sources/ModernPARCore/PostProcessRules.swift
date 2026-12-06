@@ -123,15 +123,29 @@ public struct PostProcessRules: Sendable, Equatable, Codable {
     /// last component of a member in a subfolder, so `*.rar` finds `CD1/movie.rar`), and the
     /// matched row comes back so the caller can hand over the file on disk (`nameOnDisk`) —
     /// the one the engine verified, which a crafted Unicode name can differ from.
+    ///
+    /// An Open action hands that file to Finder or an app as it is, so its rule must match the
+    /// on-disk name as well: a set whose shown name says `Movie.mkv` and whose file is
+    /// `Movie.terminal` must not have the latter opened by a `*.mkv` rule. An extractor reads
+    /// the file's content as its own format, so for it the shown name is enough.
     public func firstMatch(inRows rows: [FileEntry]) -> (rule: PostProcessRule, file: FileEntry)? {
         for rule in allRules {
-            if let file = rows.first(where: {
-                rule.matches(String($0.name.split(separator: "/").last ?? ""))
-            }) {
+            if let file = rows.first(where: { Self.rule(rule, matches: $0) }) {
                 return (rule, file)
             }
         }
         return nil
+    }
+
+    private static func rule(_ rule: PostProcessRule, matches file: FileEntry) -> Bool {
+        func fileName(_ path: String) -> String { String(path.split(separator: "/").last ?? "") }
+        guard rule.matches(fileName(file.name)) else { return false }
+        switch rule.action {
+        case .builtInUnrar, .builtInUnzip, .builtIn7z:
+            return true
+        case .openInFinder, .openWithApp:
+            return file.diskName == nil || rule.matches(fileName(file.nameOnDisk))
+        }
     }
 
     /// The path (inside the set's folder) of the file a post-process action may be handed for

@@ -27,7 +27,8 @@ public enum PostProcessor {
             !session.anchorIsArchive
         else { return .none }
         // Patterns match the names the list shows; the action gets the file the engine
-        // verified (`nameOnDisk`), which a crafted Unicode name can differ from.
+        // verified (`nameOnDisk`), which a crafted Unicode name can differ from. An Open rule
+        // must match that file's own name too (`firstMatch(inRows:)`).
         guard let match = model.settings.postProcessRules.firstMatch(inRows: session.rows) else {
             if manual {
                 session.note("No post-processing rule matches the files in this set.")
