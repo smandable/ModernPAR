@@ -126,7 +126,11 @@ public enum Par1RS {
         public init?(
             missing: [Int], intact: [Int], availableVolumes: [Int], fileCount: Int
         ) {
-            guard !missing.isEmpty, missing.count <= availableVolumes.count else { return nil }
+            guard !missing.isEmpty, missing.count <= availableVolumes.count,
+                Par1RS.isValidSystem(
+                    missing: missing, intact: intact, volumes: availableVolumes,
+                    fileCount: fileCount)
+            else { return nil }
             let used = Array(availableVolumes.prefix(missing.count))
             let n = fileCount
 
@@ -177,6 +181,26 @@ public enum Par1RS {
                 return out
             }
         }
+    }
+
+    /// True when the positions and volume numbers describe a system the math can build:
+    /// 1…255 files, every position in range and listed exactly once across `missing` and
+    /// `intact`, and distinct volume numbers in 1…255. Anything else comes from a damaged
+    /// roster and must be refused, never reach the coefficient table's preconditions.
+    static func isValidSystem(
+        missing: [Int], intact: [Int], volumes: [Int], fileCount: Int
+    ) -> Bool {
+        guard (1...maxEntities).contains(fileCount),
+            missing.count + intact.count == fileCount
+        else { return false }
+        var seen = Set<Int>()
+        for position in missing + intact {
+            guard (1...fileCount).contains(position), seen.insert(position).inserted else {
+                return false
+            }
+        }
+        return volumes.allSatisfy { (1...maxEntities).contains($0) }
+            && Set(volumes).count == volumes.count
     }
 
     /// Gauss-Jordan inversion over GF(2⁸); nil for a singular matrix (the spec's Vandermonde

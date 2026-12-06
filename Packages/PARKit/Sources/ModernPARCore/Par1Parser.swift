@@ -36,11 +36,31 @@ public struct Par1FileEntry: Sendable, Equatable {
 
 public enum Par1Parser {
 
-    public enum ParseError: Error, Equatable {
+    public enum ParseError: Error, Equatable, CustomStringConvertible {
         case notPar1
         case truncatedHeader
         case unsupportedVersion(UInt32)
         case malformedFileList
+        /// More protected files than the format has recovery indices for (`Par1RS.maxEntities`).
+        case tooManyFiles(Int)
+
+        /// What the window shows when a PAR1 file is refused.
+        public var description: String {
+            switch self {
+            case .notPar1:
+                return "This is not a PAR1 file."
+            case .truncatedHeader:
+                return "The PAR1 file is cut short."
+            case .unsupportedVersion(let version):
+                return
+                    "The PAR1 file is version 0x\(String(version, radix: 16)), which ModernPAR cannot read."
+            case .malformedFileList:
+                return "The PAR1 file's list of files is damaged."
+            case .tooManyFiles(let count):
+                return
+                    "The PAR1 file lists \(count) protected files, more than the \(Par1RS.maxEntities) the format allows, so it is damaged and cannot be used."
+            }
+        }
     }
 
     /// `PAR` + five NUL bytes.
@@ -113,8 +133,11 @@ public enum Par1Parser {
             // path components here so Phase 2 verify can't be steered outside the set folder.
             let name = decoded.split(separator: "/").last.map(String.init) ?? decoded
             // What survives must still be a file name: an empty name, `.`, `..` or `/` would make
-            // the set's own folder (or its parent) a member, which a repair moves aside.
-            guard !name.isEmpty, name != ".", name != "..", !name.contains("/") else {
+            // the set's own folder (or its parent) a member, which a repair moves aside, and no
+            // file on disk can carry a NUL.
+            guard !name.isEmpty, name != ".", name != "..", !name.contains("/"),
+                !name.unicodeScalars.contains("\u{0}")
+            else {
                 throw ParseError.malformedFileList
             }
             files.append(
@@ -128,6 +151,10 @@ public enum Par1Parser {
             cursor += entrySize
         }
         guard files.count == expectedFiles else { throw ParseError.malformedFileList }
+        // Each protected file is one recovery index (1…255) in the Reed-Solomon math. A roster
+        // listing more is not a PAR1 set, and the decoder must never be asked to build it.
+        let inSetCount = files.reduce(0) { $0 + ($1.isInParitySet ? 1 : 0) }
+        guard inSetCount <= Par1RS.maxEntities else { throw ParseError.tooManyFiles(inSetCount) }
 
         // Set hash = MD5 of the concatenated full-file MD5s of in-set files. (03 §6)
         let inSetHashes = files.filter(\.isInParitySet).map(\.fileMD5.bytes)
