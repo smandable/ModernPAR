@@ -67,6 +67,19 @@ two café.txt ("nfc", "nfd"), a file `notes`, a folder `NOTES/` holding
 `inner.txt`, a folder `Docs/` holding `x.txt`, and a file `docs`. Names the
 disk treats as one must not replace each other in staging.
 
+`rename-clash.zip` — a twin's new name must not be one a later entry uses:
+
+```
+LC_ALL=en_US.UTF-8 bsdtar --format zip -cf rename-clash.zip \
+  -s ',^a1$,a.txt,' -s ',^a2$,A.txt,' -s ',^a3$,A 2.txt,' \
+  -s ',^b1$,b.txt,' -s ',^b2$,B.txt,' -s ',^f$,B 2.txt,' -s ',^f/,B 2.txt/,' \
+  a1 a2 a3 b1 b2 f
+```
+
+`a.txt` ("a lower"), `A.txt` ("A upper"), a real `A 2.txt` ("real A 2"),
+`b.txt` ("b lower"), `B.txt` ("B upper") and a real folder `B 2.txt/`
+holding `inner.txt`: the twins become `A 3.txt` and `B 3.txt`.
+
 ## From the libarchive test corpus (BSD-2-Clause)
 
 `aes128.zip` / `aes256.zip` are `test_read_format_zip_winzip_aes{128,256}.zip`

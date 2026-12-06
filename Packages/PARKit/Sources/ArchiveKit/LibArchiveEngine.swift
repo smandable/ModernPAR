@@ -256,7 +256,7 @@ enum LibArchiveEngine {
 
         let result = extractEntries(
             format: format, volumes: volumes, into: staging, keepBroken: keepBroken,
-            bridge: bridge, token: token)
+            namesInArchive: namesInArchive(listing.entries), bridge: bridge, token: token)
         bridge.endOpenEntries(
             stoppedByUser: token.isCancelled || result == .cancelled || result == .passwordNeeded)
 
@@ -442,7 +442,7 @@ enum LibArchiveEngine {
 
     private static func extractEntries(
         format: LibArchiveFormat, volumes: [URL], into staging: URL, keepBroken: Bool,
-        bridge: ExtractBridge, token: ExtractCancelToken
+        namesInArchive: Set<String>, bridge: ExtractBridge, token: ExtractCancelToken
     ) -> LoopResult? {
         guard let a = archive_read_new() else { return .fatal("libarchive init failed") }
         defer { archive_read_free(a) }
@@ -467,14 +467,16 @@ enum LibArchiveEngine {
         // lifetime; pin it structurally rather than relying on incidental closure capture.
         return withExtendedLifetime(passphrase) {
             extractLoop(
-                a: a, format: format, into: staging, keepBroken: keepBroken, bridge: bridge,
-                token: token, passphrase: passphrase)
+                a: a, format: format, into: staging, keepBroken: keepBroken,
+                namesInArchive: namesInArchive, bridge: bridge, token: token,
+                passphrase: passphrase)
         }
     }
 
     private static func extractLoop(
         a: OpaquePointer, format: LibArchiveFormat, into staging: URL, keepBroken: Bool,
-        bridge: ExtractBridge, token: ExtractCancelToken, passphrase: ZipPassphraseContext
+        namesInArchive: Set<String>, bridge: ExtractBridge, token: ExtractCancelToken,
+        passphrase: ZipPassphraseContext
     ) -> LoopResult? {
         guard let disk = archive_write_disk_new() else { return .fatal("libarchive init failed") }
         defer { archive_write_free(disk) }
@@ -557,8 +559,9 @@ enum LibArchiveEngine {
             // forms of café.txt) would land on each other: libarchive replaces a file in the
             // way, and removes one standing where a folder has to go. lstat decides what
             // counts as the same name, as the disk does. An earlier entry always keeps its
-            // place: a later file is saved under a free sibling name, and an entry that
-            // needs a folder where a file already is gets skipped.
+            // place: a later file is saved under a sibling name that no entry in the archive
+            // uses (so a real entry never loses its own name to a renamed twin), and an entry
+            // that needs a folder where a file already is gets skipped.
             var outputURL = stagingRoot.appendingPathComponent(safeName)
             if let blocker = fileInTheWay(of: safeName, under: stagingRoot) {
                 bridge.skip(
@@ -579,7 +582,8 @@ enum LibArchiveEngine {
                 if let stop = passOver() { return stop }
                 continue
             case .directory, .other:
-                let free = freeSibling(of: outputURL)
+                let free = freeSibling(
+                    of: outputURL, relativePath: safeName, avoiding: namesInArchive)
                 bridge.note(
                     "Saved \"\(safeName)\" as \"\(free.lastPathComponent)\": an earlier entry already uses that name here (names that differ only in letter case or Unicode form are the same name on this disk)."
                 )
@@ -744,17 +748,48 @@ enum LibArchiveEngine {
         return nil
     }
 
-    /// "README 2.txt", "README 3.txt", … beside `url`: the first name nothing stands at.
-    private static func freeSibling(of url: URL) -> URL {
+    /// How the disk compares two relative paths: letter case and Unicode form do not count
+    /// (Swift's `String` equality already ignores the Unicode form). Folding a little more
+    /// than a case-sensitive volume would only skips a few more numbers.
+    private static func diskKey(_ relativePath: some StringProtocol) -> String {
+        relativePath.folding(options: .caseInsensitive, locale: nil)
+    }
+
+    /// Every path an entry of the archive uses, its parent folders included (an entry
+    /// `A 2.txt/inner.txt` claims `A 2.txt`), compared as `diskKey` compares them.
+    private static func namesInArchive(_ entries: [ListedEntry]) -> Set<String> {
+        var names = Set<String>()
+        for entry in entries {
+            var path = ""
+            for part in entry.name.split(separator: "/") {
+                path = path.isEmpty ? String(part) : path + "/" + part
+                names.insert(diskKey(path))
+            }
+        }
+        return names
+    }
+
+    /// "README 2.txt", "README 3.txt", … beside `url` (which is `relativePath` inside
+    /// staging): the first name that nothing stands at and that no entry of the archive
+    /// uses, so a later real entry still gets its own name.
+    private static func freeSibling(
+        of url: URL, relativePath: String, avoiding namesInArchive: Set<String>
+    ) -> URL {
         let folder = url.deletingLastPathComponent()
+        let parent = (relativePath as NSString).deletingLastPathComponent
         let name = url.lastPathComponent as NSString
         let ext = name.pathExtension
         let stem = name.deletingPathExtension
         var number = 2
         while true {
-            let candidate = folder.appendingPathComponent(
-                ext.isEmpty ? "\(stem) \(number)" : "\(stem) \(number).\(ext)")
-            if occupancy(candidate.path) == .free { return candidate }
+            let candidateName = ext.isEmpty ? "\(stem) \(number)" : "\(stem) \(number).\(ext)"
+            let candidatePath = parent.isEmpty ? candidateName : parent + "/" + candidateName
+            let candidate = folder.appendingPathComponent(candidateName)
+            if !namesInArchive.contains(diskKey(candidatePath)),
+                occupancy(candidate.path) == .free
+            {
+                return candidate
+            }
             number += 1
         }
     }
