@@ -18,6 +18,11 @@
  *     a line or a progress update — typically sub-second, but bounded by one backend chunk
  *     computation and one chunk's recovered-data write during repair (those stretches print
  *     nothing). When it returns nonzero the run unwinds and PAR2SHIM_CANCELLED comes back.
+ *   - Target vet (par2shim_repair_vetted): after the engine has loaded the set and worked
+ *     out its target files, and before it opens, renames or creates any of them, the caller
+ *     sees every target path the engine will use and can refuse the run (PAR2SHIM_REFUSED).
+ *     It is vendored-turbo patch 18 (vendor/VENDORED.txt), a process-wide hook the shim sets
+ *     only while it holds the one-operation lock.
  *
  * SPDX-License-Identifier: GPL-2.0-or-later (part of ModernPAR; wraps GPL turbo sources)
  */
@@ -46,7 +51,8 @@ typedef enum {
     /* shim-level */
     PAR2SHIM_CXX_EXCEPTION = 100,      /* a C++ exception was caught at the boundary */
     PAR2SHIM_BAD_PARAMETER = 101,
-    PAR2SHIM_CANCELLED = 102           /* should_cancel returned nonzero */
+    PAR2SHIM_CANCELLED = 102,          /* should_cancel returned nonzero */
+    PAR2SHIM_REFUSED = 103             /* vet_targets refused the run (par2shim_repair_vetted) */
 } Par2ShimResult;
 
 /* Mirrors libpar2's Scheme enum (recovery-file sizing, the CLI's -u/-l default). */
@@ -92,6 +98,31 @@ Par2ShimResult par2shim_repair(
     void *log_context,
     Par2ShimShouldCancel should_cancel,
     void *cancel_context);
+
+/* Called once per run, after the engine has loaded the set and worked out its target files
+ * and BEFORE it opens, renames or creates any of them: `base_path` and each target's full
+ * path, exactly as the engine will use them (the description names after the engine's own
+ * translation and NUL cut, from whichever packets it chose). Return 0 to go on, nonzero to
+ * refuse the run. Runs on the calling engine thread; must not call into the shim. */
+typedef int (*Par2ShimVetTargets)(
+    void *context, const char *base_path, const char *const *paths, size_t count);
+
+/* par2shim_repair with a target vet: `vet_targets` (may be NULL) sees the paths above, and a
+ * nonzero answer ends the run with PAR2SHIM_REFUSED before any file is touched. */
+Par2ShimResult par2shim_repair_vetted(
+    const char *par2_path,
+    const char *base_path,
+    const char *const *extra_files,
+    size_t extra_file_count,
+    unsigned threads,
+    size_t memory_limit_bytes,
+    int dorepair,
+    Par2ShimLogLine log_line,
+    void *log_context,
+    Par2ShimShouldCancel should_cancel,
+    void *cancel_context,
+    Par2ShimVetTargets vet_targets,
+    void *vet_context);
 
 /* Create a recovery set named `par2_path` covering `files` (absolute paths, all within one
  * folder — `base_path` NULL defaults like par2shim_repair). `block_size` must be a positive

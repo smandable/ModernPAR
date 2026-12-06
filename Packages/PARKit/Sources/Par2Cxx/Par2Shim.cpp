@@ -13,6 +13,7 @@
 
 #include "vendor/src/libpar2.h"
 #include "vendor/src/diskfile.h"
+#include "vendor/src/modernpar_vet.h"
 
 namespace {
 
@@ -197,6 +198,59 @@ extern "C" Par2ShimResult par2shim_repair(
     void *log_context,
     Par2ShimShouldCancel should_cancel,
     void *cancel_context) {
+    return par2shim_repair_vetted(
+        par2_path, base_path, extra_files, extra_file_count, threads, memory_limit_bytes,
+        dorepair, log_line, log_context, should_cancel, cancel_context, nullptr, nullptr);
+}
+
+namespace {
+
+/* Routes the engine's process-wide vet hook (vendor patch 18) to one run's callback and
+ * remembers whether it refused. Installed only while the engine lock is held. */
+struct TargetVet {
+    Par2ShimVetTargets callback;
+    void *context;
+    bool refused = false;
+
+    static int trampoline(
+        void *self, const char *basepath, const char *const *paths, size_t count) {
+        TargetVet &vet = *static_cast<TargetVet *>(self);
+        if (vet.callback(vet.context, basepath, paths, count) == 0) return 0;
+        vet.refused = true;
+        return 1;
+    }
+};
+
+/* Installs the hook for one engine call and removes it however the call ends. */
+struct InstalledVet {
+    explicit InstalledVet(TargetVet *vet) {
+        if (vet->callback == nullptr) return;
+        modernpar_target_vet = &TargetVet::trampoline;
+        modernpar_target_vet_context = vet;
+    }
+    ~InstalledVet() {
+        modernpar_target_vet = nullptr;
+        modernpar_target_vet_context = nullptr;
+    }
+};
+
+}  // namespace
+
+extern "C" Par2ShimResult par2shim_repair_vetted(
+    const char *par2_path,
+    const char *base_path,
+    const char *const *extra_files,
+    size_t extra_file_count,
+    unsigned threads,
+    size_t memory_limit_bytes,
+    int dorepair,
+    Par2ShimLogLine log_line,
+    void *log_context,
+    Par2ShimShouldCancel should_cancel,
+    void *cancel_context,
+    Par2ShimVetTargets vet_targets,
+    void *vet_context) {
+    TargetVet vet{vet_targets, vet_context};
     if (par2_path == nullptr || par2_path[0] == '\0') {
         return PAR2SHIM_BAD_PARAMETER;
     }
@@ -208,7 +262,7 @@ extern "C" Par2ShimResult par2shim_repair(
             return PAR2SHIM_BAD_PARAMETER;
         }
     }
-    return runEngine(
+    const Par2ShimResult result = runEngine(
         log_line, log_context, should_cancel, cancel_context,
         [&](std::ostream &sout, std::ostream &serr) -> Result {
             const std::string parfilename(par2_path);
@@ -218,6 +272,7 @@ extern "C" Par2ShimResult par2shim_repair(
             for (size_t i = 0; i < extra_file_count; i++) {
                 extrafiles.emplace_back(extra_files[i]);
             }
+            const InstalledVet installed(&vet);  // under the engine lock (runEngine)
             return par2repair(
                 sout,
                 serr,
@@ -234,6 +289,7 @@ extern "C" Par2ShimResult par2shim_repair(
                 /* skipdata: */ false,
                 /* skipleaway: */ 0);
         });
+    return vet.refused ? PAR2SHIM_REFUSED : result;
 }
 
 extern "C" Par2ShimResult par2shim_create(

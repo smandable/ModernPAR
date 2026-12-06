@@ -184,6 +184,10 @@ Result Par2Repairer::Process(
   if (!CreateSourceFileList())
     return eLogicError;
 
+  // MODERNPAR PATCH (see VENDORED.txt): let the embedding app refuse the target paths.
+  if (!VetTargetFiles())
+    return eLogicError;
+
   // Determine the total number of DataBlocks for the recoverable source files
   // The allocate the DataBlocks and assign them to each source file
   if (!AllocateSourceBlocks())
@@ -1012,6 +1016,34 @@ bool Par2Repairer::CheckPacketConsistency(void)
   }
 
   return true;
+}
+
+// MODERNPAR PATCH (see VENDORED.txt)
+ModernparTargetVet modernpar_target_vet = 0;
+void *modernpar_target_vet_context = 0;
+
+// MODERNPAR PATCH (see VENDORED.txt): hand every target path the run will use to the
+// embedding app's vet, if one is set.
+bool Par2Repairer::VetTargetFiles(void)
+{
+  if (modernpar_target_vet == 0)
+    return true;
+
+  std::vector<std::string> targets;
+  for (std::vector<Par2RepairerSourceFile*>::const_iterator sf = sourcefiles.begin(); sf != sourcefiles.end(); ++sf)
+  {
+    if (*sf != 0)
+      targets.push_back((*sf)->TargetFileName());
+  }
+  std::vector<const char*> paths;
+  for (std::vector<std::string>::const_iterator t = targets.begin(); t != targets.end(); ++t)
+    paths.push_back(t->c_str());
+
+  if (0 == modernpar_target_vet(modernpar_target_vet_context, basepath.c_str(), paths.empty() ? 0 : &paths[0], paths.size()))
+    return true;
+
+  serr << "The set's target files were refused." << std::endl;
+  return false;
 }
 
 // Use the information in the main packet to get the source files

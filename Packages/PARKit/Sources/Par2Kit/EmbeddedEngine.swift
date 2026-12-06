@@ -112,10 +112,17 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
                 nonRecoveryIDs: roster.nonRecoveryIDs, repairsAutomatically: repairs),
             continuation: continuation)
         observer?(ShimCall(operation: repairs ? .repair : .verify, threads: threads))
+        let vet = TargetVet(anchor: anchor, expected: roster.targetNames)
         let result = Self.shimRepair(
             anchor: anchor, repair: repairs, threads: threads, token: token, bridge: bridge,
-            targetNames: roster.targetNames)
+            vet: vet, targetNames: roster.targetNames)
 
+        if result == PAR2SHIM_REFUSED {
+            let reason = vet.refusal ?? "the PAR2 engine's target files were refused"
+            continuation.yield(.logLine("[err] \(reason)"))
+            continuation.yield(.finished(.failure(.launchFailed(reason))))
+            return
+        }
         EngineRunSupport.finish(
             code: Int32(result.rawValue),
             wasCancelled: result == PAR2SHIM_CANCELLED,
@@ -125,17 +132,18 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
 
     private static func shimRepair(
         anchor: URL, repair: Bool, threads: UInt32, token: CancelToken, bridge: LineBridge,
-        targetNames: [String]
+        vet: TargetVet, targetNames: [String]
     ) -> Par2ShimResult {
         let bridgeContext = Unmanaged.passUnretained(bridge).toOpaque()
         let tokenContext = Unmanaged.passUnretained(token).toOpaque()
+        let vetContext = Unmanaged.passUnretained(vet).toOpaque()
         let extras = EngineRunSupport.extraFiles(near: anchor, targetNames: targetNames)
         var argv: [UnsafePointer<CChar>?] = extras.map { UnsafePointer(strdup($0.path)) }
         defer {
             for pointer in argv { free(UnsafeMutablePointer(mutating: pointer)) }
         }
         return argv.withUnsafeBufferPointer { buffer in
-            par2shim_repair(
+            par2shim_repair_vetted(
                 anchor.path,
                 nil,
                 buffer.baseAddress,
@@ -155,7 +163,9 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
                         .isCancelled
                         ? 1 : 0
                 },
-                tokenContext
+                tokenContext,
+                TargetVet.callback,
+                vetContext
             )
         }
     }
@@ -166,6 +176,49 @@ struct ShimCall: Sendable, Equatable {
     enum Operation: Sendable, Equatable { case verify, repair, create }
     let operation: Operation
     let threads: UInt32
+}
+
+/// Vets the target paths the engine reports before it touches any of them (vendor patch 18),
+/// and keeps the reason when it refuses them. Called once, on the engine thread, while the
+/// run's caller waits in the shim.
+final class TargetVet: @unchecked Sendable {
+    private let anchor: URL
+    private let expected: [String]
+    private let lock = NSLock()
+    private var reason: String?
+
+    init(anchor: URL, expected: [String]) {
+        self.anchor = anchor
+        self.expected = expected
+    }
+
+    /// True when the engine may go on.
+    func vet(basePath: String?, paths: [String?]) -> Bool {
+        let problem = EngineRunSupport.engineTargetProblem(
+            anchor: anchor, basePath: basePath, paths: paths, expected: expected)
+        lock.lock()
+        reason = problem
+        lock.unlock()
+        return problem == nil
+    }
+
+    var refusal: String? {
+        lock.lock()
+        defer { lock.unlock() }
+        return reason
+    }
+
+    /// The shim callback; its context is an unretained `TargetVet`. A path that is not valid
+    /// UTF-8 reaches `vet` as nil (and is refused).
+    static let callback: Par2ShimVetTargets = { context, basePath, paths, count in
+        guard let context else { return 1 }
+        let names = (0..<count).map { index in
+            paths?[index].flatMap { String(validatingCString: $0) }
+        }
+        let vet = Unmanaged<TargetVet>.fromOpaque(context).takeUnretainedValue()
+        let base = basePath.flatMap { String(validatingCString: $0) }
+        return vet.vet(basePath: base, paths: names) ? 0 : 1
+    }
 }
 
 /// Set by `onTermination`, polled by the shim on engine threads.
