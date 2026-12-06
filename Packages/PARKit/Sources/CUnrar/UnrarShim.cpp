@@ -39,6 +39,13 @@ static_assert(UNRARSHIM_REFERENCE_ERROR == ERAR_EREFERENCE, "ERAR drift");
 static_assert(UNRARSHIM_BAD_PASSWORD == ERAR_BAD_PASSWORD, "ERAR drift");
 static_assert(UNRARSHIM_LARGE_DICT == ERAR_LARGE_DICT, "ERAR drift");
 
+static_assert(UNRARSHIM_REDIRECT_NONE == FSREDIR_NONE, "FSREDIR drift");
+static_assert(UNRARSHIM_REDIRECT_UNIX_SYMLINK == FSREDIR_UNIXSYMLINK, "FSREDIR drift");
+static_assert(UNRARSHIM_REDIRECT_WINDOWS_SYMLINK == FSREDIR_WINSYMLINK, "FSREDIR drift");
+static_assert(UNRARSHIM_REDIRECT_JUNCTION == FSREDIR_JUNCTION, "FSREDIR drift");
+static_assert(UNRARSHIM_REDIRECT_HARD_LINK == FSREDIR_HARDLINK, "FSREDIR drift");
+static_assert(UNRARSHIM_REDIRECT_FILE_COPY == FSREDIR_FILECOPY, "FSREDIR drift");
+
 static_assert(UNRARSHIM_FLAG_VOLUME == ROADF_VOLUME, "ROADF drift");
 static_assert(UNRARSHIM_FLAG_COMMENT == ROADF_COMMENT, "ROADF drift");
 static_assert(UNRARSHIM_FLAG_LOCK == ROADF_LOCK, "ROADF drift");
@@ -305,6 +312,10 @@ UnrarShimResult unrarshim_list(const char *archive_path_utf8,
             CleanStickyEngineState();
             ResetRawEntryName();
             RARHeaderDataEx header{};
+            // A link's target; one that fills the buffer may be cut short.
+            std::vector<wchar> redirectName(4096, 0);
+            header.RedirName = redirectName.data();
+            header.RedirNameSize = static_cast<unsigned int>(redirectName.size());
             int rh = RARReadHeaderEx(arc.handle, &header);
             if (rh == ERAR_END_ARCHIVE) break;
             if (rh != ERAR_SUCCESS) {
@@ -331,6 +342,14 @@ UnrarShimResult unrarshim_list(const char *archive_path_utf8,
                         : nullptr;
                 entry.raw_name_size = RawEntryNameCaptured ? RawEntryName.size() : 0;
                 entry.name_had_unicode = EntryNameHadUnicode ? 1 : 0;
+                entry.redirect_type = static_cast<int>(header.RedirType);
+                std::string redirectUtf8;
+                const size_t redirectLength = wcslen(redirectName.data());
+                const bool redirectKnown = header.RedirType != FSREDIR_NONE &&
+                                           redirectLength > 0 &&
+                                           redirectLength < redirectName.size() - 1;
+                if (redirectKnown) WideToUtf(std::wstring(redirectName.data()), redirectUtf8);
+                entry.redirect_target_utf8 = redirectKnown ? redirectUtf8.c_str() : nullptr;
                 ctx.cb.entry(ctx.cb.context, &entry);
             }
             int pc = RARProcessFileW(arc.handle, RAR_SKIP, nullptr, nullptr);

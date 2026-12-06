@@ -72,6 +72,15 @@ typedef enum {
 #define UNRARSHIM_FLAG_ENCHEADERS 0x0080u   // encrypted headers (password to even list)
 #define UNRARSHIM_FLAG_FIRSTVOLUME 0x0100u  // this file is the FIRST volume of the set
 
+// What a link entry is, mirroring dll.hpp's FSREDIR_* (static_asserted in the
+// shim). A plain file or folder is UNRARSHIM_REDIRECT_NONE.
+#define UNRARSHIM_REDIRECT_NONE 0
+#define UNRARSHIM_REDIRECT_UNIX_SYMLINK 1
+#define UNRARSHIM_REDIRECT_WINDOWS_SYMLINK 2
+#define UNRARSHIM_REDIRECT_JUNCTION 3
+#define UNRARSHIM_REDIRECT_HARD_LINK 4
+#define UNRARSHIM_REDIRECT_FILE_COPY 5
+
 // One archive entry, valid only for the duration of the entry() callback.
 // Entries are reported in archive order; the position in this sequence equals
 // the entry_index unrarshim_extract later passes for the same entry.
@@ -93,6 +102,14 @@ typedef struct {
     const uint8_t *raw_name;
     size_t raw_name_size;
     int name_had_unicode;
+
+    // Links (UNRARSHIM_REDIRECT_*). redirect_target_utf8 is what the link
+    // names: a symlink's text, or the archive name of the file a hard link or
+    // file copy reaches. NULL when the entry is no link, or when the target is
+    // not known from the header (RAR 1.5-4.x symlinks keep it in their data)
+    // or not known whole.
+    int redirect_type;
+    const char *redirect_target_utf8;
 } UnrarShimEntry;
 
 // All callbacks are optional (may be NULL) and are invoked synchronously on

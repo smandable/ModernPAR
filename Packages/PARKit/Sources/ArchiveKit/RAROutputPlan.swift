@@ -16,6 +16,11 @@ import Foundation
 /// Every entry is written through the shim's per-entry redirect (`destination_override`) to
 /// the place planned for it, so UnRAR never picks a path of its own: an entry the plan has no
 /// place for is withheld and counted as not delivered, never left to land where it likes.
+///
+/// A link reaches its target by name, which UnRAR (a hard link or file copy) or the disk (a
+/// symlink) looks up the same case- and form-blind way: once a twin is renamed, that name can
+/// reach the other twin. A link is made only when its target name reaches exactly the entry
+/// the archive names, or nothing of the archive's at all; otherwise it is withheld.
 enum RAROutputPlan {
 
     struct Plan {
@@ -24,6 +29,9 @@ enum RAROutputPlan {
         var paths: [Int: String] = [:]
         /// Entry index → log lines about the renames that entry is the first to need.
         var notes: [Int: [String]] = [:]
+        /// Entry index → why the entry is withheld although it has a place (a link whose
+        /// target would reach another entry). These are not in `paths`.
+        var withheld: [Int: String] = [:]
     }
 
     struct Entry {
@@ -31,9 +39,44 @@ enum RAROutputPlan {
         /// destination (it is then withheld).
         var path: String?
         var isDirectory: Bool
+        var link: Link? = nil
     }
 
-    private enum Kind { case file, folder }
+    /// A link entry's kind and what it names.
+    struct Link {
+        enum Kind {
+            /// The disk resolves the text later, from where the link is.
+            case symlink
+            /// A hard link or file copy: UnRAR looks up the archive name it gives.
+            case reference
+        }
+
+        var kind: Kind
+        /// nil when the header does not say (a RAR 1.5–4.x symlink keeps it in its data).
+        var target: String?
+
+        /// From the shim's UNRARSHIM_REDIRECT_* kind; nil for a plain entry.
+        init?(kind: Int32, target: String?) {
+            switch kind {
+            case 1, 2, 3: self.kind = .symlink
+            case 4, 5: self.kind = .reference
+            default: return nil
+            }
+            self.target = target
+        }
+
+        init(_ kind: Kind, target: String?) {
+            self.kind = kind
+            self.target = target
+        }
+    }
+
+    /// What holds an output path: a folder, or a file by the last part of the name the
+    /// archive gave it.
+    private enum Kind: Equatable {
+        case folder
+        case file(String)
+    }
 
     static func plan(_ entries: [Entry]) -> Plan {
         var plan = Plan()
@@ -74,7 +117,7 @@ enum RAROutputPlan {
                     continue
                 }
                 var candidate = join(output, part)
-                if kinds[diskKey(candidate)] == .file {
+                if case .file = kinds[diskKey(candidate)] {
                     let renamed = freeSibling(of: candidate)
                     plan.notes[index, default: []].append(note(original, renamed))
                     candidate = renamed
@@ -101,10 +144,92 @@ enum RAROutputPlan {
                     plan.notes[index, default: []].append(note(path, renamed))
                     candidate = renamed
                 }
-                kinds[diskKey(candidate)] = .file
+                kinds[diskKey(candidate)] = .file(String(last))
                 output = candidate
             }
             plan.paths[index] = output
+        }
+
+        // Follows a name the way the disk looks it up, one part at a time, from a folder given
+        // both as the archive names it and as where it really went (`..` climbs back up). True
+        // when the name reaches the entry it names, or nothing of the archive's (a part that
+        // is missing or a file on the way leaves nothing to reach); false when it would reach
+        // a twin, or a folder that was renamed away from that name. Climbing above the top is
+        // left to UnRAR, which refuses such a link.
+        func reachesItsOwn(
+            _ parts: [Substring], from start: (original: [String], output: [String])
+        ) -> Bool {
+            var original = start.original
+            var output = start.output
+            let named = parts.filter { $0 != "." && !$0.isEmpty }
+            for (position, part) in named.enumerated() {
+                if part == ".." {
+                    guard !original.isEmpty else { return true }
+                    original.removeLast()
+                    output.removeLast()
+                    continue
+                }
+                let originalPath = join(original.joined(separator: "/"), part)
+                let looked = join(output.joined(separator: "/"), part)
+                let held = kinds[diskKey(looked)]
+                let folder = folders[diskKey(originalPath)]
+                let isLast = !named[(position + 1)...].contains { $0 != ".." }
+                if !isLast {
+                    // A folder on the way. One the archive does not have reaches nothing of
+                    // its own, unless a renamed folder sits at that name.
+                    guard let folder else { return held != .folder }
+                    guard diskKey(folder) == diskKey(looked) else { return false }
+                    original.append(String(part))
+                    output.append(String((folder as NSString).lastPathComponent))
+                    continue
+                }
+                switch held {
+                case nil:
+                    return true
+                case .folder:
+                    return folder.map { diskKey($0) == diskKey(looked) } ?? false
+                case .file(let name):
+                    // Byte for byte: the other Unicode form is the twin.
+                    return name.utf8.elementsEqual(part.utf8)
+                }
+            }
+            return true
+        }
+
+        let renamedAny = !plan.notes.isEmpty
+        for (index, entry) in entries.enumerated() {
+            guard let link = entry.link, let output = plan.paths[index], let path = entry.path
+            else { continue }
+            let reaches: Bool
+            switch (link.kind, link.target) {
+            case (.reference, let target?):
+                // UnRAR reads the name from the top, the way it reads an entry's own.
+                reaches =
+                    enginePath(for: target).map {
+                        reachesItsOwn($0.split(separator: "/"), from: ([], []))
+                    } ?? false
+            case (.symlink, let target?):
+                // The disk reads it from the folder the link is really in; a target that
+                // starts at the top of the disk is outside the destination.
+                let folder = (
+                    original: path.split(separator: "/").filter { $0 != "." }.dropLast()
+                        .map(String.init),
+                    output: output.split(separator: "/").dropLast().map(String.init)
+                )
+                reaches =
+                    target.hasPrefix("/") || target.hasPrefix("\\")
+                    || reachesItsOwn(target.split(separator: "/"), from: folder)
+            case (_, nil):
+                // Unknown target: only a renamed entry could be reached wrongly.
+                reaches = !renamedAny
+            }
+            if !reaches {
+                plan.paths[index] = nil
+                plan.withheld[index] =
+                    link.target == nil
+                    ? "a link whose target may be an entry saved under another name"
+                    : "a link whose target shares its name with another entry on this disk"
+            }
         }
         return plan
     }

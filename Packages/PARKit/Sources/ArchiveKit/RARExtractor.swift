@@ -170,11 +170,14 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 RAROutputPlan.Entry(
                     path: decodePlan.relativePaths[index]
                         ?? RAROutputPlan.enginePath(for: entry.name),
-                    isDirectory: entry.isDirectory)
+                    isDirectory: entry.isDirectory,
+                    link: RAROutputPlan.Link(kind: entry.redirectKind, target: entry.redirectTarget)
+                )
             })
-        var withheld: [Int: String] = [:]
+        var withheld = outputPlan.withheld
         var placeless: Set<Int> = []
-        for (index, entry) in entries.enumerated() where outputPlan.paths[index] == nil {
+        for (index, entry) in entries.enumerated()
+        where outputPlan.paths[index] == nil && withheld[index] == nil {
             // A folder entry with no place of its own is the destination itself.
             if entry.isDirectory {
                 placeless.insert(index)
@@ -458,7 +461,9 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                     isDirectory: entry.is_directory != 0,
                     isEncrypted: entry.is_encrypted != 0,
                     unpVersion: Int(entry.unp_version),
-                    rawNameBytes: rawNameBytes))
+                    rawNameBytes: rawNameBytes,
+                    redirectKind: entry.redirect_type,
+                    redirectTarget: entry.redirect_target_utf8.map { String(cString: $0) }))
         }
         callbacks.volume_missing = { context, name in
             guard let context, let name else { return }

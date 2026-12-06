@@ -154,6 +154,10 @@ struct RAREntry: Sendable {
     /// bytes are not valid UTF-8, `name` is the engine's truncated-at-first-bad-byte reading
     /// (often empty) and `LegacyFilenameDecoder` plans a decoded redirect. (ROADMAP Phase 7)
     var rawNameBytes: [UInt8]? = nil
+    /// Links: the shim's UNRARSHIM_REDIRECT_* kind (0 for a plain entry), and what the link
+    /// names when the header says so whole (nil for RAR 1.5–4.x symlinks).
+    var redirectKind: Int32 = 0
+    var redirectTarget: String? = nil
 }
 
 /// Collects the list pass results (entry callback) and abort facts. Engine callbacks arrive
