@@ -66,4 +66,10 @@ struct EmptyListPlaceholderTests {
         #expect(DocStatus.line("Extraction failed.", detail: nil) == "Extraction failed.")
         #expect(DocStatus.line("Extraction failed.", detail: "") == "Extraction failed.")
     }
+
+    @Test func aPartialExtractionSaysHowMuchWasKept() {
+        let status = DocStatus.extractedPartly(ExtractTally(extracted: 1, total: 3))
+        #expect(status.label == "Partly extracted: 1 of 3 files; the rest failed.")
+        #expect(status.spokenLabel == "Failed. Partly extracted: 1 of 3 files; the rest failed.")
+    }
 }

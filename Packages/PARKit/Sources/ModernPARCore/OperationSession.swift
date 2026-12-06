@@ -1007,6 +1007,16 @@ public final class OperationSession {
         }
     }
 
+    /// For an extraction that failed after placing some of its files: how many rows were
+    /// extracted, out of how many. Nil when nothing was placed, or the rows do not show part
+    /// of the archive delivered.
+    private func partialDelivery() -> ExtractTally? {
+        guard runKind == .extract, placedURL != nil else { return nil }
+        let extracted = rows.reduce(0) { $0 + ($1.status == .ok ? 1 : 0) }
+        guard extracted > 0, extracted < rows.count else { return nil }
+        return ExtractTally(extracted: extracted, total: rows.count)
+    }
+
     private func recordRunEnd(wasCancelled: Bool, triggersPostProcess: Bool, willRetry: Bool) {
         runEndSequence += 1
         let kind: RunEnd.Kind
@@ -1164,6 +1174,11 @@ public final class OperationSession {
                         let line = "A required volume is missing: \(name)"
                         log.append(line)
                         failureReason = line
+                    }
+                    // Some files were placed before the archive failed: say the result is
+                    // partial, not a bare failure.
+                    if docStatus == .extractionFailed, let tally = partialDelivery() {
+                        docStatus = .extractedPartly(tally)
                     }
                 }
                 // Terminal state must be atomic from an observer's perspective: the UI's

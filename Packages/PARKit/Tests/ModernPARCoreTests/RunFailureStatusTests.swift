@@ -141,6 +141,78 @@ struct RunFailureStatusTests {
         #expect(session.docStatus == .cancelled)
     }
 
+    // MARK: Placed, then failed
+
+    /// The damaged-later-7z-folder shape: the first file extracted and placed, the second
+    /// failed, the third never reached, then the run failed.
+    @Test func anExtractionThatKeptSomeFilesThenFailedReadsAsPartial() {
+        let session = extracting()
+        defer { session.cancel() }
+        let rows = ["a.txt", "b.txt", "c.txt"].map { FileEntry(name: $0) }
+        let message = "The archive is damaged: Damaged 7-Zip archive"
+        session.apply([
+            .filesDiscovered(rows),
+            .docStatusChanged(.extracting),
+            .fileStatusChanged(id: rows[0].id, status: .ok),
+            .fileStatusChanged(id: rows[1].id, status: .unrecoverableCorrupt),
+            .extractionPlaced(URL(fileURLWithPath: "/tmp/placed-output")),
+            .logLine(message),
+            .finished(.failure(.engine(code: 12, message: message))),
+        ])
+        let tally = ExtractTally(extracted: 1, total: 3)
+        #expect(session.docStatus == .extractedPartly(tally))
+        #expect(session.docStatus.isFailureEndState)
+        #expect(!session.docStatus.isGreenEndState)
+        #expect(session.lastRunEnd?.status == .extractedPartly(tally))
+        #expect(session.failureReason == message)
+        #expect(session.log.filter { $0 == message }.count == 1)
+        #expect(!session.parFilesAreDone)
+    }
+
+    /// The checksum-failure shape: the loop ran to the end with one entry failing in the
+    /// middle, the rest was placed, and the run failed.
+    @Test func anExtractionWithFailedEntriesAmongPlacedOnesReadsAsPartial() {
+        let session = extracting()
+        defer { session.cancel() }
+        let rows = ["a.txt", "b.txt", "c.txt"].map { FileEntry(name: $0) }
+        let message = "The archive data is damaged (checksum failure)."
+        session.apply([
+            .filesDiscovered(rows),
+            .docStatusChanged(.extracting),
+            .fileStatusChanged(id: rows[0].id, status: .ok),
+            .fileStatusChanged(id: rows[1].id, status: .unrecoverableCorrupt),
+            .fileStatusChanged(id: rows[2].id, status: .ok),
+            .extractionPlaced(URL(fileURLWithPath: "/tmp/placed-output")),
+            .logLine(message),
+            .finished(.failure(.engine(code: 12, message: message))),
+        ])
+        #expect(session.docStatus == .extractedPartly(ExtractTally(extracted: 2, total: 3)))
+    }
+
+    /// Nothing extracted, or nothing placed: a plain failure.
+    @Test func aFailureThatDeliveredNothingIsNotPartial() {
+        let rows = ["a.txt", "b.txt"].map { FileEntry(name: $0) }
+
+        let placedNothingGood = extracting()
+        defer { placedNothingGood.cancel() }
+        placedNothingGood.apply([
+            .filesDiscovered(rows),
+            .fileStatusChanged(id: rows[0].id, status: .unrecoverableCorrupt),
+            .extractionPlaced(URL(fileURLWithPath: "/tmp/placed-output")),
+            .finished(.failure(.engine(code: 12, message: "damaged"))),
+        ])
+        #expect(placedNothingGood.docStatus == .extractionFailed)
+
+        let notPlaced = extracting()
+        defer { notPlaced.cancel() }
+        notPlaced.apply([
+            .filesDiscovered(rows),
+            .fileStatusChanged(id: rows[0].id, status: .ok),
+            .finished(.failure(.engine(code: 12, message: "damaged"))),
+        ])
+        #expect(notPlaced.docStatus == .extractionFailed)
+    }
+
     /// The reason belongs to the run that failed: the next run starts without it.
     @Test func theReasonIsClearedWhenTheNextRunStarts() {
         let session = extracting()

@@ -40,6 +40,8 @@ public enum DocStatus: Sendable, Equatable {
     case extracting
     case extractedSuccessfully  // (green)
     case extractionFailed
+    /// The extraction failed after placing some of its files: the rows say which.
+    case extractedPartly(ExtractTally)
     // Create (ROADMAP Phase 6; the original's create progress states).
     case creating
     case createdSuccessfully  // (green)
@@ -65,12 +67,31 @@ public enum DocStatus: Sendable, Equatable {
     /// `repairNeeded` are not failures.
     public var isFailureEndState: Bool {
         switch self {
-        case .notValid, .internalError, .extractionFailed, .createFailed, .needMoreRecovery,
-            .needMoreFiles, .cannotRestore, .unreliableChecksums, .checksumMismatch,
-            .notChecksumFile:
+        case .notValid, .internalError, .extractionFailed, .extractedPartly, .createFailed,
+            .needMoreRecovery, .needMoreFiles, .cannotRestore, .unreliableChecksums,
+            .checksumMismatch, .notChecksumFile:
             return true
         default:
             return false
         }
+    }
+
+    /// A failed extraction that still placed some of its files.
+    public var isPartialExtraction: Bool {
+        if case .extractedPartly = self { return true }
+        return false
+    }
+}
+
+/// How much of an archive a failed extraction delivered, counted from its rows.
+public struct ExtractTally: Sendable, Hashable {
+    /// Rows extracted and placed.
+    public let extracted: Int
+    /// Every row the archive listed.
+    public let total: Int
+
+    public init(extracted: Int, total: Int) {
+        self.extracted = extracted
+        self.total = total
     }
 }

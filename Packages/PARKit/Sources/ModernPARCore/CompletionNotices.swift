@@ -148,7 +148,9 @@ public struct CompletionNotices: Sendable {
             return CompletionNotice(
                 outcome: .failed,
                 title: "Extraction failed",
-                body: "“\(context.documentName)” could not be extracted.",
+                body: end.status.isPartialExtraction
+                    ? "“\(context.documentName)” was only partly extracted."
+                    : "“\(context.documentName)” could not be extracted.",
                 revealURL: nil)
         }
     }
