@@ -430,4 +430,29 @@ struct Par1HardeningTests {
                 missing: missing, intact: intact, availableVolumes: volumes + [2], fileCount: 24)
                 != nil)
     }
+
+    // MARK: - Logging and odd files
+
+    /// A repair that cannot write in the folder stops before it moves anything, and its log
+    /// claims no move.
+    @Test func aRepairThatCannotWriteMovesNothingAndSaysSo() async throws {
+        let folder = try stage("five-files")
+        defer {
+            try? FileManager.default.setAttributes(
+                [.posixPermissions: 0o755], ofItemAtPath: folder.path)
+            try? FileManager.default.removeItem(at: folder)
+        }
+        let target = folder.appendingPathComponent("three.dat")
+        var damaged = try Data(contentsOf: target)
+        damaged[5] ^= 0xFF
+        try damaged.write(to: target)
+        let before = try contents(of: folder)
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
+
+        let events = try await run(anchor: "fivefiles.par", in: folder, autoRepair: true)
+        #expect(finalStatus(events) != .restoredSuccessfully)
+        #expect(!logs(events).contains { $0.contains("aside") })
+        #expect(try contents(of: folder) == before)
+        #expect(try Data(contentsOf: target) == damaged)
+    }
 }
