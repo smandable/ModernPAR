@@ -339,7 +339,7 @@ struct EngineContainmentPatchTests {
             "\(run.lines)")
     }
 
-    @Test func onAVolumeThatCannotRenameExclusivelyARepairStillNeverReplacesAName() throws {
+    @Test func onAVolumeThatCannotRenameExclusivelyMovingAsideSkipsANameAlreadyThere() throws {
         // The helper's exclusive rename fails as on exFAT, FAT and SMB. Moving the damaged
         // y.bin aside falls back to a plain rename after the no-follow probe, which skips the
         // y.bin.1 already there: the repair completes and y.bin.1 is untouched.
