@@ -94,17 +94,19 @@ struct Phase3Tests {
     }
 
     @Test func operationRegistryTracksBusySessions() {
-        // Tested directly: the shared registry is also fed by other suites running in
-        // parallel, so absolute counts are not assertable — deltas from THIS session are.
-        let registry = OperationRegistry.shared
+        // A registry of its own: the shared one is fed by sessions in suites running in
+        // parallel, so its counts are not this test's to assert.
+        let registry = OperationRegistry()
         let session = NSObject()
-        let before = registry.busyCount
+        #expect(registry.busyCount == 0)
         registry.setBusy(true, session: session)
-        #expect(registry.busyCount == before + 1 || registry.busyCount > before)
+        #expect(registry.busyCount == 1)
         registry.setBusy(true, session: session)  // idempotent per session
+        #expect(registry.busyCount == 1)
         registry.setBusy(false, session: session)
-        #expect(registry.busyCount <= before + 1)
+        #expect(registry.busyCount == 0)
         registry.setBusy(false, session: session)  // double-clear is harmless
+        #expect(registry.busyCount == 0)
     }
 
     @Test func cancelDuringRepairRestoresTerminalDocStatus() async throws {

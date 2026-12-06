@@ -85,7 +85,10 @@ public final class OpenFilesRouter {
         let id = UUID()
     }
 
-    private var live: [(token: Token, claimant: Claimant)] = []
+    private var live: [(token: Token, claimant: Claimant, number: Int)] = []
+    /// Registrations so far; each live one carries its number, so a test can tell the window
+    /// it made from one an earlier test left.
+    private(set) var registrations = 0
     private var pendingOpens: [URL] = []
     private var pendingCreates: [[URL]] = []
     private var claimantWaiters: [CheckedContinuation<Void, Never>] = []
@@ -95,10 +98,14 @@ public final class OpenFilesRouter {
     /// Whether any window is registered to receive requests right now.
     public var hasLiveClaimant: Bool { !live.isEmpty }
 
+    /// The number of the registration that receives requests now, if any.
+    var currentRegistration: Int? { live.last?.number }
+
     /// Registers a window (it becomes the current receiver) and hands it anything buffered.
     public func register(_ claimant: Claimant) -> Token {
         let token = Token()
-        live.append((token, claimant))
+        registrations += 1
+        live.append((token, claimant, registrations))
         let waiters = claimantWaiters
         claimantWaiters = []
         for waiter in waiters { waiter.resume() }

@@ -9,9 +9,14 @@ import SwiftUI
 @MainActor
 final class HostedWindow {
     let window: NSWindow
+    /// Registrations with the shared Finder-open router before this window appeared.
+    private let registrationsBefore: Int
 
     init(_ view: SetWindow, model: AppModel) {
         _ = NSApplication.shared
+        // Bringing a window forward must not take focus from the developer's other apps.
+        AppActivation.activate = {}
+        registrationsBefore = OpenFilesBroker.shared.registrations
         window = NSWindow(
             contentRect: NSRect(x: 0, y: 0, width: 600, height: 400),
             styleMask: [.titled, .closable], backing: .buffered, defer: false)
@@ -26,8 +31,17 @@ final class HostedWindow {
         window.contentView = nil
     }
 
-    /// Lets the main run loop turn until `condition` holds, or `turns` × 20 ms pass.
-    static func settle(turns: Int = 100, until condition: () -> Bool = { false }) async {
+    /// Waits until this window, not one an earlier test left, receives Finder opens.
+    func waitUntilClaiming() async {
+        await Self.settle(until: {
+            (OpenFilesBroker.shared.currentRegistration ?? 0) > registrationsBefore
+        })
+    }
+
+    /// Lets the main run loop turn until `condition` holds, or `turns` × 20 ms pass. The
+    /// default is long (30 s) so a loaded machine does not fail a wait that would succeed;
+    /// a wait that holds returns at once.
+    static func settle(turns: Int = 1500, until condition: () -> Bool = { false }) async {
         for _ in 0..<turns {
             if condition() { return }
             try? await Task.sleep(for: .milliseconds(20))

@@ -19,7 +19,7 @@ public final class FinderServicesProvider: NSObject {
     ) {
         switch FinderServiceRouting.verifyTargets(from: Self.fileURLs(on: pasteboard)) {
         case .success(let targets):
-            NSApp.activate()
+            AppActivation.activate()
             OpenFilesBroker.deliver(targets)
             Self.ensureAWindowWillClaim()
         case .failure(let rejection):
@@ -35,7 +35,7 @@ public final class FinderServicesProvider: NSObject {
     ) {
         switch FinderServiceRouting.createSources(from: Self.fileURLs(on: pasteboard)) {
         case .success(let sources):
-            NSApp.activate()
+            AppActivation.activate()
             OpenFilesBroker.deliverCreate(sources)
             Self.ensureAWindowWillClaim()
         case .failure(let rejection):

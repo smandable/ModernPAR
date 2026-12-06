@@ -1042,7 +1042,7 @@ struct OpenFilesClaimant: View {
         alert.addButton(withTitle: "Don’t Open")
         // The open came from Finder or the Dock, so the app may be behind them: bring it
         // forward for the question, or it waits unseen.
-        NSApp.activate()
+        AppActivation.activate()
         return alert.runModal() == .alertFirstButtonReturn
     }
 
@@ -1073,7 +1073,7 @@ enum DropQuestions {
         alert.addButton(withTitle: "Don’t Open")
         // The window may be behind another app's: bring the app forward, or the question
         // waits unseen while the app is blocked.
-        NSApp.activate()
+        AppActivation.activate()
         return alert.runModal() == .alertFirstButtonReturn
     }
 
@@ -1082,7 +1082,7 @@ enum DropQuestions {
         let alert = NSAlert()
         alert.messageText = "Too Many Items"
         alert.informativeText = refusal.message
-        NSApp.activate()
+        AppActivation.activate()
         alert.runModal()
     }
 }
@@ -1116,6 +1116,13 @@ final class DropGrants {
     private static func key(_ url: URL) -> String { url.standardizedFileURL.path }
 }
 
+/// Brings the app forward. Tests replace it, so a test run never takes focus from the
+/// developer's other apps.
+@MainActor
+enum AppActivation {
+    static var activate: () -> Void = { NSApp.activate() }
+}
+
 /// The window a view is in, once it is in one.
 @MainActor
 final class WindowReference {
@@ -1128,7 +1135,7 @@ final class WindowReference {
             group.selectedWindow = window
         }
         window.makeKeyAndOrderFront(nil)
-        NSApp.activate()
+        AppActivation.activate()
     }
 }
 
