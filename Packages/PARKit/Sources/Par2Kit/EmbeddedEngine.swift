@@ -255,15 +255,19 @@ final class LineBridge: @unchecked Sendable {
     func handle(_ line: String, isError: Bool) {
         lock.lock()
         let events = parser.consume(line, isError: isError)
-        if isError, !line.allSatisfy(\.isWhitespace) { lastError = line }
+        // "INFO:" lines are notices the engine writes to stderr for every member name it
+        // translates (a Windows slash, a control byte): never the reason a run failed.
+        if isError, !line.allSatisfy(\.isWhitespace), !line.hasPrefix("INFO:") {
+            lastError = line
+        }
         lock.unlock()
         for event in events {
             continuation.yield(event)
         }
     }
 
-    /// The last non-blank line the engine wrote to its error stream: on a run it refused
-    /// (a malformed set), the reason.
+    /// The last non-blank line the engine wrote to its error stream, notices left out: on a
+    /// run it refused (a malformed set), the reason.
     var lastErrorLine: String? {
         lock.lock()
         defer { lock.unlock() }

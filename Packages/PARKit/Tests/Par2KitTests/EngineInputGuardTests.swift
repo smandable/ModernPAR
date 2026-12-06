@@ -169,4 +169,23 @@ struct EngineInputGuardTests {
         #expect(message.contains("in two different ways"))
     }
 
+    @Test func anEngineNoticeIsNeverShownAsTheReasonARunFailed() {
+        // The engine writes "INFO:" notices to stderr while it builds the file list; a later
+        // failure that prints nothing must not show one of them as its reason.
+        let (stream, continuation) = AsyncStream<EngineEvent>.makeStream()
+        _ = stream
+        let bridge = LineBridge(
+            parser: TurboOutputParser(fileIDsByName: [:], repairsAutomatically: false),
+            continuation: continuation)
+        bridge.handle(
+            "INFO: Found Windows-style slash in filename.  Changing to UNIX-style slash.",
+            isError: true)
+        #expect(bridge.lastErrorLine == nil)
+        bridge.handle("Could not create /x/a.bin: Illegal byte sequence", isError: true)
+        bridge.handle(
+            "INFO: Found illegal character in filename.  Changed it to \"%0A\"", isError: true)
+        #expect(bridge.lastErrorLine == "Could not create /x/a.bin: Illegal byte sequence")
+        continuation.finish()
+    }
+
 }
