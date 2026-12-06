@@ -63,3 +63,22 @@ A RAR 3.x archive with an unencrypted header and two 16-byte files:
 password UnRAR fails `foo.txt` and still unpacks `bar.txt`; the run must place
 nothing, so neither may read as extracted. It is not from the rarfile corpus,
 so it has no `.exp` file, and its password is `12345678`, not `password`.
+
+## Hand-built with `make-handbuilt-rar5.py` (Python 3 standard library)
+
+No RAR-writing tool is needed (or allowed in CI): `python3 -I
+make-handbuilt-rar5.py <folder>` writes these from RARLAB's published RAR 5.0
+format description, every entry stored (deterministic; re-running gives
+identical bytes). The names are bytes in the file, so twins a Mac disk cannot
+hold side by side need no case-sensitive volume to make. `bsdtar -tvf` lists
+each one as a check.
+
+- `case-twins.rar` — `Readme.txt` / `README.txt`, the two Unicode forms of
+  `café.txt`, a file `notes` then a folder `NOTES/` holding `inner.txt`, a
+  file `logs` then `LOGS/a.txt` with the `LOGS/` folder entry after it,
+  `Docs/x.txt` then a file `docs`, and `a.txt` / `A.txt` beside a real
+  `A 2.txt`. Every entry must reach the disk, the later twin under a number.
+- `long-name.rar` — `first.txt`, a file whose name is 300 bytes (more than
+  a Mac file name may be), `last.txt`: only the long one fails.
+- `link-twins.rar` — `target.txt`, a file `same`, a symlink `SAME`, and two
+  symlinks both called `link` (all pointing at `target.txt`).

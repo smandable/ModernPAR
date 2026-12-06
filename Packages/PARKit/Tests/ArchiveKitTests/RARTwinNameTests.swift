@@ -1,0 +1,145 @@
+import Foundation
+import ModernPARCore
+import Testing
+
+@testable import ArchiveKit
+
+/// RAR entries whose names a Mac disk treats as one (letter case, Unicode form, a folder
+/// where a file of that name already is). UnRAR replaces whatever stands in an entry's way,
+/// so each entry's place in staging is planned before anything is written: an earlier entry
+/// keeps its name, a later twin is saved beside it under a number no entry uses, and a folder
+/// that would land on a file is renamed with everything in it. Fixtures from
+/// `Fixtures/rar/make-handbuilt-rar5.py`.
+struct RARTwinNameTests {
+
+    static let fixtures = URL(fileURLWithPath: #filePath)
+        .deletingLastPathComponent()
+        .appendingPathComponent("Fixtures/rar")
+
+    static let nfc = "caf\u{E9}.txt"
+    static let nfd = "cafe\u{301}.txt"
+
+    private func extract(_ archive: String) async throws -> (events: [EngineEvent], folder: URL) {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("rar-twins-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let anchor = folder.appendingPathComponent(archive)
+        try FileManager.default.copyItem(
+            at: Self.fixtures.appendingPathComponent(archive), to: anchor)
+        let route = SessionRoute(
+            mode: .extractArchive,
+            folderBookmark: try? ScopedAccess.bookmark(for: folder),
+            anchorBookmark: try ScopedAccess.bookmark(for: anchor))
+        let stream = RARExtractor(trash: .unavailable).extract(
+            route, options: ExtractOptions(), password: CountingPasswordProvider(nil),
+            conflicts: AutoConflictResolver(.cancel))
+        var events: [EngineEvent] = []
+        for await event in stream { events.append(event) }
+        return (events, folder)
+    }
+
+    private func summary(_ events: [EngineEvent]) -> OperationSummary? {
+        if case .finished(.success(let summary)) = events.last { return summary }
+        return nil
+    }
+
+    private func rowStatuses(_ events: [EngineEvent]) -> [(name: String, status: FileStatus)] {
+        var rows: [FileEntry] = []
+        var last: [UUID: FileStatus] = [:]
+        for event in events {
+            switch event {
+            case .filesDiscovered(let found): rows += found
+            case .fileStatusChanged(let id, let status): last[id] = status
+            default: break
+            }
+        }
+        return rows.map { ($0.name, last[$0.id] ?? $0.status) }
+    }
+
+    private func names(in folder: URL) -> Set<String> {
+        let found = (try? FileManager.default.contentsOfDirectory(atPath: folder.path)) ?? []
+        return Set(found.map { $0.precomposedStringWithCanonicalMapping })
+    }
+
+    private func text(_ url: URL) -> String? {
+        try? String(contentsOf: url, encoding: .utf8)
+    }
+
+    @Test func twinsAreKeptSideBySideAndNothingIsReplaced() async throws {
+        let (events, folder) = try await extract("case-twins.rar")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let summary = try #require(summary(events), "did not succeed: \(events.suffix(3))")
+        // Every entry reached the disk under some name: nothing was lost.
+        #expect(summary.payloadFullyDelivered)
+        let out = folder.appendingPathComponent("case-twins")
+
+        #expect(text(out.appendingPathComponent("Readme.txt")) == "first readme\n")
+        #expect(text(out.appendingPathComponent("README 2.txt")) == "second readme\n")
+        #expect(text(out.appendingPathComponent(Self.nfc)) == "nfc\n")
+        #expect(text(out.appendingPathComponent("caf\u{E9} 2.txt")) == "nfd\n")
+        #expect(text(out.appendingPathComponent("notes")) == "notes file\n")
+        #expect(text(out.appendingPathComponent("NOTES 2/inner.txt")) == "inner\n")
+        #expect(text(out.appendingPathComponent("logs")) == "logs file\n")
+        #expect(text(out.appendingPathComponent("LOGS 2/a.txt")) == "a\n")
+        #expect(text(out.appendingPathComponent("Docs/x.txt")) == "x\n")
+        #expect(text(out.appendingPathComponent("docs 2")) == "docs file\n")
+        #expect(text(out.appendingPathComponent("a.txt")) == "a lower\n")
+        #expect(text(out.appendingPathComponent("A 2.txt")) == "real A 2\n")
+        #expect(text(out.appendingPathComponent("A 3.txt")) == "A upper\n")
+        #expect(
+            names(in: out)
+                == [
+                    "Readme.txt", "README 2.txt", Self.nfc, "caf\u{E9} 2.txt", "notes", "NOTES 2",
+                    "logs", "LOGS 2", "Docs", "docs 2", "a.txt", "A 2.txt", "A 3.txt",
+                ])
+
+        let statuses = rowStatuses(events)
+        #expect(statuses.count == 13)
+        #expect(statuses.allSatisfy { $0.status == .ok }, "got \(statuses)")
+
+        let lines = events.compactMap { if case .logLine(let line) = $0 { line } else { nil } }
+        let renames = lines.filter { $0.hasPrefix("Saved ") }
+        #expect(renames.contains { $0.contains("\"README.txt\" as \"README 2.txt\"") })
+        #expect(renames.contains { $0.contains("\"A.txt\" as \"A 3.txt\"") })
+        #expect(renames.contains { $0.contains("\"NOTES\" as \"NOTES 2\"") })
+        #expect(!lines.contains { $0.hasPrefix("Skipped") })
+    }
+
+    // MARK: - The plan alone
+
+    private func plan(_ entries: [(String, Bool)]) -> [Int: String] {
+        RAROutputPlan.plan(entries.map { RAROutputPlan.Entry(path: $0.0, isDirectory: $0.1) })
+            .paths
+    }
+
+    @Test func thePlanMovesOnlyWhatWouldLandOnSomethingElse() {
+        #expect(plan([("a/b.txt", false), ("a", true), ("c.txt", false)]).isEmpty)
+        #expect(plan([("Makefile", false), ("makefile", false)]) == [1: "makefile 2"])
+        #expect(plan([(Self.nfc, false), (Self.nfd, false)]) == [1: "cafe\u{301} 2.txt"])
+        // A folder onto a file takes its contents along, however the archive spells it.
+        #expect(
+            plan([("x", false), ("X/1", false), ("x/2", false), ("X", true)])
+                == [1: "X 2/1", 2: "X 2/2", 3: "X 2"])
+        // Exact duplicates are kept too: the second gets a number.
+        #expect(plan([("d.txt", false), ("d.txt", false)]) == [1: "d 2.txt"])
+        // A number a real entry uses is passed over, folders included.
+        #expect(
+            plan([("b.txt", false), ("B.txt", false), ("B 2.txt/in", false)])
+                == [1: "B 3.txt"])
+    }
+
+    @Test func enginePathsFollowUnRARsOwnRewriting() {
+        #expect(RAROutputPlan.enginePath(for: "a/b.txt") == "a/b.txt")
+        #expect(RAROutputPlan.enginePath(for: "./a") == "a")
+        #expect(RAROutputPlan.enginePath(for: "../../a") == "a")
+        #expect(RAROutputPlan.enginePath(for: "/etc/passwd") == "etc/passwd")
+        #expect(RAROutputPlan.enginePath(for: "x/../y/z") == "y/z")
+        #expect(RAROutputPlan.enginePath(for: "//server/share/f") == "f")
+        #expect(RAROutputPlan.enginePath(for: ".hidden") == ".hidden")
+        #expect(RAROutputPlan.enginePath(for: "...x") == "...x")
+        #expect(RAROutputPlan.enginePath(for: "x/..") == nil)
+        #expect(RAROutputPlan.enginePath(for: "..") == nil)
+        #expect(RAROutputPlan.enginePath(for: ".") == nil)
+        #expect(RAROutputPlan.enginePath(for: "C:x") == "C:x")
+    }
+}

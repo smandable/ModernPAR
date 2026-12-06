@@ -1,0 +1,182 @@
+import Foundation
+
+/// Where every RAR entry lands in staging, decided before anything is written. UnRAR replaces
+/// whatever stands at an entry's path (the DLL build answers its own "replace?" question with
+/// yes), and a Mac disk treats names that differ only in letter case or Unicode form as one
+/// name — so `Makefile` / `makefile`, or the two Unicode forms of `café.txt`, would silently
+/// land on each other, and a folder entry landing on an extracted file would delete it.
+///
+/// The plan gives the same result as the zip and 7z engine, decided up front instead of by
+/// looking at the disk: an earlier entry always keeps its place; a later file whose name is
+/// taken is saved as "name 2" (the first number no entry of the archive uses, so a real entry
+/// never loses its own name to a renamed twin); a folder whose name a file already has is
+/// renamed the same way and takes everything in it along. UnRAR hands the names over byte for
+/// byte, so both Unicode forms arrive and both can be kept. Moved entries are written through
+/// the shim's per-entry redirect (`destination_override`).
+enum RAROutputPlan {
+
+    struct Plan {
+        /// Entry index (archive order) → the staging-relative path it is written to instead of
+        /// its own. Only entries that move are listed.
+        var paths: [Int: String] = [:]
+        /// Entry index → a log line about a rename that entry is the first to need.
+        var notes: [Int: String] = [:]
+    }
+
+    struct Entry {
+        /// The staging-relative path the entry would be written to; nil when it would not be
+        /// written under a name of its own (left to the engine).
+        var path: String?
+        var isDirectory: Bool
+    }
+
+    private enum Kind { case file, folder }
+
+    static func plan(_ entries: [Entry]) -> Plan {
+        var plan = Plan()
+        // Output paths already used, by disk key.
+        var kinds: [String: Kind] = [:]
+        // A folder as the archive names it (disk key) → where it really goes.
+        var folders: [String: String] = [:]
+        let reserved = namesInArchive(entries.compactMap(\.path))
+
+        func join(_ parent: String, _ name: some StringProtocol) -> String {
+            parent.isEmpty ? String(name) : parent + "/" + name
+        }
+
+        func freeSibling(of path: String) -> String {
+            let parent = (path as NSString).deletingLastPathComponent
+            let name = (path as NSString).lastPathComponent as NSString
+            let ext = name.pathExtension
+            let stem = name.deletingPathExtension
+            var number = 2
+            while true {
+                let candidate = join(
+                    parent, ext.isEmpty ? "\(stem) \(number)" : "\(stem) \(number).\(ext)")
+                let key = diskKey(candidate)
+                if kinds[key] == nil, !reserved.contains(key) { return candidate }
+                number += 1
+            }
+        }
+
+        // The output path of the folder the archive calls `components`, renaming it (once)
+        // when a file already has its name. `index` carries the note for that rename.
+        func folder(_ components: ArraySlice<Substring>, index: Int) -> String {
+            var original = ""
+            var output = ""
+            for part in components {
+                original = join(original, part)
+                if let mapped = folders[diskKey(original)] {
+                    output = mapped
+                    continue
+                }
+                var candidate = join(output, part)
+                if kinds[diskKey(candidate)] == .file {
+                    let renamed = freeSibling(of: candidate)
+                    plan.notes[index] = note(original, renamed)
+                    candidate = renamed
+                }
+                kinds[diskKey(candidate)] = .folder
+                folders[diskKey(original)] = candidate
+                output = candidate
+            }
+            return output
+        }
+
+        for (index, entry) in entries.enumerated() {
+            guard let path = entry.path else { continue }
+            let components = path.split(separator: "/")
+            guard let last = components.last else { continue }
+            let output: String
+            if entry.isDirectory {
+                output = folder(components[...], index: index)
+            } else {
+                var candidate = join(folder(components.dropLast(), index: index), last)
+                if kinds[diskKey(candidate)] != nil {
+                    let renamed = freeSibling(of: candidate)
+                    plan.notes[index] = note(path, renamed)
+                    candidate = renamed
+                }
+                kinds[diskKey(candidate)] = .file
+                output = candidate
+            }
+            // Byte for byte: Swift's == calls the two Unicode forms equal.
+            if !output.utf8.elementsEqual(path.utf8) { plan.paths[index] = output }
+        }
+        return plan
+    }
+
+    /// The staging-relative path UnRAR writes an entry name to on its own: its `ConvertPath`
+    /// (pathfn.cpp) as built for the Mac, where only `/` divides a path and there are no
+    /// drive letters. Only what follows the last `/../` is kept, then any leading `//server/
+    /// share/`, `./`, `../` and slashes go. nil when nothing is left, or when what is left
+    /// still has a `.` or `..` part (a bare `..`): such an entry is left to the engine, so a
+    /// redirect never holds one.
+    static func enginePath(for name: String) -> String? {
+        let s = Array(name.unicodeScalars)
+        func at(_ i: Int) -> Unicode.Scalar? { i < s.count ? s[i] : nil }
+        var start = 0
+        for i in s.indices where s[i] == "/" && at(i + 1) == "." && at(i + 2) == "." {
+            if at(i + 3) == nil {
+                start = i + 3
+            } else if at(i + 3) == "/" {
+                start = i + 4
+            }
+        }
+        while start < s.count {
+            var i = start
+            if s[i] == "/", at(i + 1) == "/" {
+                var slashes = 0
+                for j in (i + 2)..<s.count where s[j] == "/" {
+                    slashes += 1
+                    if slashes == 2 {
+                        i = j + 1
+                        break
+                    }
+                }
+            }
+            var j = i
+            while j < s.count {
+                if s[j] == "/" {
+                    i = j + 1
+                } else if s[j] != "." {
+                    break
+                }
+                j += 1
+            }
+            if i == start { break }
+            start = i
+        }
+        guard start < s.count else { return nil }
+        var path = String(String.UnicodeScalarView(s[start...]))
+        while path.hasSuffix("/") { path.removeLast() }
+        let parts = path.split(separator: "/")
+        guard !parts.isEmpty, !parts.contains(where: { $0 == "." || $0 == ".." }) else {
+            return nil
+        }
+        return path
+    }
+
+    /// How the disk compares two relative paths: letter case does not count, and Swift's
+    /// `String` equality and hashing already ignore the Unicode form.
+    private static func diskKey(_ path: some StringProtocol) -> String {
+        path.folding(options: .caseInsensitive, locale: nil)
+    }
+
+    /// Every path an entry uses, its parent folders included.
+    private static func namesInArchive(_ paths: [String]) -> Set<String> {
+        var names = Set<String>()
+        for path in paths {
+            var prefix = ""
+            for part in path.split(separator: "/") {
+                prefix = prefix.isEmpty ? String(part) : prefix + "/" + part
+                names.insert(diskKey(prefix))
+            }
+        }
+        return names
+    }
+
+    private static func note(_ original: String, _ renamed: String) -> String {
+        "Saved \"\(original)\" as \"\((renamed as NSString).lastPathComponent)\": an earlier entry already uses that name here (names that differ only in letter case or Unicode form are the same name on this disk)."
+    }
+}

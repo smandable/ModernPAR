@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Writes the hand-built RAR5 fixtures (see README.md) into the folder given.
+
+Every entry is stored (no compression), following RARLAB's published RAR 5.0
+archive format description. Only the standard library is used, and the output
+is deterministic: re-running gives identical bytes.
+
+    python3 -I make-handbuilt-rar5.py <folder>
+"""
+
+import struct
+import sys
+import unicodedata
+import zlib
+from pathlib import Path
+
+SIGNATURE = b"Rar!\x1a\x07\x01\x00"
+MTIME = 1764892800  # 2025-12-05 00:00:00 UTC, fixed for identical output
+FILE_MODE = 0o100644
+DIR_MODE = 0o040755
+LINK_MODE = 0o120777
+HOST_UNIX = 1
+
+
+def vint(value):
+    out = bytearray()
+    while True:
+        byte = value & 0x7F
+        value >>= 7
+        if value:
+            out.append(byte | 0x80)
+        else:
+            out.append(byte)
+            return bytes(out)
+
+
+def block(kind, flags, body, extra=b"", data=None):
+    """One header: CRC32, size, type, flags, [extra size], [data size], body, extra."""
+    if extra:
+        flags |= 0x01
+    if data is not None:
+        flags |= 0x02
+    fields = vint(kind) + vint(flags)
+    if extra:
+        fields += vint(len(extra))
+    if data is not None:
+        fields += vint(len(data))
+    fields += body + extra
+    size = vint(len(fields))
+    crc = zlib.crc32(size + fields) & 0xFFFFFFFF
+    return struct.pack("<I", crc) + size + fields + (data or b"")
+
+
+def main_header():
+    return block(1, 0, vint(0))
+
+
+def end_header():
+    return block(5, 0, vint(0))
+
+
+def entry_header(name, flags, size, mode, crc=None, extra=b"", data=None):
+    body = vint(flags) + vint(size) + vint(mode) + struct.pack("<I", MTIME)
+    if crc is not None:
+        body += struct.pack("<I", crc)
+    encoded = name.encode("utf-8")
+    body += vint(0) + vint(HOST_UNIX) + vint(len(encoded)) + encoded
+    return block(2, 0, body, extra=extra, data=data)
+
+
+def file_entry(name, text):
+    data = text.encode("utf-8") if isinstance(text, str) else text
+    crc = zlib.crc32(data) & 0xFFFFFFFF
+    # 0x0002 mtime, 0x0004 CRC32
+    return entry_header(name, 0x0006, len(data), FILE_MODE, crc=crc, data=data)
+
+
+def dir_entry(name):
+    # 0x0001 directory, 0x0002 mtime
+    return entry_header(name, 0x0003, 0, DIR_MODE, data=b"")
+
+
+def link_entry(name, target):
+    """A Unix symlink: the target lives in a file system redirection record."""
+    encoded = target.encode("utf-8")
+    record = vint(0x05) + vint(1) + vint(0) + vint(len(encoded)) + encoded
+    extra = vint(len(record)) + record
+    return entry_header(name, 0x0006, 0, LINK_MODE, crc=0, extra=extra, data=b"")
+
+
+def archive(entries):
+    return SIGNATURE + main_header() + b"".join(entries) + end_header()
+
+
+NFC = unicodedata.normalize("NFC", "café.txt")
+NFD = unicodedata.normalize("NFD", "café.txt")
+
+FIXTURES = {
+    # Names a Mac disk treats as one: case twins, Unicode-form twins, a folder
+    # whose name a file already has (with and without its own folder entry,
+    # and with the folder entry after its contents), and a real entry that
+    # uses the first number a renamed twin would take.
+    "case-twins.rar": [
+        file_entry("Readme.txt", "first readme\n"),
+        file_entry("README.txt", "second readme\n"),
+        file_entry(NFC, "nfc\n"),
+        file_entry(NFD, "nfd\n"),
+        file_entry("notes", "notes file\n"),
+        dir_entry("NOTES"),
+        file_entry("NOTES/inner.txt", "inner\n"),
+        file_entry("logs", "logs file\n"),
+        file_entry("LOGS/a.txt", "a\n"),
+        dir_entry("LOGS"),
+        file_entry("Docs/x.txt", "x\n"),
+        file_entry("docs", "docs file\n"),
+        file_entry("a.txt", "a lower\n"),
+        file_entry("A.txt", "A upper\n"),
+        file_entry("A 2.txt", "real A 2\n"),
+    ],
+    # One entry whose name is longer than a Mac file name may be (300 bytes):
+    # it cannot be created, the entries around it can.
+    "long-name.rar": [
+        file_entry("first.txt", "first\n"),
+        file_entry("n" * 296 + ".txt", "too long\n"),
+        file_entry("last.txt", "last\n"),
+    ],
+    # A file, then a symlink of the same name, then a symlink twice: the later
+    # links cannot take a name already used.
+    "link-twins.rar": [
+        file_entry("target.txt", "target\n"),
+        file_entry("same", "a file\n"),
+        link_entry("SAME", "target.txt"),
+        link_entry("link", "target.txt"),
+        link_entry("link", "target.txt"),
+    ],
+}
+
+
+def main():
+    if len(sys.argv) != 2:
+        sys.exit("usage: make-handbuilt-rar5.py <folder>")
+    folder = Path(sys.argv[1])
+    for name, entries in FIXTURES.items():
+        (folder / name).write_bytes(archive(entries))
+        print(name)
+
+
+if __name__ == "__main__":
+    main()

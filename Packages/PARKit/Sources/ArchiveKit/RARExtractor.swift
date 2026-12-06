@@ -160,6 +160,19 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
             return
         }
 
+        // Where each entry lands in staging: names the Mac's disk treats as one (letter case,
+        // Unicode form, a folder where a file is) must not land on each other, because the
+        // engine replaces whatever is in the way. Moved entries go through the same redirect
+        // as decoded legacy names.
+        let outputPlan = RAROutputPlan.plan(
+            entries.enumerated().map { index, entry in
+                RAROutputPlan.Entry(
+                    path: decodePlan.relativePaths[index]
+                        ?? RAROutputPlan.enginePath(for: entry.name),
+                    isDirectory: entry.isDirectory)
+            })
+        let redirects = decodePlan.relativePaths.merging(outputPlan.paths) { _, moved in moved }
+
         // Rows and outcome bookkeeping key on the archive-order entry index (the shim's
         // entry_index): legacy mangled names collide or come out empty, so names cannot
         // identify entries. Rows display the decoded name where one applies.
@@ -209,10 +222,11 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
             continuation: continuation, idsByName: [:], legacyEncryptedNames: [],
             totalBytes: totalBytes, broker: broker, token: token,
             rowsByIndex: rowsByIndex, legacyEncryptedIndices: legacyEncryptedIndices,
-            // Decoded redirects become absolute now that the staging folder exists.
-            overridePathsByIndex: decodePlan.relativePaths.mapValues {
+            // Redirects become absolute now that the staging folder exists.
+            overridePathsByIndex: redirects.mapValues {
                 staging.appendingPathComponent($0).path
-            })
+            },
+            notesByIndex: outputPlan.notes)
         let result = extractArchive(
             at: firstVolume, into: staging, keepBroken: keepBroken, bridge: bridge)
         bridge.endOpenEntries(
