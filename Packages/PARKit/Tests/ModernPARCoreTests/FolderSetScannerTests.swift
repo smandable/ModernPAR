@@ -333,6 +333,65 @@ struct FolderOpenSessionTests {
         #expect(topOnly.openedSetPath == "list.sfv")
     }
 
+    @Test func aRestoredWindowWhoseSetIsGoneShowsWhatTheFolderHoldsNow() async throws {
+        let root = try makeTree()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // The PAR clean-up after a successful run: the set's PAR files are gone.
+        let movies = root.appendingPathComponent("Movies")
+        for name in try FileManager.default.contentsOfDirectory(atPath: movies.path)
+        where name.hasSuffix(".par2") {
+            try FileManager.default.removeItem(at: movies.appendingPathComponent(name))
+        }
+        let restored = OperationSession()
+        restored.reopen(folder: root, setPath: "Movies/set.par2", includingSubfolders: true)
+        await waitUntilIdle(restored)
+        #expect(restored.docStatus != .notValid)
+        #expect(restored.anchorURL?.lastPathComponent == "archive.par")
+        #expect(restored.log.contains { $0.contains("“set.par2” is no longer in") })
+        // Restoring never opens more windows.
+        #expect(restored.otherSets.isEmpty)
+        #expect(restored.otherSetsFound == 0)
+    }
+
+    @Test func aRestoredWindowWhoseSetWentToTheTrashFallsBackToo() async throws {
+        let root = try makeTree()
+        defer { try? FileManager.default.removeItem(at: root) }
+        // A fanned-out window's set bookmark follows the file into the Trash: outside the folder.
+        let elsewhere = FileManager.default.temporaryDirectory
+            .appendingPathComponent("trash-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: elsewhere, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: elsewhere) }
+        let moved = elsewhere.appendingPathComponent("archive.par")
+        try FileManager.default.moveItem(
+            at: root.appendingPathComponent("Old Set/archive.par"), to: moved)
+        let restored = OperationSession()
+        restored.reopen(folder: root, anchor: moved, includingSubfolders: true)
+        await waitUntilIdle(restored)
+        #expect(restored.anchorURL?.lastPathComponent == "set.par2")
+        #expect(restored.parSet?.kind == .par2)
+    }
+
+    @Test func aRestoredWindowWhoseChecksumFileIsGoneFallsBack() async throws {
+        let root = try makeTreeWithTopChecksumFile()
+        defer { try? FileManager.default.removeItem(at: root) }
+        try FileManager.default.removeItem(at: root.appendingPathComponent("list.sfv"))
+        let restored = OperationSession()
+        restored.reopen(folder: root, setPath: "list.sfv", includingSubfolders: true)
+        await waitUntilIdle(restored)
+        #expect(restored.anchorURL?.lastPathComponent == "set.par2")
+    }
+
+    @Test func aFreshWindowForAFoundSetThatVanishedDoesNotShowAnotherSet() async throws {
+        let root = try makeTree()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let anchor = root.appendingPathComponent("Old Set/archive.par")
+        try FileManager.default.removeItem(at: anchor)
+        let session = OperationSession()
+        session.open(root, anchor: anchor)
+        await waitUntilIdle(session)
+        #expect(session.parSet == nil)
+    }
+
     @Test func theRouteForAFoundSetCarriesTheFolderAndTheSet() throws {
         let root = try makeTree()
         defer { try? FileManager.default.removeItem(at: root) }

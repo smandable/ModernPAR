@@ -617,7 +617,8 @@ public final class OperationSession {
         thenVerifyUsing engine: (any PAR2Engine)? = nil,
         autoRepair: Bool = true,
         includingSubfolders: Bool = true,
-        reportsOtherSets: Bool = false
+        reportsOtherSets: Bool = false,
+        fallingBackWhenAnchorIsGone: Bool = false
     ) {
         stopRun()
         reset()
@@ -625,7 +626,8 @@ public final class OperationSession {
         docStatus = .checking
         task = Task { [weak self] in
             let outcome = await Self.parse(
-                url: url, anchor: anchor, includingSubfolders: includingSubfolders)
+                url: url, anchor: anchor, includingSubfolders: includingSubfolders,
+                fallingBack: fallingBackWhenAnchorIsGone)
             guard let self, !Task.isCancelled else { return }
             self.parSet = outcome.parSet
             self.checksumFormat = outcome.checksumFormat
@@ -741,35 +743,58 @@ public final class OperationSession {
     /// window saved before that was recorded, the set a fresh open of the folder would take
     /// first with the current setting. Precedence is the fresh open's: a PAR set wherever the
     /// scan reaches beats a checksum file at the top. (v1.3)
+    ///
+    /// When the saved set is gone — the normal case after a run whose PAR files went to the
+    /// Trash — the window shows what a fresh open of the folder would, never more windows.
     public func reopen(folder: URL, setPath: String?, includingSubfolders: Bool) {
-        if let setPath, !setPath.isEmpty {
-            open(folder, anchor: folder.appendingPathComponent(setPath))
-        } else {
-            open(folder, includingSubfolders: includingSubfolders)
-        }
+        let anchor = setPath.flatMap { $0.isEmpty ? nil : folder.appendingPathComponent($0) }
+        reopen(folder: folder, anchor: anchor, includingSubfolders: includingSubfolders)
+    }
+
+    /// `reopen` for a window whose route names the set itself (one a folder-open fanned out):
+    /// `anchor` is where its bookmark resolves now, nil when it no longer resolves.
+    public func reopen(folder: URL, anchor: URL?, includingSubfolders: Bool) {
+        open(
+            folder, anchor: anchor, includingSubfolders: includingSubfolders,
+            fallingBackWhenAnchorIsGone: true)
     }
 
     /// Runs off the main actor. Brackets the work in a security-scoped grant (drag-drop and
     /// dock-open URLs are not auto-scoped — ARCHITECTURE.md §5.2), then dispatches on file type.
     private nonisolated static func parse(
-        url: URL, anchor explicitAnchor: URL?, includingSubfolders: Bool
+        url: URL, anchor explicitAnchor: URL?, includingSubfolders: Bool, fallingBack: Bool
     ) async -> ParseOutcome {
         let scope = beginScopedAccess(url)
         defer { scope.end() }
 
         var outcome = ParseOutcome()
         do {
-            let found: URL?
+            var found: URL?
             let isFolder =
                 (try? scope.url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            var scansFolder = isFolder && explicitAnchor == nil
             if let explicitAnchor {
                 // Only a set inside the opened folder: a route is persisted data.
                 let folder = scope.url.standardizedFileURL.path
                 let path = explicitAnchor.standardizedFileURL.path
-                found =
-                    path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
-                    ? explicitAnchor : nil
-            } else if isFolder {
+                let inside = path.hasPrefix(folder.hasSuffix("/") ? folder : folder + "/")
+                let exists =
+                    (try? explicitAnchor.resourceValues(forKeys: [.isRegularFileKey]))?
+                    .isRegularFile == true
+                if inside, exists {
+                    found = explicitAnchor
+                } else if fallingBack, isFolder {
+                    // A restored window whose set is gone (or was moved out, to the Trash):
+                    // show what the folder holds now.
+                    outcome.logLines.append(
+                        "“\(explicitAnchor.lastPathComponent)” is no longer in “\(scope.url.lastPathComponent)”; showing what the folder holds now."
+                    )
+                    scansFolder = true
+                } else {
+                    found = inside ? explicitAnchor : nil
+                }
+            }
+            if scansFolder {
                 let scan = FolderSetScanner.scan(
                     scope.url, includingSubfolders: includingSubfolders)
                 if let note = scan.limitNote { outcome.logLines.append(note) }
@@ -782,12 +807,12 @@ public final class OperationSession {
                         "“\(skipped.lastPathComponent)” was not opened: the folder holds PAR sets, which check the same kind of files and can repair them. Open it on its own to check it."
                     )
                 }
-            } else {
+            } else if explicitAnchor == nil {
                 found = anchorFile(for: scope.url)
             }
             guard let anchor = found else {
                 outcome.docStatus = .notValid
-                outcome.logLines = ["No PAR file found at \(scope.url.lastPathComponent)."]
+                outcome.logLines.append("No PAR file found at \(scope.url.lastPathComponent).")
                 return outcome
             }
             outcome.anchorURL = anchor

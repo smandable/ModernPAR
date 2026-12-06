@@ -466,6 +466,11 @@ public struct SetWindow: View {
         guard let route, session.parSet == nil, session.anchorURL == nil, !session.isBusy
         else { return }
         guard let bookmark = route.anchorBookmark ?? route.folderBookmark else { return }
+        let isFresh = model.consumeFreshness(of: route.id)
+        // A restored folder window — one a folder-open fanned out, or a folder opened plainly:
+        // reopen the set it showed, or what the folder holds now when that set is gone. Before
+        // the set's own bookmark is required, since after a clean-up it no longer resolves.
+        if !isFresh, route.mode == .verifyRepair, reopenRestoredFolder(route) { return }
         // One of the sets a folder-open found: the folder is what the window opens (its grant
         // covers the set), and the set's own file says which one. Resolved first, so the
         // set's bookmark resolves inside the folder's scope. (v1.3)
@@ -479,7 +484,6 @@ public struct SetWindow: View {
             }
             return
         }
-        let isFresh = model.consumeFreshness(of: route.id)
         guard route.mode == .extractArchive || route.mode == .verifyRepair else { return }
         if isFresh {
             // One-by-one multi-open (doc-01 §5.6): a fresh auto-run waits its turn unless
@@ -536,24 +540,8 @@ public struct SetWindow: View {
         } else {
             // The resolved grant stays active for the window's lifetime; the session
             // re-bookmarks for its own engine runs. Restored windows parse only, never
-            // auto-repair, and never fan out into more windows.
-            if let setInFolder {
-                session.open(setInFolder.folder, anchor: setInFolder.anchor)
-            } else if (try? resolved.url.resourceValues(forKeys: [.isDirectoryKey]))?
-                .isDirectory == true
-            {
-                // The set it showed, if the window saved one for this same folder.
-                let saved = restoredSetInFolder.split(
-                    separator: "\0", maxSplits: 1, omittingEmptySubsequences: false)
-                let setPath =
-                    saved.count == 2 && String(saved[0]) == resolved.url.standardizedFileURL.path
-                    ? String(saved[1]) : nil
-                session.reopen(
-                    folder: resolved.url, setPath: setPath,
-                    includingSubfolders: model.settings.scanSubfoldersForSets)
-            } else {
-                session.open(resolved.url)
-            }
+            // auto-repair, and never fan out into more windows. (Folders were reopened above.)
+            session.open(resolved.url)
         }
     }
 
@@ -586,6 +574,39 @@ public struct SetWindow: View {
                 includingSubfolders: model.settings.scanSubfoldersForSets,
                 reportsOtherSets: true)
         }
+    }
+
+    /// Reopens a restored window whose route holds a folder, parse only: the set its route
+    /// names (a fanned-out window) or the set it saved (`restoredSetInFolder`), falling back to
+    /// what the folder holds now. False when the route holds no folder that still resolves.
+    private func reopenRestoredFolder(_ route: SessionRoute) -> Bool {
+        guard let folderBookmark = route.folderBookmark,
+            let folder = try? ScopedAccess.resolve(folderBookmark)
+        else { return false }
+        guard FinderServiceRouting.isDirectory(folder.url) else {
+            if folder.didStart { folder.url.stopAccessingSecurityScopedResource() }
+            return false
+        }
+        var anchor: URL?
+        if let anchorBookmark = route.anchorBookmark,
+            let resolved = try? ScopedAccess.resolve(anchorBookmark)
+        {
+            // The folder's scope covers the set; its own is not kept.
+            if resolved.didStart { resolved.url.stopAccessingSecurityScopedResource() }
+            anchor = resolved.url
+        } else if route.anchorBookmark == nil {
+            let saved = restoredSetInFolder.split(
+                separator: "\0", maxSplits: 1, omittingEmptySubsequences: false)
+            if saved.count == 2, String(saved[0]) == folder.url.standardizedFileURL.path,
+                !saved[1].isEmpty
+            {
+                anchor = folder.url.appendingPathComponent(String(saved[1]))
+            }
+        }
+        session.reopen(
+            folder: folder.url, anchor: anchor,
+            includingSubfolders: model.settings.scanSubfoldersForSets)
+        return true
     }
 
     /// The folder and the set inside it when the route is one a folder-open fanned out
