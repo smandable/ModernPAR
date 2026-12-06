@@ -1595,6 +1595,12 @@ bool Par2Repairer::VerifyExtraFiles(const std::vector<std::string> &extrafiles, 
         {
           DiskFile *diskfile = new DiskFile(sout, serr, output_lock);
 
+          // MODERNPAR PATCH (see VENDORED.txt): an extra file inside the set's folder is read
+          // through the contained walk, as a target is, so a link swapped in for it cannot
+          // have the run read a file from outside the folder. One outside it was named so.
+          if (filename.size() > basepath.size() && filename.compare(0, basepath.size(), basepath) == 0)
+            Contain(diskfile);
+
           // Does the file exist
           if (!diskfile->Open(filename))
           {

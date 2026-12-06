@@ -255,6 +255,33 @@ struct EngineContainmentPatchTests {
         #expect(result != PAR2SHIM_SUCCESS)
     }
 
+    @Test func anExtraFileSwappedForALinkOutOfTheFolderIsNotRead() async throws {
+        // x.bin is missing and its data sits outside the folder. The run is given extra.bin, an
+        // ordinary file in the folder; as the engine starts on the extra files, extra.bin
+        // becomes a link to the outside copy. The engine must not read it there.
+        let staged = try stage("extra-swap", members: ["x.bin"])
+        defer { try? FileManager.default.removeItem(at: staged.root) }
+        let copy = staged.outside.appendingPathComponent("copy.bin")
+        try FileManager.default.moveItem(
+            at: staged.folder.appendingPathComponent("x.bin"), to: copy)
+        let extra = staged.folder.appendingPathComponent("extra.bin")
+        try random(20_000).write(to: extra)
+        let run = Run(onLine: { line in
+            if line == "Scanning extra files:" {
+                try? FileManager.default.removeItem(at: extra)
+                try? FileManager.default.createSymbolicLink(at: extra, withDestinationURL: copy)
+            }
+        })
+
+        _ = await shim(anchor: staged.par, extras: [extra], repair: false, run: run)
+        #expect(isLink(extra))
+        #expect(!run.lines.contains { $0.contains("is a match for \"x.bin\"") })
+        #expect(
+            run.lines.contains {
+                $0.hasPrefix("Refusing to use ") && $0.contains("extra.bin")
+            })
+    }
+
     @Test func aFailedRepairDeletesNothingThroughALinkSwappedIn() async throws {
         // The repair makes sub/x.bin; before it checks the result, `sub` becomes a link to an
         // outside folder holding another x.bin that cannot be read. Reopening the result fails,
