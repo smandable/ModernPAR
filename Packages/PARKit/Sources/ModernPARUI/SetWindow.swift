@@ -456,29 +456,73 @@ public struct SetWindow: View {
         performOpen(url)
     }
 
-    /// Items dropped on the window: the first opens here, every other one in a window of its
-    /// own, as opening them from Finder would.
+    /// Items dropped on the window. One item opens here, as it always has. Several are
+    /// planned as a whole (`DropPlan`, folders scanned off the main thread): each set once,
+    /// one question when they would open many windows, a reason when there are too many. The
+    /// first opens here, every other one in a window of its own, as opening them from Finder
+    /// would.
     private func openDropped(_ urls: [URL]) {
-        var targets = Self.dropTargets(urls)[...]
-        guard let first = targets.popFirst() else { return }
-        openUserInitiated(first)
-        for url in targets {
-            let route = model.makeRoute(opening: url)
-            model.openingSets.claim(url, owner: route.id)
-            openWindow(value: route)
+        guard urls.count > 1 else {
+            if let url = urls.first { openUserInitiated(url) }
+            return
+        }
+        let includingSubfolders = model.settings.scanSubfoldersForSets
+        Task { @MainActor in
+            let result = await Task.detached {
+                DropPlan.make(urls, includingSubfolders: includingSubfolders)
+            }.value
+            openDropPlan(result)
         }
     }
 
-    /// What a drop opens: what the Finder service would (one item per set, data files dragged
-    /// along left out), or the first item when none of them is something to verify or extract,
-    /// so the window still says why.
-    static func dropTargets(
-        _ urls: [URL], isDirectory: (URL) -> Bool = FinderServiceRouting.isDirectory
-    ) -> [URL] {
-        switch FinderServiceRouting.verifyTargets(from: urls, isDirectory: isDirectory) {
-        case .success(let targets): return targets
-        case .failure: return Array(urls.prefix(1))
+    private func openDropPlan(_ result: Result<DropPlan, DropPlan.Refusal>) {
+        let plan: DropPlan
+        switch result {
+        case .failure(let refusal):
+            DropQuestions.refuse(refusal)
+            return
+        case .success(let planned): plan = planned
         }
+        guard !plan.items.isEmpty, !plan.needsConfirmation || DropQuestions.confirm(plan)
+        else { return }
+        var items = plan.items[...]
+        // A run that started while the folders were scanned keeps the window.
+        if !session.isBusy, let first = items.popFirst() {
+            switch first {
+            case .open(let url): openUserInitiated(url)
+            case .set(let found): openSetHere(found)
+            }
+        }
+        let files = items.compactMap { if case .open(let url) = $0 { url } else { nil } }
+        let sorted = model.openingSets.sort(files)
+        model.openingSets.bringForward(sorted.heldBy)
+        let admitted = Set(sorted.admitted)
+        for item in items {
+            switch item {
+            case .open(let url) where admitted.contains(url):
+                let route = model.makeRoute(opening: url)
+                model.openingSets.claim(url, owner: route.id)
+                openWindow(value: route)
+            case .open:
+                continue
+            case .set(let found):
+                if let route = model.makeRoute(openingSet: found.anchor, inFolder: found.folder) {
+                    openWindow(value: route)
+                }
+            }
+        }
+    }
+
+    /// One of a dropped folder's sets, opened here: the folder is what the window opens (the
+    /// drop's access to it covers the set), and the set is the one the plan found.
+    private func openSetHere(_ found: FolderOpenPlan.FoundSet) {
+        if let waiting = place.takeOver(with: found.anchor) {
+            openClaimedElsewhere(waiting)
+        }
+        closeWhenExtracted = false
+        session.open(
+            found.folder, anchor: found.anchor, thenVerifyUsing: model.par2Engine,
+            autoRepair: model.settings.autoRepair)
     }
 
     /// A Finder-opened URL this window claimed but can no longer take gets a window of its
@@ -961,6 +1005,29 @@ struct OpenFilesClaimant: View {
         }
         actions.open(value: model.makeCreateRoute(staging: urls))
         if canClaim() { actions.dismiss() }
+    }
+}
+
+/// The drop's question and its refusal, as alerts.
+@MainActor
+enum DropQuestions {
+    /// The one question for a drop that would open many windows.
+    static func confirm(_ plan: DropPlan) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = plan.question.title
+        alert.informativeText = plan.question.message
+        let count = plan.items.count
+        alert.addButton(withTitle: "Open \(count.formatted()) \(count == 1 ? "Window" : "Windows")")
+        alert.addButton(withTitle: "Don’t Open")
+        return alert.runModal() == .alertFirstButtonReturn
+    }
+
+    /// Why a drop opened nothing.
+    static func refuse(_ refusal: DropPlan.Refusal) {
+        let alert = NSAlert()
+        alert.messageText = "Too Many Items"
+        alert.informativeText = refusal.message
+        alert.runModal()
     }
 }
 
