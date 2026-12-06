@@ -168,7 +168,7 @@ public struct PostProcessRules: Sendable, Equatable, Codable {
         return name
     }
 
-    // MARK: - Editor operations (ROADMAP Phase 7 "New/Modify/Delete/Up/Down/Standard")
+    // MARK: - Editor operations (ROADMAP Phase 7 "New/Modify/Delete/Up/Down/Standard"; drag)
 
     /// The pinned rule rejects every edit; these are no-ops for it and out-of-range ids.
     public func canEdit(_ id: UUID) -> Bool {
@@ -188,6 +188,20 @@ public struct PostProcessRules: Sendable, Equatable, Codable {
         guard let index = rules.firstIndex(where: { $0.id == id }), index < rules.count - 1
         else { return }
         rules.swapAt(index, index + 1)
+    }
+
+    /// A drag in the editor's list, in the list's own positions (the pinned rule shown last).
+    /// The pinned rule never moves, and nothing lands below it.
+    public mutating func move(fromOffsets source: IndexSet, toOffset destination: Int) {
+        let moving = source.filter { $0 < rules.count }.sorted()
+        guard !moving.isEmpty else { return }
+        let target = min(max(destination, 0), rules.count)
+        let moved = moving.map { rules[$0] }
+        var rest = rules
+        for index in moving.reversed() { rest.remove(at: index) }
+        let landing = target - moving.filter { $0 < target }.count
+        rest.insert(contentsOf: moved, at: landing)
+        rules = rest
     }
 
     public mutating func upsert(_ rule: PostProcessRule) {

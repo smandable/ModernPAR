@@ -141,6 +141,7 @@ struct ZipExtractorTests {
         #expect(contents(of: out) == ["secret.txt", "file1.txt"])
         #expect(fileSize(out.appendingPathComponent("secret.txt")) == 15)
         #expect(provider.prompts == 1, "prompted \(provider.prompts) times")
+        #expect(provider.names == ["zipcrypto.zip"])
     }
 
     @Test func wrongZipCryptoPasswordFailsAsBadPassword() async throws {

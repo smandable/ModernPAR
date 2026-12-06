@@ -25,6 +25,16 @@ struct AcknowledgementsTests {
         return try Data(contentsOf: url)
     }
 
+    /// The window is read by people without the source tree: no component cites a
+    /// repository file.
+    @Test func noComponentCitesARepositoryFile() {
+        for component in Acknowledgements.components {
+            #expect(!component.role.contains(".md"), "\(component.name): \(component.role)")
+        }
+        let unrar = Acknowledgements.components.first { $0.name == "RARLAB UnRAR" }
+        #expect(unrar?.role.hasSuffix("A separately licensed component.") == true)
+    }
+
     @Test func everyComponentLicenseLoadsNonEmpty() throws {
         #expect(!Acknowledgements.components.isEmpty)
         for component in Acknowledgements.components {

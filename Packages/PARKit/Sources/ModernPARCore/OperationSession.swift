@@ -107,7 +107,7 @@ public final class OperationSession {
     /// `AutoDeletePnn` (doc-01 §5.1), mirrored from Settings by the window. When on, the set's
     /// par files go to the Trash once they have done their job: after a successful RESTORE,
     /// or after an extraction run from the set's window (the automatic post-process chain,
-    /// Apply Rule, or the Extract button that follows it) succeeds. A clean verify alone
+    /// Run Post-Processing, or the Extract button that follows it) succeeds. A clean verify alone
     /// never sweeps — a set kept for safekeeping must stay intact. See `parFilesAreDone`.
     public var trashesParFilesWhenDone = false
     /// Set once this document's par files were swept (or the sweep was attempted), so a
@@ -118,7 +118,7 @@ public final class OperationSession {
     /// or without renames). Cleared when a verify starts, so a cancelled, failed or
     /// still-damaged verify — or none at all — never counts. An extraction may only sweep
     /// the set's par files when this holds: a set that still needs its recovery data (say
-    /// `a.zip` OK but `b.mkv` damaged, then Apply Rule on `a.zip`) must keep it.
+    /// `a.zip` OK but `b.mkv` damaged, then Run Post-Processing on `a.zip`) must keep it.
     public private(set) var lastVerifyEndedGreen = false
     /// Whether the last extraction run delivered its whole payload
     /// (`OperationSummary.payloadFullyDelivered`). A run can end `.extractedSuccessfully`
@@ -299,7 +299,7 @@ public final class OperationSession {
         // After start(), which clears the log: the refusal has to survive into the run the
         // user is watching, not be wiped by the run it downgraded.
         if let refusedRepair {
-            log.append(refusedRepair.explanation)
+            log.append(refusedRepair.logLine)
             log.append("Repair was not started: it would overwrite files that are intact.")
         }
         // Likewise the link note: it says which folder this run checks.
@@ -664,11 +664,11 @@ public final class OperationSession {
             }
         }
         if trashed > 0 {
-            log.append("Moved \(trashed) par file\(trashed == 1 ? "" : "s") to the Trash.")
+            log.append("Moved \(trashed) PAR file\(trashed == 1 ? "" : "s") to the Trash.")
         }
         if failed > 0 {
             log.append(
-                "\(failed) par file\(failed == 1 ? "" : "s") could not be moved to the Trash and were left in place."
+                "\(failed) PAR file\(failed == 1 ? "" : "s") could not be moved to the Trash and \(failed == 1 ? "was" : "were") left in place."
             )
         }
     }
@@ -815,7 +815,7 @@ public final class OperationSession {
     }
 
     /// The user declined the folder grant; stay open in parse-only mode. The status line
-    /// says so (the log pane is hidden by default, and a window stuck on "Waiting to start"
+    /// says so (the log pane is hidden by default, and a window stuck on a waiting status line
     /// with no explanation was the r/macapps report, 2026-07) — the UI reacts to
     /// `.folderAccessNeeded` with a banner and a "Grant Folder Access…" button.
     public func folderGrantDeclined() {
@@ -961,17 +961,17 @@ public final class OperationSession {
                 outcome.missingDescriptions = set.missingDescriptionIDs.count
                 outcome.rows = parSet.files
                 outcome.logLines.append(
-                    "Loaded PAR2 set \(set.setID) from \(set.sourceFiles.count) file(s).")
+                    "Loaded the PAR2 set: \(Self.count(set.sourceFiles.count, "file")).")
                 if let creator = set.creator { outcome.logLines.append("Creator: \(creator)") }
                 if set.corruptPacketCount > 0 {
                     outcome.logLines.append(
-                        "Skipped \(set.corruptPacketCount) corrupt packet candidate(s) in the folder's .par2 files."
+                        "Skipped \(Self.count(set.corruptPacketCount, "corrupt packet candidate")) in the folder's .par2 files."
                     )
                 }
                 let missing = set.missingDescriptionIDs.count
                 if missing > 0 {
                     outcome.logLines.append(
-                        "\(missing) file(s) in the recovery set have no surviving description — totals are a lower bound."
+                        "\(Self.count(missing, "file")) in the recovery set \(missing == 1 ? "has" : "have") no surviving description — totals are a lower bound."
                     )
                 }
                 for stopped in set.scanStoppedEarly {
@@ -982,9 +982,9 @@ public final class OperationSession {
                 if let defect = parSet.emptyFileDefect {
                     // Nothing may run against this set: verifying it would call intact files
                     // damaged and repairing would overwrite them. (`Par2EmptyFileDefect`)
+                    // One line: the banner explains, the log records which files.
                     outcome.docStatus = .unreliableChecksums
-                    outcome.logLines.append(defect.explanation)
-                    outcome.logLines.append(defect.detail)
+                    outcome.logLines.append(defect.logLine)
                     return outcome
                 }
             } else {
@@ -996,7 +996,7 @@ public final class OperationSession {
                 outcome.parSet = parSet
                 outcome.rows = parSet.files
                 outcome.logLines.append(
-                    "Loaded PAR1 archive (\(archive.files.count) file(s), volume \(archive.volumeNumber))."
+                    "Loaded the PAR1 set: \(Self.count(archive.files.count, "file")) (volume \(archive.volumeNumber))."
                 )
                 outcome.logLines.append(contentsOf: resolved.notes)
             }
@@ -1109,7 +1109,7 @@ public final class OperationSession {
             )
             if reread.missing > 0 {
                 self.log.append(
-                    "\(reread.missing) file(s) in the recovery set still have no surviving description."
+                    "\(Self.count(reread.missing, "file")) in the recovery set still \(reread.missing == 1 ? "has" : "have") no surviving description."
                 )
             } else if missingBefore > 0 {
                 self.log.append("Every file in the recovery set has its description.")
@@ -1165,7 +1165,7 @@ public final class OperationSession {
         case "destination must be chosen before extraction starts":
             return "No folder was chosen for the extracted files. Click Extract and choose one."
         default:
-            return "The extraction could not start. Show par Output for the details."
+            return "The extraction could not start. Show the Log for the details."
         }
     }
 
@@ -1201,6 +1201,11 @@ public final class OperationSession {
         guard extracted > 0 else { return nil }
         return ExtractTally(
             extracted: extracted, failed: failed, skipped: skipped, notReached: notReached)
+    }
+
+    /// "1 file", "3 files": a count for the log, with its noun in the right number.
+    nonisolated static func count(_ count: Int, _ singular: String) -> String {
+        "\(count) \(count == 1 ? singular : singular + "s")"
     }
 
     private func recordRunEnd(wasCancelled: Bool, triggersPostProcess: Bool, willRetry: Bool) {
@@ -1442,6 +1447,31 @@ public final class OperationSession {
                 // chain or retry the UI fires off this event has already re-marked busy.
                 runEnded += 1
             }
+        }
+    }
+}
+
+extension Par2EmptyFileDefect {
+    /// The defect in one log line: what is wrong, which files it touches, and that the set
+    /// is only ever verified. The window's banner carries the explanation.
+    public var logLine: String {
+        let empties = Self.shortList(emptyMemberNames)
+        let shifted = Self.shortList(shiftedMemberNames)
+        let file = emptyMemberNames.count == 1 ? "file" : "files"
+        return
+            "This set records wrong checksums: ModernPAR 1.0.1 or earlier made it with the empty \(file) \(empties), which shifted the checksums of \(shifted). It is only verified, never repaired; the files are most likely intact."
+    }
+
+    /// Up to three quoted names, then how many more.
+    nonisolated static func shortList(_ names: [String]) -> String {
+        let shown = names.prefix(3).map { "“\($0)”" }
+        let more = names.count - shown.count
+        switch (shown.count, more) {
+        case (0, _): return "no files"
+        case (1, 0): return shown[0]
+        case (2, 0): return "\(shown[0]) and \(shown[1])"
+        case (_, 0): return shown.dropLast().joined(separator: ", ") + ", and \(shown[2])"
+        default: return shown.joined(separator: ", ") + ", and \(more) more"
         }
     }
 }

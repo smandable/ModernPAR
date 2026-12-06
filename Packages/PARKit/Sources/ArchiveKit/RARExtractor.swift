@@ -141,7 +141,9 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         }
 
         let archiveBase = RARVolumes.baseName(for: firstVolume)
-        let broker = PasswordBroker(provider: password, token: token, archiveName: archiveBase)
+        // The prompt names the archive by its whole file name, extension and all.
+        let broker = PasswordBroker(
+            provider: password, token: token, archiveName: firstVolume.lastPathComponent)
 
         // ── Pass 1: list ────────────────────────────────────────────────────────────────
         let collector = ListCollector(broker: broker, token: token)
@@ -333,7 +335,7 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 if let terminalError {
                     continuation.yield(
                         .logLine(
-                            "Extracted \(bridge.succeeded) of \(rows.count) file(s); \(bridge.failed) failed."
+                            "Extracted \(bridge.succeeded.formatted()) of \(Plural.count(rows.count, "file")); \(bridge.failed.formatted()) failed."
                         ))
                     yieldExtractFailure(terminalError, continuation: continuation)
                 } else {
@@ -361,12 +363,12 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
                 }
                 return
             case .cancelledByUser:
-                continuation.yield(.logLine("Extraction cancelled at the destination conflict."))
+                continuation.yield(.logLine("Extraction canceled at the destination conflict."))
                 bridge.withdrawUndelivered()
                 continuation.yield(.finished(.failure(.cancelled)))
                 return
             case .cancelledBeforePlacing:
-                continuation.yield(.logLine("Extraction cancelled."))
+                continuation.yield(.logLine("Extraction canceled."))
                 bridge.withdrawUndelivered()
                 continuation.yield(.finished(.failure(.cancelled)))
                 return
@@ -470,8 +472,8 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         continuation.yield(
             .logLine(
                 disposal == .moveToTrash
-                    ? "Moved \(disposed) segment(s) to the Trash."
-                    : "Deleted \(disposed) segment(s)."))
+                    ? "Moved \(Plural.count(disposed, "segment")) to the Trash."
+                    : "Deleted \(Plural.count(disposed, "segment"))."))
     }
 
     /// Path equality across the /var → /private/var symlink and standardization differences.
@@ -767,7 +769,9 @@ public final class RARExtractor: ArchiveExtractor, Sendable {
         if flags & UInt32(UNRARSHIM_FLAG_RECOVERY) != 0 { notes.append("recovery record") }
         let suffix = notes.isEmpty ? "" : " (\(notes.joined(separator: ", ")))"
         continuation.yield(
-            .logLine("Archive: \(fileCount) file(s), \(size)\(suffix) — \(engineVersion())"))
+            .logLine(
+                "Archive: \(Plural.count(fileCount, "file")), \(size)\(suffix) — \(engineVersion())"
+            ))
     }
 
     private static func engineVersion() -> String {

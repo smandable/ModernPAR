@@ -7,23 +7,66 @@ import UserNotifications
 /// engine caches the first answer for the whole archive; this prompt fires once per run.)
 @MainActor
 enum PasswordPrompt {
+    /// `archiveName` is the archive's file name, extension included.
     static func present(archiveName: String, previousAttemptFailed: Bool) -> String? {
+        let alert = make(archiveName: archiveName, previousAttemptFailed: previousAttemptFailed)
+        guard alert.alert.runModal() == .alertFirstButtonReturn else { return nil }
+        let password = alert.field.stringValue
+        return password.isEmpty ? nil : password
+    }
+
+    /// The prompt, built apart from running it so its wording and its Extract button can be
+    /// checked.
+    static func make(archiveName: String, previousAttemptFailed: Bool) -> Prompt {
         let alert = NSAlert()
         alert.messageText =
             previousAttemptFailed
-            ? "Wrong password for “\(archiveName)”" : "Password required"
+            ? "Wrong Password for “\(archiveName)”" : "Password Required"
         alert.informativeText =
             previousAttemptFailed
             ? "The password did not match. Enter the password to try again."
             : "“\(archiveName)” is password-protected. Enter the password to extract it."
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 260, height: 24))
+        field.setAccessibilityLabel("Password")
+        field.placeholderString = "Password"
         alert.accessoryView = field
         alert.window.initialFirstResponder = field
-        alert.addButton(withTitle: "Extract")
+        let extract = alert.addButton(withTitle: "Extract")
         alert.addButton(withTitle: "Cancel")
-        guard alert.runModal() == .alertFirstButtonReturn else { return nil }
-        let password = field.stringValue
-        return password.isEmpty ? nil : password
+        // Extract stays off until something is typed: an empty password only ends the run
+        // with "this archive is password-protected".
+        let gate = ExtractGate(field: field, button: extract)
+        gate.update()
+        return Prompt(alert: alert, field: field, extract: extract, gate: gate)
+    }
+
+    struct Prompt {
+        let alert: NSAlert
+        let field: NSSecureTextField
+        let extract: NSButton
+        /// Kept alive with the prompt: it enables Extract as the field changes.
+        let gate: ExtractGate
+    }
+
+    /// Enables the Extract button while the password field holds something.
+    final class ExtractGate: NSObject, NSTextFieldDelegate {
+        private let field: NSSecureTextField
+        private let button: NSButton
+
+        init(field: NSSecureTextField, button: NSButton) {
+            self.field = field
+            self.button = button
+            super.init()
+            field.delegate = self
+        }
+
+        func update() {
+            button.isEnabled = !field.stringValue.isEmpty
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            update()
+        }
     }
 }
 

@@ -11,7 +11,7 @@ public struct SetWindow: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.openWindow) private var openWindow
     @State private var session = OperationSession()
-    /// The par output pane visibility follows the last toolbar choice (persisted; visible by
+    /// The Log pane's visibility follows the last toolbar choice (persisted; visible by
     /// default — owner preference, 2026-06-11). Read once per window at creation.
     @State private var showOutput: Bool?
     /// Armed when the automatic post-process chain starts and `AutoCloseDocument` is on —
@@ -20,7 +20,7 @@ public struct SetWindow: View {
     /// This window's claim on the set it opens and its place in the one-by-one multi-open
     /// queue (doc-01 §5.6): see `WindowOpenPlace`.
     @State private var placeSlot = WindowOpenPlace.Slot()
-    /// Table selection — powers Edit ▸ Copy (file names) and Select All Non-OK.
+    /// Table selection — powers Edit ▸ Copy (file names) and Select Files with Problems.
     @State private var selection: Set<UUID> = []
     /// The "verify/repair finished" notification, one per pipeline.
     @State private var completionNotifier = CompletionNotifier()
@@ -78,7 +78,7 @@ public struct SetWindow: View {
     private var verifyExtractBody: some View {
         sessionEventHandlers
             .onDisappear { windowClosed() }
-            .toolbar { windowToolbar }
+            .toolbar(id: "set-window") { windowToolbar }
             .background(
                 OpenFilesClaimant(
                     model: model, route: route, owner: place.owner, canClaim: { canClaimOpen },
@@ -99,15 +99,17 @@ public struct SetWindow: View {
                     linkedFile: session.checksumOpenedLink == nil ? nil : session.anchorURL)
                 Divider()
             }
-            FileTable(
-                rows: session.rows, selection: $selection,
-                setFolder: session.fileListKind == .archive
-                    ? nil : session.anchorURL?.deletingLastPathComponent(),
-                kind: session.fileListKind, log: session.note, placeholder: listPlaceholder)
-
-            if isOutputShown {
-                Divider()
-                ParOutputPane(lines: session.log)
+            // The Log opens at its own height under a divider the user can drag; the file
+            // list takes the rest and never starts shorter than four rows.
+            LogSplit(
+                showsLog: isOutputShown, lines: session.log,
+                contentMinimum: LogSplitLayout.fileListMinimum, heightKey: "LogPaneHeight"
+            ) {
+                FileTable(
+                    rows: session.rows, selection: $selection,
+                    setFolder: session.fileListKind == .archive
+                        ? nil : session.anchorURL?.deletingLastPathComponent(),
+                    kind: session.fileListKind, log: session.note, placeholder: listPlaceholder)
             }
 
             if session.docStatus == .folderAccessNeeded, !session.isBusy {
@@ -120,7 +122,9 @@ public struct SetWindow: View {
 
             if let defect = session.emptyFileDefect, !session.isBusy {
                 Divider()
-                UnreliableChecksumsBanner(defect: defect)
+                UnreliableChecksumsBanner(
+                    defect: defect,
+                    makeNewSet: { openWindow(value: SessionRoute(mode: .createSet)) })
             }
 
             Divider()
@@ -132,6 +136,7 @@ public struct SetWindow: View {
                 declinedPrompt: session.passwordPromptDeclined,
                 outcomeSequence: session.runEnded,
                 detail: session.failureReason,
+                idleText: idleStatusText,
                 onCancel: {
                     // Cancelling a chained extraction means "keep this window" — a stale
                     // armed flag would close it after a LATER successful extraction.
@@ -141,6 +146,15 @@ public struct SetWindow: View {
             )
         }
         .frame(minWidth: 560, minHeight: 360)
+    }
+
+    /// What the status line says while the window waits (`IdleStatusText`).
+    private var idleStatusText: String? {
+        IdleStatusText.make(
+            docStatus: session.docStatus, isBusy: session.isBusy,
+            isWaitingForTurn: place.isWaitingForTurn,
+            hasDocument: session.anchorURL != nil || session.parSet != nil,
+            isArchive: isArchiveSession)
     }
 
     private func rememberWindowSize(_ size: CGSize) {
@@ -198,9 +212,55 @@ public struct SetWindow: View {
             }
     }
 
+    /// The window's toolbar actions, for the menus: View ▸ Show Log and Operation ▸ Extract;
+    /// and, while the window is empty, the File menu's opens into it.
+    private var windowMenuValues: some View {
+        windowBasics
+            .focusedSceneValue(
+                \.logPaneToggle, LogPaneToggle(isShown: isOutputShown, toggle: toggleLog)
+            )
+            .focusedSceneValue(\.extractAction, extractAction)
+            .focusedSceneValue(\.emptyWindowOpener, emptyWindowOpener)
+            .environment(
+                \.openFromEmptyWindow,
+                OpenFromEmptyWindowAction {
+                    if let url = OpenSetPanel.present() { openUserInitiated(url) }
+                })
+    }
+
+    /// Offered while the window is empty and untouched (`canClaimOpen`): the File menu opens
+    /// into this window rather than beside it.
+    private var emptyWindowOpener: EmptyWindowOpener? {
+        guard canClaimOpen else { return nil }
+        // Read while the view is installed, not later from the stored closure.
+        let openWindow = openWindow
+        let dismiss = dismiss
+        return EmptyWindowOpener(
+            open: { url, bookmark in openIntoEmptyWindow(url, bookmark: bookmark) },
+            replace: { route in
+                openWindow(value: route)
+                dismiss()
+            })
+    }
+
+    /// File ▸ Open… (or Open Recent, or Extract Archive…) into this empty window, as the
+    /// toolbar's Open button does; into a window of its own if this one was taken meanwhile.
+    private func openIntoEmptyWindow(_ url: URL, bookmark: Data?) {
+        guard canClaimOpen, !place.isClosed else {
+            openWindow(value: model.makeRoute(opening: url, bookmark: bookmark))
+            return
+        }
+        var target = url
+        if let bookmark, let resolved = try? ScopedAccess.resolve(bookmark) {
+            scopes.hold(resolved.url, didStart: resolved.didStart)
+            target = resolved.url
+        }
+        openUserInitiated(target)
+    }
+
     /// What follows an open: the set a folder window took, further sets, the folder grant.
     private var folderOpenHandlers: some View {
-        windowBasics
+        windowMenuValues
             .onChange(of: session.openedSetPath) { _, path in
                 // Every open replaces it; an archive chained in later is no open, so the set stays.
                 if let path, let folder = session.openedURL {
@@ -336,8 +396,10 @@ public struct SetWindow: View {
             set: { asking in if !asking { pendingOtherSets = nil } })
     }
 
-    @ToolbarContentBuilder private var windowToolbar: some ToolbarContent {
-        ToolbarItemGroup(placement: .primaryAction) {
+    /// The window's toolbar. It has an id, so it can be customized and shown as icons and
+    /// text; the principal action (Verify, Repair or Extract) shows its title either way.
+    @ToolbarContentBuilder private var windowToolbar: some CustomizableToolbarContent {
+        ToolbarItem(id: "open", placement: .primaryAction) {
             Button {
                 if let url = OpenSetPanel.present() { openUserInitiated(url) }
             } label: {
@@ -345,54 +407,63 @@ public struct SetWindow: View {
             }
             .help("Open a .par2 / .par file, an .sfv / .md5 file, or a folder containing a set")
             .disabled(session.isBusy)
+        }
 
+        ToolbarItem(id: "log", placement: .primaryAction) {
             Button {
-                let next = !isOutputShown
-                showOutput = next
-                model.settings.showParOutput = next
+                toggleLog()
             } label: {
-                Label("par Output", systemImage: "text.alignleft")
+                Label(ParOutputPane.name, systemImage: "text.alignleft")
             }
-            .help(isOutputShown ? "Hide par Output" : "Show par Output")
+            .help(LogPaneTitles.toggle(isShown: isOutputShown))
+        }
 
-            if isArchiveSession {
-                Button {
-                    startExtraction()
-                } label: {
-                    Label("Extract", systemImage: "archivebox")
-                }
-                .disabled(session.isBusy || session.anchorURL == nil)
-                .help("Extract the open archive")
-            } else if session.docStatus == .repairNeeded, session.emptyFileDefect == nil {
-                Button {
-                    session.requestVerify(using: model.par2Engine, autoRepair: true)
-                } label: {
-                    Label("Repair", systemImage: "bandage")
-                }
-                .disabled(session.isBusy)
-                .help("Repair the damaged files using the available recovery data")
-            } else {
-                // A set with the empty-file checksum defect gets a verify-only button:
-                // its damage report is an artifact of its own checksums, so repairing
-                // would overwrite intact files. (`Par2EmptyFileDefect`)
-                // A checksum file (SFV, MD5) verifies only: there is nothing to repair with.
-                let isChecksumFile = session.checksumFormat != nil
-                let repairs =
-                    model.settings.autoRepair && session.emptyFileDefect == nil
-                    && !isChecksumFile
-                Button {
-                    session.requestVerify(using: model.par2Engine, autoRepair: repairs)
-                } label: {
-                    Label("Verify", systemImage: "checkmark.shield")
-                }
-                .disabled(session.isBusy || session.anchorURL == nil)
-                .help(
-                    isChecksumFile
-                        ? "Check the files against the checksum file"
-                        : repairs
-                            ? "Verify the open set (repairs automatically if damage is found)"
-                            : "Verify the open set")
+        ToolbarItem(id: "principal", placement: .primaryAction) {
+            principalAction
+                .labelStyle(.titleAndIcon)
+        }
+    }
+
+    /// The window's main action, named in the toolbar: Extract in an archive window, Repair
+    /// when a verify found damage it did not repair, Verify otherwise.
+    @ViewBuilder private var principalAction: some View {
+        if isArchiveSession {
+            Button {
+                extractAction?.perform()
+            } label: {
+                Label("Extract", systemImage: "archivebox")
             }
+            .disabled(extractAction?.isEnabled != true)
+            .help("Extract the open archive")
+        } else if session.docStatus == .repairNeeded, session.emptyFileDefect == nil {
+            Button {
+                session.requestVerify(using: model.par2Engine, autoRepair: true)
+            } label: {
+                Label("Repair", systemImage: "bandage")
+            }
+            .disabled(session.isBusy)
+            .help("Repair the damaged files using the available recovery data")
+        } else {
+            // A set with the empty-file checksum defect gets a verify-only button:
+            // its damage report is an artifact of its own checksums, so repairing
+            // would overwrite intact files. (`Par2EmptyFileDefect`)
+            // A checksum file (SFV, MD5) verifies only: there is nothing to repair with.
+            let isChecksumFile = session.checksumFormat != nil
+            let repairs =
+                model.settings.autoRepair && session.emptyFileDefect == nil
+                && !isChecksumFile
+            Button {
+                session.requestVerify(using: model.par2Engine, autoRepair: repairs)
+            } label: {
+                Label("Verify", systemImage: "checkmark.shield")
+            }
+            .disabled(session.isBusy || session.anchorURL == nil)
+            .help(
+                isChecksumFile
+                    ? "Check the files against the checksum file"
+                    : repairs
+                        ? "Verify the open set (repairs automatically if damage is found)"
+                        : "Verify the open set")
         }
     }
 
@@ -447,6 +518,21 @@ public struct SetWindow: View {
 
     /// The window's pane state overrides the persisted default once the user toggles it.
     private var isOutputShown: Bool { showOutput ?? model.settings.showParOutput }
+
+    /// Shows or hides this window's Log pane; new windows open with the last choice.
+    private func toggleLog() {
+        let next = !isOutputShown
+        showOutput = next
+        model.settings.showParOutput = next
+    }
+
+    /// The toolbar's Extract button and Operation ▸ Extract: extract the open archive again.
+    /// Nil in a window that shows no archive.
+    private var extractAction: WindowCommandAction? {
+        guard isArchiveSession else { return nil }
+        return WindowCommandAction(
+            isEnabled: !session.isBusy && session.anchorURL != nil, run: { startExtraction() })
+    }
 
     /// Whether this window is currently showing an archive extraction. The session's anchor
     /// wins over the route mode: window content can change after creation (a PAR set opened
@@ -593,8 +679,9 @@ public struct SetWindow: View {
     }
 
     /// The open body shared by user opens and the queued claimant path (which must keep its
-    /// ticket, settling it only on a failure exit).
+    /// ticket, settling it only on a failure exit). What it opens goes on File ▸ Open Recent.
     private func performOpen(_ url: URL) {
+        model.recents.record(url)
         let isDirectory =
             (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
         if !isDirectory, let extractor = model.extractor(forArchiveAt: url) {
@@ -750,6 +837,7 @@ public struct SetWindow: View {
     /// The fresh-route auto-run body — called directly (simultaneous) or when the multi-open
     /// queue reaches this window's ticket.
     private func startFreshRun(_ url: URL, mode: SessionRoute.Mode, autoRepair: Bool) {
+        model.recents.record(url)
         if mode == .extractArchive {
             guard let extractor = model.extractor(forArchiveAt: url) else {
                 place.release()
@@ -862,7 +950,7 @@ public struct SetWindow: View {
     /// Shown even under unattended operation: the grant is a ONE-TIME capability prompt
     /// (remembered across launches; a parent folder covers everything inside it), not a
     /// per-run dialog, and no automation can proceed without it. Suppressing it left
-    /// unattended users staring at "Waiting to start" with a picker that never came
+    /// unattended users staring at a waiting status line with a picker that never came
     /// (r/macapps report, 2026-07). A decline under unattended mode is still surfaced as a
     /// notification, since the window may not be in front.
     private func runGrantPanel() -> Bool {
@@ -1182,10 +1270,22 @@ final class WindowReference {
         window.makeKeyAndOrderFront(nil)
         AppActivation.activate()
     }
+
+    /// Makes the window taller by `points`, its top edge staying where it is as far as the
+    /// screen allows (`WindowGrowth`). Not in full screen.
+    func growHeight(by points: CGFloat) {
+        guard let window, points > 0, !window.styleMask.contains(.fullScreen),
+            let screen = window.screen
+        else { return }
+        let frame = WindowGrowth.frame(
+            growing: window.frame, by: points, within: screen.visibleFrame)
+        guard frame != window.frame else { return }
+        window.setFrame(frame, display: true, animate: true)
+    }
 }
 
 /// An invisible view that records the window it is placed in.
-private struct WindowReader: NSViewRepresentable {
+struct WindowReader: NSViewRepresentable {
     let reference: WindowReference
 
     func makeNSView(context: Context) -> ReaderView {
@@ -1243,10 +1343,14 @@ struct FolderAccessBanner: View {
 }
 
 /// The in-window explanation for a set carrying the empty-file checksum defect: what is
-/// wrong, that the data is probably fine, and the only way out. No action button — the set
-/// cannot be salvaged, only made again. (`Par2EmptyFileDefect`; ROADMAP Phase 9 follow-up)
+/// wrong, that the data is probably fine, and the only way out, making the set again, with a
+/// button that opens a New PAR2 Set window. The set itself is never repaired.
+/// (`Par2EmptyFileDefect`; ROADMAP Phase 9 follow-up)
 struct UnreliableChecksumsBanner: View {
+    static let makeNewSetTitle = "Make a New Set…"
+
     let defect: Par2EmptyFileDefect
+    let makeNewSet: () -> Void
 
     var body: some View {
         HStack(alignment: .firstTextBaseline, spacing: 12) {
@@ -1258,20 +1362,18 @@ struct UnreliableChecksumsBanner: View {
                 Text("This recovery set records wrong checksums")
                     .font(.callout.weight(.semibold))
                 Text(defect.explanation)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-                Text(defect.detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
+                    .font(.callout)
                     .fixedSize(horizontal: false, vertical: true)
             }
             Spacer()
+            Button(Self.makeNewSetTitle, action: makeNewSet)
+                .help("Open a New PAR2 Set window to protect these files again")
         }
         .padding(.horizontal, 12)
         .padding(.vertical, 8)
         .background(.quaternary.opacity(0.5))
-        .accessibilityElement(children: .combine)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Wrong checksums")
     }
 }
 

@@ -315,6 +315,8 @@ struct RARExtractorTests {
         #expect(fileSize(out.appendingPathComponent("stest1.txt")) == 2048)
         #expect(fileSize(out.appendingPathComponent("stest2.txt")) == 2048)
         #expect(provider.prompts == 1, "prompted \(provider.prompts) times")
+        // The prompt names the archive with its extension, not "rar5-psw".
+        #expect(provider.names == ["rar5-psw.rar"])
     }
 
     @Test func wrongRAR5PasswordFailsAsBadPassword() async throws {
@@ -517,13 +519,20 @@ final class CountingPasswordProvider: PasswordProvider, @unchecked Sendable {
     private let lock = NSLock()
     private let value: String?
     private var count = 0
+    private var asked: [String] = []
 
     init(_ value: String?) { self.value = value }
 
     func password(forVolume name: String) async -> String? {
-        lock.withLock { count += 1 }
+        lock.withLock {
+            count += 1
+            asked.append(name)
+        }
         return value
     }
+
+    /// The archive names the prompt was given.
+    var names: [String] { lock.withLock { asked } }
 
     var prompts: Int {
         lock.lock()

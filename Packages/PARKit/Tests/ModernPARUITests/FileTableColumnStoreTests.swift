@@ -1,4 +1,6 @@
 import Foundation
+import ModernPARCore
+import SwiftUI
 import Testing
 
 @testable import ModernPARUI
@@ -58,5 +60,54 @@ struct FileTableColumnStoreTests {
         FileTableColumnStore.discardTwoColumnState(in: defaults)
         #expect(defaults.data(forKey: FileTableColumnStore.setListKey) == Self.threeColumn)
         #expect(defaults.data(forKey: FileTableColumnStore.checksumListKey) == Self.twoColumn)
+    }
+
+    /// Written by a released version: Name, Size and Blocks needed a third of the list each.
+    static let released = Data(
+        #"{"perColumnState":[{"base":{"explicit":{"_0":"name"}}},{"currentWidth":210,"visibility":{"automatic":{}}},{"base":{"explicit":{"_0":"size"}}},{"currentWidth":210,"visibility":{"automatic":{}}},{"base":{"explicit":{"_0":"blocksNeeded"}}},{"currentWidth":210,"visibility":{"hidden":{}}}]}"#
+            .utf8)
+
+    @Test func aReleasedLayoutLosesItsWidthsAndKeepsTheRest() throws {
+        let stripped = try #require(FileTableColumnStore.withoutWidths(Self.released))
+        let text = String(decoding: stripped, as: UTF8.self)
+        #expect(!text.contains("currentWidth"))
+        #expect(text.contains("hidden"))
+        #expect(text.contains("blocksNeeded"))
+        // Still a value the table can read.
+        let decoded = try JSONDecoder().decode(
+            TableColumnCustomization<FileEntry>.self, from: stripped)
+        #expect(decoded[visibility: "blocksNeeded"] == .hidden)
+        #expect(decoded[visibility: "name"] == .automatic)
+    }
+
+    @Test func theWidthResetRunsOnce() {
+        let defaults = scratch.make()
+        defer { scratch.removeAll() }
+        defaults.set(Self.released, forKey: FileTableColumnStore.setListKey)
+        FileTableColumnStore.resetWidthsForNewLayout(in: defaults)
+        let once = defaults.data(forKey: FileTableColumnStore.setListKey)
+        #expect(once.map { String(decoding: $0, as: UTF8.self).contains("currentWidth") } == false)
+        // Widths the user sets after the reset are kept.
+        defaults.set(Self.threeColumn, forKey: FileTableColumnStore.setListKey)
+        FileTableColumnStore.resetWidthsForNewLayout(in: defaults)
+        #expect(defaults.data(forKey: FileTableColumnStore.setListKey) == Self.threeColumn)
+    }
+
+    @Test func aFreshCopyHasNothingToReset() {
+        let defaults = scratch.make()
+        defer { scratch.removeAll() }
+        FileTableColumnStore.resetWidthsForNewLayout(in: defaults)
+        #expect(defaults.object(forKey: FileTableColumnStore.setListKey) == nil)
+        #expect(
+            defaults.integer(forKey: FileTableColumnStore.layoutVersionKey)
+                == FileTableColumnStore.layoutVersion)
+    }
+
+    @Test func junkIsDiscardedRatherThanKept() {
+        let defaults = scratch.make()
+        defer { scratch.removeAll() }
+        defaults.set(Data("junk".utf8), forKey: FileTableColumnStore.setListKey)
+        FileTableColumnStore.resetWidthsForNewLayout(in: defaults)
+        #expect(defaults.object(forKey: FileTableColumnStore.setListKey) == nil)
     }
 }

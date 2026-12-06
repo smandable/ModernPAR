@@ -21,6 +21,9 @@ public struct StatusBar: View {
     /// Why the run failed, in the engine's words, shown after the status once the run is
     /// over (the session's `failureReason`).
     let detail: String?
+    /// What the line says in place of `docStatus` while the window waits (`IdleStatusText`);
+    /// nil to say the status itself.
+    let idleText: String?
     let onCancel: () -> Void
     @State private var announcer = OutcomeAnnouncer()
     @State private var presence = Presence()
@@ -33,6 +36,7 @@ public struct StatusBar: View {
         declinedPrompt: Bool = false,
         outcomeSequence: Int = 0,
         detail: String? = nil,
+        idleText: String? = nil,
         onCancel: @escaping () -> Void
     ) {
         self.docStatus = docStatus
@@ -42,17 +46,19 @@ public struct StatusBar: View {
         self.declinedPrompt = declinedPrompt
         self.outcomeSequence = outcomeSequence
         self.detail = detail
+        self.idleText = idleText
         self.onCancel = onCancel
     }
 
     public var body: some View {
         HStack(spacing: 10) {
-            // Success shows as a check mark beside the text, which stays in the primary colour:
-            // green callout text on the light bar is too faint to read, and a shape does not
-            // rest on colour alone. Hidden from VoiceOver, which hears "Succeeded." instead.
-            if docStatus.isGreenEndState {
-                Image(systemName: "checkmark.circle.fill")
-                    .foregroundStyle(.green)
+            // The outcome shows as a glyph beside the text, which stays in the primary colour:
+            // coloured callout text on the light bar is too faint to read, and a shape does
+            // not rest on colour alone. Hidden from VoiceOver, which hears "Succeeded." or
+            // "Failed." (or the words "repair is possible") instead.
+            if let glyph = StatusGlyph(docStatus) {
+                Image(systemName: glyph.systemName)
+                    .foregroundStyle(glyph.color)
                     .accessibilityHidden(true)
             }
             Text(statusLine)
@@ -61,7 +67,7 @@ public struct StatusBar: View {
                 .lineLimit(2)
                 .help(statusLine)
                 .accessibilityLabel("Status")
-                .accessibilityValue(spoken(docStatus.spokenLabel))
+                .accessibilityValue(spoken(idleText ?? docStatus.spokenLabel))
             Spacer()
             if isBusy {
                 ProgressView(value: progress)
@@ -114,15 +120,75 @@ public struct StatusBar: View {
         }
     }
 
-    private var label: String { docStatus.label }
+    private var label: String { idleText ?? docStatus.label }
 
     /// The reason a run failed, once it is over.
     private var shownDetail: String? { isBusy ? nil : detail }
 
-    /// The status, followed by why the run failed when the engine said.
-    private var statusLine: String { DocStatus.line(label, detail: shownDetail) }
+    /// The status, followed by why the run failed when the engine said, or by how far the
+    /// run has got while it runs.
+    private var statusLine: String {
+        DocStatus.line(
+            StatusProgressText.make(label, progress: progress, isBusy: isBusy),
+            detail: shownDetail)
+    }
 
     private func spoken(_ text: String) -> String { DocStatus.line(text, detail: shownDetail) }
+}
+
+/// What the status line says while a window waits, in place of one phrase for three
+/// situations: nothing at all in an empty window, that it waits its turn behind another
+/// window, or that the set it shows has not been checked yet (a restored window waits to be
+/// asked). Nil when the status itself should be said.
+enum IdleStatusText {
+    static let waitingForTurn = "Waiting for another window to finish…"
+    static let notVerified = "Not verified yet. Click Verify to check the files."
+    static let notExtracted = "Not extracted yet. Click Extract to extract the archive."
+
+    static func make(
+        docStatus: DocStatus, isBusy: Bool, isWaitingForTurn: Bool, hasDocument: Bool,
+        isArchive: Bool
+    ) -> String? {
+        guard !isBusy else { return nil }
+        if isWaitingForTurn { return waitingForTurn }
+        guard docStatus == .waitingToStart else { return nil }
+        guard hasDocument else { return "" }
+        return isArchive ? notExtracted : notVerified
+    }
+}
+
+/// The glyph beside the status line: a green check mark for success, a red octagon for a
+/// failure, and a yellow triangle where a repair is possible. None for every other state.
+struct StatusGlyph: Equatable {
+    let systemName: String
+    let color: Color
+
+    init?(_ status: DocStatus) {
+        if status.isGreenEndState {
+            self.init(systemName: "checkmark.circle.fill", color: .green)
+        } else if status.isFailureEndState {
+            self.init(systemName: "xmark.octagon.fill", color: .red)
+        } else if status == .repairNeeded {
+            self.init(systemName: "exclamationmark.triangle.fill", color: .yellow)
+        } else {
+            return nil
+        }
+    }
+
+    private init(systemName: String, color: Color) {
+        self.systemName = systemName
+        self.color = color
+    }
+}
+
+/// The running status with how far the run has got: "Verifying the files… 42%". The bar
+/// beside it shows the same; the figure is what a glance can read.
+enum StatusProgressText {
+    static func make(_ label: String, progress: Double, isBusy: Bool) -> String {
+        guard isBusy, progress > 0, progress.isFinite else { return label }
+        let percent = Int((min(progress, 1) * 100).rounded(.down))
+        return "\(label) \(percent)%"
+    }
 }
 
 /// Whether the status bar is still on screen, read by announcements posted a turn later.
@@ -183,7 +249,7 @@ struct OutcomeAnnouncer {
 extension DocStatus {
     /// Whether this is how a run ended, worth announcing — not a state the window passes
     /// through (an automatic post-process step that stages an archive without running it
-    /// ends busy at "Waiting to start").
+    /// ends busy at `.waitingToStart`).
     var isRunOutcome: Bool {
         switch self {
         case .waitingToStart, .newParFileNeeded, .checking, .repairing, .extracting, .creating:
@@ -213,7 +279,8 @@ extension DocStatus {
 
     var label: String {
         switch self {
-        case .waitingToStart: return "Waiting to start"
+        // Said only while a run starts: a window that waits says why (`IdleStatusText`).
+        case .waitingToStart: return "Starting…"
         case .folderAccessNeeded: return "Folder access needed — click Grant Folder Access…"
         case .cancelled: return "Canceled."
         case .newParFileNeeded: return "Ready to create."
@@ -226,9 +293,11 @@ extension DocStatus {
         case .restoredWithRenames: return "Repair complete; misnamed files got their names back."
         case .repairNeeded: return "Damage found — repair is possible."
         case .needMoreRecovery(let b):
-            return "Repair not possible: \(b) more recovery block\(b == 1 ? "" : "s") needed."
+            return
+                "Repair not possible: \(b.formatted()) more recovery block\(b == 1 ? "" : "s") needed."
         case .needMoreFiles(let n):
-            return "Repair not possible: \(n) more recovery file\(n == 1 ? "" : "s") needed."
+            return
+                "Repair not possible: \(n.formatted()) more recovery file\(n == 1 ? "" : "s") needed."
         case .cannotRestore: return "Repair not possible."
         case .onlyNonRecoverableMissing: return "Only files without recovery data are missing."
         case .onlyNonRecoverableMissingWithRenames:
@@ -237,7 +306,7 @@ extension DocStatus {
         case .notValid: return "The PAR file is not valid."
         case .unreliableChecksums:
             return "This set records wrong checksums — make the set again."
-        case .internalError: return "Something went wrong. Show par Output for the details."
+        case .internalError: return "Something went wrong. Show the Log for the details."
         case .extracting: return "Extracting files…"
         case .extractedSuccessfully: return "Extraction finished successfully."
         case .extractionFailed: return "Extraction failed."

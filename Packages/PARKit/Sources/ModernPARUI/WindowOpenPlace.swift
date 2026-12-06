@@ -1,5 +1,6 @@
 import Foundation
 import ModernPARCore
+import Observation
 
 /// A set window's part in opening several things at once: its claim on the set it opens
 /// (`OpeningSets`, so further files of that set open no second window) and its place in the
@@ -7,6 +8,7 @@ import ModernPARCore
 /// takes something over, finishes, or closes; the decisions about when the claim and the
 /// place are given up live here, where they can be tested without a window.
 @MainActor
+@Observable
 final class WindowOpenPlace {
     /// The window's identity in `OpeningSets`: its route's id, which a window opened for a
     /// Finder-opened file was claimed under before it appeared.
@@ -22,8 +24,11 @@ final class WindowOpenPlace {
     private(set) var postProcessDecided = 0
     /// The window has closed: nothing more is claimed, queued or started for it.
     private(set) var isClosed = false
+    /// The window holds a place in the queue and its turn has not come yet: its status line
+    /// says it waits for another window.
+    private(set) var isWaitingForTurn = false
     /// Work the window started that must not outlive it (a drop being planned).
-    private var tasks: [Task<Void, Never>] = []
+    @ObservationIgnored private var tasks: [Task<Void, Never>] = []
 
     init(owner: UUID, openingSets: OpeningSets, queue: MultiOpenQueue) {
         self.owner = owner
@@ -65,16 +70,22 @@ final class WindowOpenPlace {
     func enqueue(_ start: @escaping () -> Void) {
         guard !isClosed else { return }
         let queue = queue
+        isWaitingForTurn = true
         let ticket = queue.enqueue { [weak self] ticket in
             guard let self, !self.isClosed else {
                 queue.settle(ticket)
                 return
             }
+            self.isWaitingForTurn = false
             self.ticket = ticket
             start()
         }
         // The turn may have come, and been given up, before `enqueue` returned.
-        if !isClosed, queue.holds(ticket) { self.ticket = ticket }
+        if !isClosed, queue.holds(ticket) {
+            self.ticket = ticket
+        } else {
+            isWaitingForTurn = false
+        }
     }
 
     /// The user opened `url` into this window (Open, a drop): any queued run is withdrawn so
@@ -93,6 +104,7 @@ final class WindowOpenPlace {
     /// Gives up the queue place only (no-op without one). Settling an already settled ticket
     /// is harmless by contract.
     func withdraw() {
+        isWaitingForTurn = false
         if let ticket {
             queue.settle(ticket)
             self.ticket = nil

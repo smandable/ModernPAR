@@ -108,6 +108,41 @@ struct PostProcessRulesTests {
         #expect(rules.rules[0].pattern == "*.changed")
     }
 
+    /// A drag in the editor: offsets count the pinned rule shown last, which never moves and
+    /// stays below every rule dropped near it. Same semantics as SwiftUI's `onMove`.
+    @Test func draggingReordersAndNeverPassesThePinnedRule() {
+        var rules = PostProcessRules(rules: [
+            PostProcessRule(name: "A", pattern: "*.a", action: .openInFinder),
+            PostProcessRule(name: "B", pattern: "*.b", action: .openInFinder),
+            PostProcessRule(name: "C", pattern: "*.c", action: .openInFinder),
+        ])
+        let a = rules.rules[0].id
+        let b = rules.rules[1].id
+        let c = rules.rules[2].id
+        let pinned = rules.allRules.count - 1
+        #expect(rules.allRules[pinned].id == PostProcessRules.builtInUnrarID)
+
+        // A to the end of the user's rules (dropped just above the pinned row).
+        rules.move(fromOffsets: [0], toOffset: 3)
+        #expect(rules.rules.map(\.id) == [b, c, a])
+        // C to the top.
+        rules.move(fromOffsets: [1], toOffset: 0)
+        #expect(rules.rules.map(\.id) == [c, b, a])
+        // Dropped below the pinned row: lands just above it.
+        rules.move(fromOffsets: [0], toOffset: pinned + 1)
+        #expect(rules.rules.map(\.id) == [b, a, c])
+        // Two rules at once keep their order.
+        rules.move(fromOffsets: [1, 2], toOffset: 0)
+        #expect(rules.rules.map(\.id) == [a, c, b])
+        // Dragging the pinned row does nothing.
+        rules.move(fromOffsets: [pinned], toOffset: 0)
+        #expect(rules.rules.map(\.id) == [a, c, b])
+        #expect(rules.allRules.last?.id == PostProcessRules.builtInUnrarID)
+        // A drop onto its own place does nothing.
+        rules.move(fromOffsets: [1], toOffset: 2)
+        #expect(rules.rules.map(\.id) == [a, c, b])
+    }
+
     @Test func firstMatchHonorsRosterOrderWithinARule() {
         let rules = PostProcessRules.standard
         let match = rules.firstMatch(in: ["b.part02.rar", "a.part01.rar"])

@@ -316,9 +316,12 @@ struct EmptyFileDefectSessionTests {
         #expect(session.parSet?.files.count == 3)  // the set still opens and lists its files
         #expect(try dataFiles(in: dir) == before)
         // The window says so plainly rather than leaving the user to guess.
+        // One line in the log; the banner carries the explanation.
         let defect = try #require(session.emptyFileDefect)
-        #expect(session.log.contains(defect.explanation))
-        #expect(session.log.contains(defect.detail))
+        #expect(session.log.contains(defect.logLine))
+        #expect(!session.log.contains(defect.explanation))
+        #expect(defect.logLine.contains("“empty-ae7”"))
+        #expect(defect.logLine.contains("never repaired"))
         // The multi-open queue must still be released, or every window behind this one waits
         // forever. (MultiOpenQueue settle contract)
         #expect(session.runEnded == 1)
@@ -333,7 +336,7 @@ struct EmptyFileDefectSessionTests {
         session.open(dir.appendingPathComponent("data.par2"))
         try await waitUntilIdle(session)
 
-        // Toolbar "Repair", Operation ▸ Repair Again, or a restored route asking for one.
+        // Toolbar "Repair", Operation ▸ Verify and Repair, or a restored route asking for one.
         session.requestVerify(using: engine, autoRepair: true)
         try await waitUntilIdle(session)
 

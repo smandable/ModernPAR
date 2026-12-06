@@ -4,21 +4,23 @@ import SwiftUI
 import UniformTypeIdentifiers
 
 /// The post-processing rules editor (the original's Preferences ▸ Post-processing list with
-/// New/Modify/Delete/Up/Down/Standard, `EditPPRuleController`). The built-in Unrar rule is
-/// pinned last and cannot be edited, deleted, or moved. (doc-01 §4.2; ROADMAP Phase 7)
+/// New/Modify/Delete/Up/Down/Standard, `EditPPRuleController`), behaving like a Mac list:
+/// double-click or Return edits the selected rule, the Delete key deletes it, and rows
+/// reorder by dragging. The built-in Unrar rule is pinned last and cannot be edited,
+/// deleted, or moved. (doc-01 §4.2; ROADMAP Phase 7)
 struct RuleEditorView: View {
     @Environment(AppModel.self) private var model
     @State private var selection: UUID?
     @State private var sheet: RuleSheet?
-    @State private var confirmingStandard = false
+    @State private var confirmingDefaults = false
 
     private enum RuleSheet: Identifiable {
         case new
-        case modify(PostProcessRule)
+        case edit(PostProcessRule)
         var id: String {
             switch self {
             case .new: return "new"
-            case .modify(let rule): return rule.id.uuidString
+            case .edit(let rule): return rule.id.uuidString
             }
         }
     }
@@ -28,11 +30,26 @@ struct RuleEditorView: View {
         VStack(alignment: .leading, spacing: 8) {
             List(selection: $selection) {
                 ForEach(rules.allRules) { rule in
-                    row(for: rule, pinned: rule.id == PostProcessRules.builtInUnrarID)
+                    let pinned = rule.id == PostProcessRules.builtInUnrarID
+                    row(for: rule, pinned: pinned)
                         .tag(rule.id)
+                        .moveDisabled(pinned)
+                }
+                .onMove { source, destination in
+                    model.settings.postProcessRules.move(fromOffsets: source, toOffset: destination)
                 }
             }
-            .frame(minHeight: 150)
+            // Double-click and Return edit; right-click offers Edit and Delete.
+            .contextMenu(forSelectionType: UUID.self) { ids in
+                if let id = ids.first, ids.count == 1, rules.canEdit(id) {
+                    Button("Edit…") { edit(id) }
+                    Button("Delete") { delete(id) }
+                }
+            } primaryAction: { ids in
+                if let id = ids.first, ids.count == 1 { edit(id) }
+            }
+            .onDeleteCommand { deleteSelection() }
+            .frame(minHeight: 200)
             .border(.separator)
             .accessibilityLabel("Post-processing rules")
 
@@ -51,17 +68,12 @@ struct RuleEditorView: View {
 
             HStack(spacing: 8) {
                 Button("New Rule…") { sheet = .new }
-                Button("Modify…") {
-                    if let rule = selectedEditableRule { sheet = .modify(rule) }
+                Button("Edit…") {
+                    if let id = selection { edit(id) }
                 }
                 .disabled(selectedEditableRule == nil)
-                Button("Delete") {
-                    if let id = selection, rules.canEdit(id) {
-                        model.settings.postProcessRules.delete(id)
-                        selection = nil
-                    }
-                }
-                .disabled(selectedEditableRule == nil)
+                Button("Delete") { deleteSelection() }
+                    .disabled(selectedEditableRule == nil)
 
                 Divider().frame(height: 16)
 
@@ -84,7 +96,7 @@ struct RuleEditorView: View {
 
                 Spacer()
 
-                Button("Standard") { confirmingStandard = true }
+                Button("Restore Defaults…") { confirmingDefaults = true }
             }
             .controlSize(.small)
         }
@@ -92,19 +104,37 @@ struct RuleEditorView: View {
             switch mode {
             case .new:
                 RuleEditSheet(rule: nil) { model.settings.postProcessRules.upsert($0) }
-            case .modify(let rule):
+            case .edit(let rule):
                 RuleEditSheet(rule: rule) { model.settings.postProcessRules.upsert($0) }
             }
         }
-        .alert("Replace all rules with the standard set?", isPresented: $confirmingStandard) {
-            Button("Restore Standard Rules", role: .destructive) {
+        .alert("Restore the default rules?", isPresented: $confirmingDefaults) {
+            Button("Restore Defaults", role: .destructive) {
                 model.settings.postProcessRules = .standard
                 selection = nil
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("Your custom rules will be removed.")
+            Text("All rules are replaced with the standard ones, and your own rules are removed.")
         }
+    }
+
+    /// Opens the rule sheet for an editable rule; the pinned rule has none.
+    private func edit(_ id: UUID) {
+        guard let rule = model.settings.postProcessRules.rules.first(where: { $0.id == id })
+        else { return }
+        sheet = .edit(rule)
+    }
+
+    /// Deletes an editable rule, as the Delete button always has: without asking.
+    private func delete(_ id: UUID) {
+        guard model.settings.postProcessRules.canEdit(id) else { return }
+        model.settings.postProcessRules.delete(id)
+        if selection == id { selection = nil }
+    }
+
+    private func deleteSelection() {
+        if let id = selection { delete(id) }
     }
 
     private func row(for rule: PostProcessRule, pinned: Bool) -> some View {
@@ -141,6 +171,10 @@ struct RuleEditorView: View {
         return up ? index > 0 : index < rules.count - 1
     }
 
+    /// The pattern syntax under the rule sheet's pattern field, as the matcher reads it.
+    static let patternHelp =
+        "Wildcards * and ? are allowed, and [ ] for any one of a set of characters. Case is ignored."
+
     static func summary(of action: PostProcessRule.Action) -> String {
         switch action {
         case .builtInUnrar: return "Extract with built-in Unrar"
@@ -152,7 +186,7 @@ struct RuleEditorView: View {
     }
 }
 
-/// The New/Modify rule sheet: description, trigger pattern, and the action — the original's
+/// The New/Edit rule sheet: description, trigger pattern, and the action — the original's
 /// EditRule.nib minus the dropped Terminal action. (doc-01 §4.2)
 private struct RuleEditSheet: View {
     @Environment(\.dismiss) private var dismiss
@@ -192,11 +226,15 @@ private struct RuleEditSheet: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Text(rule == nil ? "New Rule" : "Modify Rule")
+            Text(rule == nil ? "New Rule" : "Edit Rule")
                 .font(.headline)
             Form {
                 TextField("Description:", text: $name, prompt: Text("Unrar TV episodes"))
                 TextField("File name pattern:", text: $pattern, prompt: Text("*.rar"))
+                // What `PostProcessRule.matches` does: fnmatch with case folding.
+                Text(RuleEditorView.patternHelp)
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
                 Picker("Action:", selection: $kind) {
                     Text("Extract with built-in Unzip").tag(ActionKind.unzip)
                     Text("Extract with built-in 7-Zip").tag(ActionKind.sevenZip)

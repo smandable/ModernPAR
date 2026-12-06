@@ -85,6 +85,8 @@ struct CompletionNoticesTests {
         #expect(three.revealURL == anchor)  // the user goes to fetch more recovery data
         let one = try #require(notice(.verifyRepair, .needMoreRecovery(blocks: 1)))
         #expect(one.body == "“movie.par2” needs 1 more recovery block.")
+        let many = try #require(notice(.verifyRepair, .needMoreRecovery(blocks: 1287)))
+        #expect(many.body == "“movie.par2” needs \(1287.formatted()) more recovery blocks.")
         // PAR1 counts whole recovery files.
         let files = try #require(notice(.verifyRepair, .needMoreFiles(count: 2)))
         #expect(files.outcome == .repairNotPossible)

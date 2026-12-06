@@ -20,6 +20,11 @@ struct CreateSetView: View {
     @State private var seededFromSettings = false
     /// The "PAR set created" notification.
     @State private var completionNotifier = CompletionNotifier()
+    /// The summary's height as drawn, part of what must stay in view above the Log.
+    @State private var summaryHeight: CGFloat = 0
+
+    /// The file list's smallest height: a header row and about two rows.
+    private static let fileListMinimum: CGFloat = 84
 
     /// The window's route id — the key for files a Finder service staged for this window
     /// (`CreateSourcesInbox`).
@@ -49,25 +54,42 @@ struct CreateSetView: View {
         // the options outside their scroll view so it is always in view, and the output pane
         // stays out of the way until a run has written something to it.
         VStack(spacing: 0) {
-            fileList
-                .frame(minHeight: 84, idealHeight: 160)
-            Divider()
-            optionsForm
-                .frame(minHeight: min(120, optionsHeight), idealHeight: optionsHeight)
-                .frame(maxHeight: optionsHeight)
-                .layoutPriority(1)
-            summary
-            if showOutput && !session.log.isEmpty {
-                Divider()
-                ParOutputPane(lines: session.log)
+            // The Log opens at its own height under a divider the user can drag. The list,
+            // the whole form and the summary keep their room: when they and the Log do not
+            // both fit, showing the Log makes the window taller.
+            LogSplit(
+                showsLog: showOutput && !session.log.isEmpty, lines: session.log,
+                contentMinimum: Self.fileListMinimum + 1 + optionsHeight + summaryHeight,
+                growsWindow: true, heightKey: "CreateLogPaneHeight"
+            ) {
+                VStack(spacing: 0) {
+                    fileList
+                        .frame(minHeight: Self.fileListMinimum, idealHeight: 160)
+                    Divider()
+                    optionsForm
+                        .frame(minHeight: min(120, optionsHeight), idealHeight: optionsHeight)
+                        .frame(maxHeight: optionsHeight)
+                        .layoutPriority(1)
+                    VStack(spacing: 0) { summary }
+                        .onGeometryChange(for: CGFloat.self) {
+                            $0.size.height
+                        } action: {
+                            summaryHeight = $0
+                        }
+                }
             }
             Divider()
+            // An empty create window has nothing to report yet.
             StatusBar(
                 docStatus: displayStatus, progress: session.progress,
-                isBusy: session.isBusy, onCancel: { session.cancel() })
+                isBusy: session.isBusy,
+                idleText: IdleStatusText.make(
+                    docStatus: displayStatus, isBusy: session.isBusy, isWaitingForTurn: false,
+                    hasDocument: false, isArchive: false),
+                onCancel: { session.cancel() })
         }
         .frame(minWidth: 560, minHeight: 460)
-        .navigationTitle(isPar1 ? "New PAR 1 Set" : "New PAR 2 Set")
+        .navigationTitle(isPar1 ? MenuTitles.newPar1Set : MenuTitles.newPar2Set)
         .onAppear {
             guard !seededFromSettings else { return }
             seededFromSettings = true
@@ -81,6 +103,10 @@ struct CreateSetView: View {
         }
         .focusedSceneValue(\.activeSession, session)
         .focusedSceneValue(\.createSetAction, createAction)
+        .focusedSceneValue(\.addFilesAction, addFilesAction)
+        .focusedSceneValue(
+            \.logPaneToggle, LogPaneToggle(isShown: showOutput, toggle: { showOutput.toggle() })
+        )
         .modifier(CreateSourcesInbox(routeID: routeID, create: create, session: session))
         .dropDestination(for: URL.self) { urls, _ in
             guard !session.isBusy else { return false }
@@ -96,52 +122,60 @@ struct CreateSetView: View {
             guard status == .createdSuccessfully, let placed = session.placedURL else { return }
             NSWorkspace.shared.activateFileViewerSelecting([placed])
         }
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    if let urls = AddFilesPanel.present(startingIn: create.root, kind: create.kind)
-                    {
-                        Task { await create.addInBackground(urls) }
-                    }
-                } label: {
-                    Label("Add Files", systemImage: "plus")
-                }
-                .help(
-                    isPar1
-                        ? "Add source files to protect (all must be in one folder)"
-                        : "Add files or folders to protect (a folder adds everything inside it)"
-                )
-                .disabled(session.isBusy || create.isCollecting)
+        .toolbar(id: "create-window") { createToolbar }
+    }
 
-                Button {
-                    showOutput.toggle()
-                } label: {
-                    Label("par Output", systemImage: "text.alignleft")
-                }
-                .help(showOutput ? "Hide par Output" : "Show par Output")
-
-                if session.placedURL != nil && session.docStatus == .createdSuccessfully {
-                    Button {
-                        if let placed = session.placedURL {
-                            NSWorkspace.shared.activateFileViewerSelecting([placed])
-                        }
-                    } label: {
-                        Label("Show in Finder", systemImage: "magnifyingglass")
-                    }
-                    .help("Reveal the created recovery set in Finder")
-                }
-
-                // Operation ▸ Create Set (⌘↩) does the same; ⇧⌘S stays File ▸ New PAR 2 Set.
-                Button {
-                    createAction.perform()
-                } label: {
-                    Label("Create", systemImage: "shield.lefthalf.filled")
-                }
-                .disabled(!createAction.isEnabled)
-                .help(
-                    isPar1
-                        ? "Create the PAR1 recovery set (⌘↩)" : "Create the PAR2 recovery set (⌘↩)")
+    /// The window's toolbar. It has an id, so it can be customized and shown as icons and
+    /// text; Create, the window's main action, shows its title either way.
+    @ToolbarContentBuilder private var createToolbar: some CustomizableToolbarContent {
+        ToolbarItem(id: "add-files", placement: .primaryAction) {
+            Button {
+                addFilesAction.perform()
+            } label: {
+                Label("Add Files", systemImage: "plus")
             }
+            .help(
+                isPar1
+                    ? "Add source files to protect (all must be in one folder)"
+                    : "Add files or folders to protect (a folder adds everything inside it)"
+            )
+            .disabled(!addFilesAction.isEnabled)
+        }
+
+        ToolbarItem(id: "log", placement: .primaryAction) {
+            Button {
+                showOutput.toggle()
+            } label: {
+                Label(ParOutputPane.name, systemImage: "text.alignleft")
+            }
+            .help(LogPaneTitles.toggle(isShown: showOutput))
+        }
+
+        if session.placedURL != nil && session.docStatus == .createdSuccessfully {
+            ToolbarItem(id: "show-in-finder", placement: .primaryAction) {
+                Button {
+                    if let placed = session.placedURL {
+                        NSWorkspace.shared.activateFileViewerSelecting([placed])
+                    }
+                } label: {
+                    Label("Show in Finder", systemImage: "magnifyingglass")
+                }
+                .help("Reveal the created recovery set in Finder")
+            }
+        }
+
+        // Operation ▸ Create Set (⌘↩) does the same; ⇧⌘S stays File ▸ New PAR2 Set.
+        ToolbarItem(id: "create", placement: .primaryAction) {
+            Button {
+                createAction.perform()
+            } label: {
+                Label("Create", systemImage: "shield.lefthalf.filled")
+            }
+            .labelStyle(.titleAndIcon)
+            .disabled(!createAction.isEnabled)
+            .help(
+                isPar1
+                    ? "Create the PAR1 recovery set (⌘↩)" : "Create the PAR2 recovery set (⌘↩)")
         }
     }
 
@@ -149,7 +183,13 @@ struct CreateSetView: View {
 
     private var fileList: some View {
         Table(create.items, selection: $selection) {
-            TableColumn("Name", value: \.name)
+            // Usenet names differ at their ends (part01, part02), so the middle is what gives.
+            TableColumn("Name") { item in
+                Text(item.name)
+                    .lineLimit(1)
+                    .truncationMode(.middle)
+                    .help(item.name)
+            }
             TableColumn("Size") { item in
                 Text(
                     create.leavesOut(item)
@@ -189,7 +229,8 @@ struct CreateSetView: View {
         return Form {
             Section {
                 LabeledContent("Output name") {
-                    TextField("name", text: $outputName, prompt: Text(create.defaultParName))
+                    TextField("Output name", text: $outputName, prompt: Text(create.defaultParName))
+                        .labelsHidden()
                         .accessibilityLabel("Output name")
                         .frame(maxWidth: 220)
                         .disabled(session.isBusy)
@@ -212,7 +253,7 @@ struct CreateSetView: View {
         let insets: CGFloat = 34
         var rows: CGFloat = 1  // output name
         if isPar1 {
-            rows += 2  // Pnn mode + its number
+            rows += 2  // recovery file mode + its number
         } else {
             rows += 4  // redundancy, block size, file sizes, number of files
             if create.options.recoveryFileCount != nil { rows += 0.4 }  // the sizes subtitle
@@ -229,7 +270,7 @@ struct CreateSetView: View {
         let messages =
             (create.emptyFilesNote.map { [($0, Color.secondary)] } ?? [])
             + (create.lastRejection.map { [($0, Color.orange)] } ?? [])
-            + create.validationErrors.map { ($0, Color.red) }
+            + create.shownValidationErrors.map { ($0, Color.red) }
         if !create.items.isEmpty || !messages.isEmpty {
             VStack(alignment: .leading, spacing: 6) {
                 if !create.items.isEmpty {
@@ -283,7 +324,7 @@ struct CreateSetView: View {
 
     private var summaryRows: [SummaryRow] {
         let bytes = { (value: UInt64) in value.formatted(.byteCount(style: .file)) }
-        let set = "\(create.includedItemCount) file(s), \(bytes(create.totalBytes))"
+        let set = "\(CountText.make(create.includedItemCount, "file")), \(bytes(create.totalBytes))"
         let folderRow = create.root.map {
             SummaryRow(
                 label: "Folder", value: ($0.path as NSString).abbreviatingWithTildeInPath,
@@ -293,13 +334,13 @@ struct CreateSetView: View {
             )
         }
         if isPar1 {
+            let volumes = create.par1VolumeCount
+            let volumeSize = bytes(create.items.map(\.sizeBytes).max() ?? 0)
             return (folderRow.map { [$0] } ?? []) + [
                 SummaryRow(label: "Set", value: set),
                 SummaryRow(
-                    label: "Parity",
-                    value:
-                        "\(create.par1VolumeCount) volume(s), each \(bytes(create.items.map(\.sizeBytes).max() ?? 0))"
-                ),
+                    label: "Recovery files",
+                    value: "\(CountText.make(volumes, "recovery file")), each \(volumeSize)"),
             ]
         }
         var rows =
@@ -307,7 +348,7 @@ struct CreateSetView: View {
                 SummaryRow(
                     label: "Set",
                     value:
-                        "\(set) · \(create.sourceBlockCount) source + \(create.recoveryBlockCount) recovery blocks of \(bytes(create.effectiveBlockSize))"
+                        "\(set) · \(create.sourceBlockCount.formatted()) source + \(create.recoveryBlockCount.formatted()) recovery blocks of \(bytes(create.effectiveBlockSize))"
                 )
             ]
         if let preview = create.recoveryPreview {
@@ -321,14 +362,21 @@ struct CreateSetView: View {
 
     @ViewBuilder
     private func par2Options(create: Bindable<CreateModel>) -> some View {
-        Stepper(
-            value: create.options.redundancyPercent,
-            in: CreateOptions.redundancyRange
-        ) {
-            LabeledContent("Redundancy", value: "\(self.create.options.redundancyPercent)%")
+        // The value sits at the right beside its stepper, as every other row's does.
+        LabeledContent("Redundancy") {
+            HStack(spacing: 6) {
+                Text("\(self.create.options.redundancyPercent)%")
+                    .monospacedDigit()
+                    .accessibilityHidden(true)
+                Stepper(
+                    "Redundancy", value: create.options.redundancyPercent,
+                    in: CreateOptions.redundancyRange
+                )
+                .labelsHidden()
+                .accessibilityValue("\(self.create.options.redundancyPercent)%")
+            }
+            .disabled(session.isBusy)
         }
-        .accessibilityLabel("Redundancy")
-        .disabled(session.isBusy)
 
         // Each choice keeps its value field in its own row, so a manual block size or a
         // chosen file count doesn't add rows: every option fits the default window.
@@ -391,11 +439,11 @@ struct CreateSetView: View {
         }
     }
 
-    /// The original's SaveOptions panel: Pnn count from the file count, or fixed.
-    /// (doc-01 §5.2/§6; ROADMAP Phase 8)
+    /// The original's SaveOptions panel: the number of recovery files (.p01, .p02…) from the
+    /// file count, or fixed. (doc-01 §5.2/§6; ROADMAP Phase 8)
     @ViewBuilder
     private func par1Options(create: Bindable<CreateModel>) -> some View {
-        Picker("Number of Pnn files", selection: create.par1VolumeMode) {
+        Picker("Number of recovery files", selection: create.par1VolumeMode) {
             Text("Based on the number of files")
                 .tag(ModernPARCore.Settings.Par1VolumeMode.byFileCount)
             Text("Fixed number").tag(ModernPARCore.Settings.Par1VolumeMode.fixed)
@@ -404,9 +452,9 @@ struct CreateSetView: View {
         // The label sits in the row, not squeezed into the field's 120 points (where it
         // wrapped onto three lines and was cut off).
         if self.create.par1VolumeMode == .byFileCount {
-            LabeledContent("Files per Pnn volume") {
+            LabeledContent("Files per recovery file") {
                 TextField(
-                    "Files per Pnn volume", value: create.par1FilesPerVolume, format: .number
+                    "Files per recovery file", value: create.par1FilesPerVolume, format: .number
                 )
                 .labelsHidden()
                 .multilineTextAlignment(.trailing)
@@ -414,8 +462,8 @@ struct CreateSetView: View {
                 .disabled(session.isBusy)
             }
         } else {
-            LabeledContent("Pnn volumes") {
-                TextField("Pnn volumes", value: create.par1FixedVolumeCount, format: .number)
+            LabeledContent("Recovery files") {
+                TextField("Recovery files", value: create.par1FixedVolumeCount, format: .number)
                     .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .frame(width: 80)
@@ -499,6 +547,16 @@ struct CreateSetView: View {
         selection.removeAll()
     }
 
+    /// What the toolbar's Add Files button and Operation ▸ Add Files… run.
+    private var addFilesAction: WindowCommandAction {
+        let create = create
+        return WindowCommandAction(isEnabled: !session.isBusy && !create.isCollecting) {
+            if let urls = AddFilesPanel.present(startingIn: create.root, kind: create.kind) {
+                Task { await create.addInBackground(urls) }
+            }
+        }
+    }
+
     /// What the toolbar Create button and Operation ▸ Create Set run.
     private var createAction: CreateSetAction {
         CreateSetAction(isBusy: session.isBusy, canCreate: create.canCreate, run: runCreate)
@@ -522,7 +580,7 @@ struct CreateSetView: View {
             FolderAccessStore.remember(chosen)
             folderBookmark = try? ScopedAccess.bookmark(for: chosen)
         } else {
-            session.note("Create cancelled — folder access is needed to write the recovery files.")
+            session.note("Create canceled — folder access is needed to write the recovery files.")
             return
         }
 
@@ -592,4 +650,11 @@ public struct CreateSetAction {
 
 extension FocusedValues {
     @Entry public var createSetAction: CreateSetAction?
+}
+
+/// "1 file", "3 files": a count with its noun in the right number.
+enum CountText {
+    static func make(_ count: Int, _ singular: String, plural: String? = nil) -> String {
+        "\(count.formatted()) \(count == 1 ? singular : plural ?? singular + "s")"
+    }
 }

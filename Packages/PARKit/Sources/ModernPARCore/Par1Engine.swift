@@ -243,7 +243,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
                 continuation.yield(.docStatusChanged(.onlyNonRecoverableMissing))
                 continuation.yield(
                     .logLine(
-                        "\(badNonContributing.count) file(s) that did not contribute to the parity data are missing or damaged."
+                        "\(Plural.count(badNonContributing.count, "file")) that did not contribute to the parity data \(Plural.word(badNonContributing.count, "is", "are")) missing or damaged."
                     ))
             }
             continuation.yield(.overallProgress(fraction: 1))
@@ -263,7 +263,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
                 continuation.yield(.docStatusChanged(.needMoreFiles(count: needed)))
                 continuation.yield(
                     .logLine(
-                        "Repair not possible: \(badInSet.count) file(s) need recovery but only \(set.volumes.count) parity volume(s) are available."
+                        "Repair not possible: \(Plural.count(badInSet.count, "file")) \(Plural.word(badInSet.count, "needs", "need")) recovery but only \(Plural.count(set.volumes.count, "parity volume")) \(Plural.word(set.volumes.count, "is", "are")) available."
                     ))
             } else if case .stoppedAtCap(let tried) = search {
                 // Every choice tried was singular, and trying them all could take hours.
@@ -815,7 +815,7 @@ private struct Par1SetContext {
             // the Vandermonde system) covering every in-set file.
             continuation.yield(
                 .logLine(
-                    "\(name.par1Shown): valid parity volume #\(number) — contains 1 recovery block for \(archive.filesInParitySet.count) file(s)."
+                    "\(name.par1Shown): valid parity volume #\(number) — contains 1 recovery block for \(Plural.count(archive.filesInParitySet.count, "file"))."
                 ))
             found.append(
                 Volume(

@@ -55,7 +55,7 @@ public enum PostProcessor {
                 return .none
             }
             guard let run = ExtractionRunSupport.makeRun(model: model) else {
-                session.note("Post-processing cancelled — no destination was chosen.")
+                session.note("Post-processing canceled — no destination was chosen.")
                 return .none
             }
             session.chainIntoArchive(

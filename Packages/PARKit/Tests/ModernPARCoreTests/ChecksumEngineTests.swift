@@ -118,6 +118,26 @@ struct ChecksumEngineTests {
         #expect(run.progress.last == 1)
     }
 
+    /// A missing file's size is not known, which the list shows as a dash, not "Zero KB";
+    /// an empty file that is there shows its size.
+    @Test func aMissingFileHasNoKnownSize() throws {
+        let scratch = try Scratch()
+        defer { scratch.cleanUp() }
+        try scratch.write("empty.bin", Data())
+        let text = """
+            empty.bin \(Self.crc(Data()))
+            gone.bin 12345678
+            """
+        let run = try check(text, format: .sfv, in: scratch)
+        let gone = try #require(run.roster.first { $0.name == "gone.bin" })
+        let empty = try #require(run.roster.first { $0.name == "empty.bin" })
+        #expect(!gone.sizeIsKnown)
+        #expect(gone.sizeText == "—")
+        #expect(empty.sizeIsKnown)
+        #expect(empty.sizeText == UInt64(0).formatted(.byteCount(style: .file)))
+        #expect(empty.sizeText != "—")
+    }
+
     @Test func md5AllCorrectEndsGreen() throws {
         let scratch = try Scratch()
         defer { scratch.cleanUp() }

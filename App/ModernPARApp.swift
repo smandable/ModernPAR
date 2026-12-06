@@ -26,7 +26,9 @@ struct ModernPARApp: App {
         archiveExtractor: RARExtractor(),
         zipExtractor: ZipExtractor(),
         sevenZipExtractor: SevenZipExtractor(),
-        settings: Settings(threadLimit: Self.par2ThreadLimit))
+        settings: Settings(threadLimit: Self.par2ThreadLimit),
+        // File ▸ Open Recent, kept in the preferences across launches.
+        recents: RecentsStore(defaults: .standard))
 
     /// The CPU-core preference as the PAR2 engines read it: Settings writes it, every PAR2
     /// verify, repair and create reads it when the run starts.
@@ -65,6 +67,8 @@ struct ModernPARApp: App {
         )
         .commands {
             ModernPARCommands(model: model)
+            // View ▸ Show Toolbar and Customize Toolbar…, for the windows' customizable toolbars.
+            ToolbarCommands()
             UpdaterCommands(support: updaterSupport)
         }
 

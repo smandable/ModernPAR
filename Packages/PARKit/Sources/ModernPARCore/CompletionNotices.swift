@@ -211,11 +211,11 @@ public struct CompletionNotices: Sendable {
         case .needMoreRecovery(let blocks):
             return notice(
                 .repairNotPossible, "Repair not possible",
-                "\(name) needs \(blocks) more recovery block\(blocks == 1 ? "" : "s").")
+                "\(name) needs \(blocks.formatted()) more recovery block\(blocks == 1 ? "" : "s").")
         case .needMoreFiles(let count):
             return notice(
                 .repairNotPossible, "Repair not possible",
-                "\(name) needs \(count) more recovery file\(count == 1 ? "" : "s").")
+                "\(name) needs \(count.formatted()) more recovery file\(count == 1 ? "" : "s").")
         case .cannotRestore:
             return notice(
                 .repairNotPossible, "Repair not possible",

@@ -29,6 +29,16 @@ struct StatusLineWordingTests {
         )
     }
 
+    @Test func largeCountsAreGroupedAsTheHeaderGroupsThem() {
+        // "1,287" in an English locale; whatever grouping the user's locale uses.
+        #expect(
+            DocStatus.needMoreRecovery(blocks: 1287).label
+                == "Repair not possible: \(1287.formatted()) more recovery blocks needed.")
+        #expect(
+            DocStatus.needMoreFiles(count: 1200).label
+                == "Repair not possible: \(1200.formatted()) more recovery files needed.")
+    }
+
     @Test func repairNotPossibleSaysHowMuchMoreIsNeeded() {
         #expect(
             DocStatus.needMoreRecovery(blocks: 3).label
@@ -48,7 +58,7 @@ struct StatusLineWordingTests {
         #expect(DocStatus.newParFileNeeded.label == "Ready to create.")
         #expect(
             DocStatus.internalError.label
-                == "Something went wrong. Show par Output for the details.")
+                == "Something went wrong. Show the Log for the details.")
     }
 
     @Test func voiceOverHearsTheNewWordsOnce() {

@@ -197,7 +197,7 @@ public final class ChecksumEngine: PAR2Engine, Sendable {
         emit(
             .filesDiscovered(
                 zip(entries, lookups).map { entry, lookup in
-                    FileEntry(id: entry.id, name: entry.name, sizeBytes: lookup.size ?? 0)
+                    FileEntry(id: entry.id, name: entry.name, sizeBytes: lookup.size)
                 }))
 
         // A file listed twice is read once.

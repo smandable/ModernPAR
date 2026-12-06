@@ -510,6 +510,11 @@ public final class CreateModel {
     }
     public var canCreate: Bool { !items.isEmpty && validationErrors.isEmpty && !isCollecting }
 
+    /// The errors the window shows under its options: none while no file has been added,
+    /// where the empty list already says to add some and a red line saying so too reads as
+    /// a mistake made before anything was done.
+    public var shownValidationErrors: [String] { items.isEmpty ? [] : validationErrors }
+
     /// Whether a PAR2 set will leave this staged file out because it is empty — like the par2
     /// CLI (and the original MacPAR deLuxe, which drove it): it holds no data to protect, and
     /// PAR2 readers cannot tell two empty members of one set apart. EmbeddedCreate re-checks
@@ -552,19 +557,19 @@ public final class CreateModel {
         switch par1VolumeMode {
         case .fixed:
             if !Self.par1FixedVolumeCountRange.contains(par1FixedVolumeCount) {
-                errors.append("The number of Pnn files must be a number between 0 and 99")
+                errors.append("The number of recovery files must be a number between 0 and 99.")
             }
         case .byFileCount:
             if !Self.par1FilesPerVolumeRange.contains(par1FilesPerVolume) {
-                errors.append("The number of files must be a number between 1 and 99")
+                errors.append("Files per recovery file must be a number between 1 and 99.")
             }
         }
         let volumes = par1VolumeCount
         if volumes > 99 {
-            errors.append("A PAR1 set allows at most 99 parity volumes (.p01–.p99).")
+            errors.append("A PAR1 set allows at most 99 recovery files (.p01–.p99).")
         } else if items.count + volumes > Par1RS.maxEntities {
             errors.append(
-                "Files plus parity volumes cannot exceed \(Par1RS.maxEntities) (a PAR1 format limit)."
+                "Files plus recovery files cannot exceed \(Par1RS.maxEntities) (a PAR1 format limit)."
             )
         }
         return errors
