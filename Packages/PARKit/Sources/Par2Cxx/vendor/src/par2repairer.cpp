@@ -422,6 +422,11 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
     // Start at the beginning of the file
     u64 offset = 0;
 
+    // MODERNPAR PATCH (see VENDORED.txt): bytes hashed for candidates whose hash did not
+    // match, and how many of those the scan of one file may spend before it stops.
+    u64 failedhashbytes = 0;
+    const u64 failedhashbudget = 2 * filesize + 1048576;
+
     // Continue as long as there is at least enough for the packet header
     while (offset + sizeof(PACKET_HEADER) <= filesize)
     {
@@ -488,6 +493,12 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
         continue;
       }
 
+      // MODERNPAR PATCH (see VENDORED.txt): each failed candidate resumes one byte on, so a
+      // file of headers that each claim the rest of the file cost time in the square of its
+      // size. Stop where the app's parser stops (Par2Parser.failedHashBudget).
+      if (failedhashbytes >= failedhashbudget)
+        break;
+
       // Compute the MD5 Hash of the packet
       MD5Context context;
       context.Update(&header.setid, sizeof(header)-offsetof(PACKET_HEADER, setid));
@@ -519,6 +530,7 @@ bool Par2Repairer::LoadPacketsFromFile(std::string filename)
       context.Final(hash);
       if (hash != header.hash)
       {
+        failedhashbytes += header.length - offsetof(PACKET_HEADER, setid); // MODERNPAR PATCH (see VENDORED.txt)
         offset++;
         continue;
       }

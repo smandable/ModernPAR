@@ -1,3 +1,4 @@
+import CryptoKit
 import Foundation
 
 /// Pure-Swift, read-only PAR2 packet parser. (ARCHITECTURE.md §1.3; docs/research/03 §2–§3;
@@ -49,17 +50,37 @@ public enum Par2Parser {
     struct ScanResult {
         var packets: [Packet] = []
         var corruptCandidates = 0
+        /// Bytes hashed for candidates whose checksum did not match.
+        var failedHashBytes = 0
+        /// The scan stopped at the budget below; later packets in the file were not looked at.
+        var stoppedAtBudget = false
+        var cancelled = false
     }
+
+    /// How many bytes a scan hashes for candidates that turn out not to be packets before it
+    /// gives up on the rest of the file. Each failed candidate resumes the search one byte on,
+    /// so a file of packet headers that each claim the rest of the file cost time in the square
+    /// of its size; a damaged real file fails a few candidates, each hashing at most the file.
+    /// The engine's loader stops at the same point (vendor patch 21), so both see the same
+    /// packets.
+    static func failedHashBudget(fileSize: Int) -> Int { 2 * fileSize + (1 << 20) }
 
     /// Scans raw bytes for valid packets: find the magic, read the self-described length,
     /// recompute MD5 over `[32, length)`, keep the packet if it matches, otherwise resume the
-    /// search one byte past the magic (garbage may sit between packets). (03 §2.1)
-    static func scan(_ data: Data) -> ScanResult {
+    /// search one byte past the magic (garbage may sit between packets). (03 §2.1) Stops at
+    /// `failedHashBudget`, and when `isCancelled` says so (checked between candidates and
+    /// every few MiB of hashing).
+    static func scan(_ data: Data, isCancelled: () -> Bool = { Task.isCancelled }) -> ScanResult {
         var result = ScanResult()
         var searchFrom = 0
         let total = data.count
+        let budget = failedHashBudget(fileSize: total)
 
         while searchFrom + headerLength <= total {
+            if isCancelled() {
+                result.cancelled = true
+                break
+            }
             guard
                 let magicRange = data.firstRange(
                     of: packetMagic, in: (data.startIndex + searchFrom)..<data.endIndex)
@@ -77,14 +98,28 @@ public enum Par2Parser {
                 continue
             }
             let length = Int(length64)
+            if result.failedHashBytes >= budget {
+                result.corruptCandidates += 1
+                result.stoppedAtBudget = true
+                break
+            }
 
             // Packet MD5 covers offset 32 (Recovery Set ID) through the end of the body —
             // not the magic, length, or the MD5 field itself. (03 §2.1)
             guard let hashed = data.hashSlice(at: offset + 32, count: length - 32),
-                let stored = data.field(at: offset + 16, count: 16).flatMap(MD5Digest.init),
-                MD5Digest.hash(hashed) == stored
+                let stored = data.field(at: offset + 16, count: 16).flatMap(MD5Digest.init)
             else {
                 result.corruptCandidates += 1
+                searchFrom = offset + 1
+                continue
+            }
+            guard let digest = hashInChunks(hashed, isCancelled: isCancelled) else {
+                result.cancelled = true
+                break
+            }
+            guard digest == stored else {
+                result.corruptCandidates += 1
+                result.failedHashBytes += hashed.count
                 searchFrom = offset + 1
                 continue
             }
@@ -111,6 +146,21 @@ public enum Par2Parser {
             searchFrom = offset + length
         }
         return result
+    }
+
+    /// MD5 of `data`, a few MiB at a time so a long packet can be abandoned; nil if cancelled.
+    private static func hashInChunks(_ data: Data, isCancelled: () -> Bool) -> MD5Digest? {
+        let chunk = 4 << 20
+        guard data.count > chunk else { return MD5Digest.hash(data) }
+        var hasher = Insecure.MD5()
+        var start = data.startIndex
+        while start < data.endIndex {
+            if isCancelled() { return nil }
+            let end = data.index(start, offsetBy: chunk, limitedBy: data.endIndex) ?? data.endIndex
+            hasher.update(data: data[start..<end])
+            start = end
+        }
+        return MD5Digest(bytes: Data(hasher.finalize()))
     }
 
     // MARK: - Set assembly
@@ -147,6 +197,7 @@ public enum Par2Parser {
         for url in urls {
             guard let data = try? Data(contentsOf: url, options: [.mappedIfSafe]) else { continue }
             let scan = Self.scan(data)
+            if scan.cancelled { throw CancellationError() }
             corrupt += scan.corruptCandidates
             var kept: [Packet] = []
             for packet in scan.packets {
