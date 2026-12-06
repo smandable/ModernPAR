@@ -193,7 +193,7 @@ final class TargetVet: @unchecked Sendable {
     }
 
     /// True when the engine may go on.
-    func vet(basePath: String?, paths: [String?]) -> Bool {
+    func vet(basePath: [UInt8]?, paths: [[UInt8]?]) -> Bool {
         let problem = EngineRunSupport.engineTargetProblem(
             anchor: anchor, basePath: basePath, paths: paths, expected: expected)
         lock.lock()
@@ -208,16 +208,16 @@ final class TargetVet: @unchecked Sendable {
         return reason
     }
 
-    /// The shim callback; its context is an unretained `TargetVet`. A path that is not valid
-    /// UTF-8 reaches `vet` as nil (and is refused).
+    /// The shim callback; its context is an unretained `TargetVet`. Paths go on as the
+    /// engine's bytes: a name that is not UTF-8 is still a name (see `engineTargetProblem`).
     static let callback: Par2ShimVetTargets = { context, basePath, paths, count in
         guard let context else { return 1 }
-        let names = (0..<count).map { index in
-            paths?[index].flatMap { String(validatingCString: $0) }
+        func bytes(_ path: UnsafePointer<CChar>?) -> [UInt8]? {
+            path.map { Array(UnsafeRawBufferPointer(start: $0, count: strlen($0))) }
         }
+        let names = (0..<count).map { bytes(paths?[$0]) }
         let vet = Unmanaged<TargetVet>.fromOpaque(context).takeUnretainedValue()
-        let base = basePath.flatMap { String(validatingCString: $0) }
-        return vet.vet(basePath: base, paths: names) ? 0 : 1
+        return vet.vet(basePath: bytes(basePath), paths: names) ? 0 : 1
     }
 }
 
