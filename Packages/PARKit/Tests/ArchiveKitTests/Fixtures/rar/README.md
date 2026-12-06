@@ -82,3 +82,6 @@ each one as a check.
   a Mac file name may be), `last.txt`: only the long one fails.
 - `link-twins.rar` — `target.txt`, a file `same`, a symlink `SAME`, and two
   symlinks both called `link` (all pointing at `target.txt`).
+- `dot-links.rar` — `target.txt`, a folder `d/`, symlinks named `.`, `d/..`
+  and `d/.`, then `after.txt`: the links cannot be made (a folder holds each
+  name), and must read as skipped, not extracted.

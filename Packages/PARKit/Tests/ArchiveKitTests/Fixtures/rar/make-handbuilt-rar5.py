@@ -133,6 +133,16 @@ FIXTURES = {
         link_entry("link", "target.txt"),
         link_entry("link", "target.txt"),
     ],
+    # Links whose names leave a folder where the link would go (".", "d/.",
+    # "d/.."): they cannot be created, and the file after them can.
+    "dot-links.rar": [
+        file_entry("target.txt", "t\n"),
+        dir_entry("d"),
+        link_entry(".", "target.txt"),
+        link_entry("d/..", "target.txt"),
+        link_entry("d/.", "target.txt"),
+        file_entry("after.txt", "a\n"),
+    ],
 }
 
 

@@ -65,6 +65,17 @@ the corrupt one was silently dropped):
      ArchiveKitTests/FilenameEncodingTests.swift. ReadHeader14 (ancient RAR 1.4
      archives) is deliberately not patched; such entries keep reporting
      name_had_unicode=1 / raw_name=NULL, i.e. today's behavior.
+  5. ulinks.cpp UnixSymlink: when symlink() fails with EEXIST, also call
+     ErrHandler.SetErrorCode(RARX_WARNING), as the branch for every other
+     symlink() error already does. DelFile clears a file in the link's way but
+     not a folder, so a link entry whose name a folder holds (a name such as
+     "d/." or ".", which no planned rename can move) failed here with no error
+     code: through the DLL the entry read as extracted, the run as fully
+     delivered, and the volumes were disposable. With the warning code the
+     call returns ERAR_UNKNOWN, which the shim reports as a skipped entry
+     (the run stays green but partial and keeps its volumes). Reproduced with
+     a hand-built RAR5 holding links named ".", "d/." and "d/.."
+     (ArchiveKitTests/Fixtures/rar/dot-links.rar).
 Related (shim-side, not a vendor patch): UnrarShim.cpp calls ErrHandler.Clean()
 before each header read because the engine's global error state is sticky and
 both call tails convert it into per-call return codes; and treats per-call
