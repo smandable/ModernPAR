@@ -198,6 +198,21 @@ All notable changes to ModernPAR are documented here. The format follows
 - Closing a New PAR Set window just as the set finishes no longer deletes the finished set,
   and closing one mid-create stops the create.
 - A post-processing "Open" rule could act on a different file of the same displayed name.
+- A `/` or `\` followed by a combining accent is now read as a folder break everywhere, as
+  the disk reads it: in RAR, zip and 7z names and link targets, PAR1 and PAR2 file names,
+  SFV and MD5 entries and post-processing names. Such a name can no longer climb out of the
+  output or the set's folder, replace another entry or lead through a link.
+- A RAR link whose stored target hides an end-of-text byte is held back instead of linking
+  to, copying or changing another file, and a RAR symlink that climbs to the top of the
+  output and back into its own folder is held back as well.
+- A file in a folder whose name starts with a combining accent is now found by SFV/MD5
+  checks and by Show in Finder.
+- On exFAT and FAT disks, a PAR2 repair that fails partway removes the files it started.
+- A PAR2 repair no longer loses a damaged file when the set itself has a file with the name
+  the damaged one would be moved aside to (such as "name.1"), and never replaces a file when
+  it moves a found copy into place.
+- A PAR2 repair that could not make a missing file, because a file sits where its folder
+  should be or the folder cannot be opened, now stops before moving anything and says why.
 
 ## [1.1.0] — 2026-09-15
 
