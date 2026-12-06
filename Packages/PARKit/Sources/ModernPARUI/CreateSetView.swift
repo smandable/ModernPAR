@@ -348,7 +348,7 @@ struct CreateSetView: View {
                 SummaryRow(
                     label: "Set",
                     value:
-                        "\(set) · \(create.sourceBlockCount) source + \(create.recoveryBlockCount) recovery blocks of \(bytes(create.effectiveBlockSize))"
+                        "\(set) · \(create.sourceBlockCount.formatted()) source + \(create.recoveryBlockCount.formatted()) recovery blocks of \(bytes(create.effectiveBlockSize))"
                 )
             ]
         if let preview = create.recoveryPreview {
