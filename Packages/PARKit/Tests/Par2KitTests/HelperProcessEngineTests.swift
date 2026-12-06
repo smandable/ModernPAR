@@ -169,6 +169,13 @@ struct HelperProcessEngineTests {
     @Test func abandoningTheStreamTerminatesTheChildProcess() async throws {
         let dir = try stageFixture()
         defer { try? FileManager.default.removeItem(at: dir) }
+        // One member is a FIFO nobody writes to: the helper's open of it blocks, so the child
+        // is certainly alive when it is looked for, and only the termination can end it.
+        let member = try #require(
+            try FileManager.default.contentsOfDirectory(atPath: dir.path)
+                .filter { !$0.lowercased().hasSuffix(".par2") }.sorted().first)
+        try FileManager.default.removeItem(at: dir.appendingPathComponent(member))
+        #expect(mkfifo(dir.appendingPathComponent(member).path, 0o644) == 0)
 
         func helperPID() -> pid_t? {
             let pgrep = Process()
@@ -185,19 +192,18 @@ struct HelperProcessEngineTests {
 
         let stream = makeEngine().run(
             try route(anchor: dir.appendingPathComponent("set.par2"), folder: dir))
+        let consumer = Task { for await _ in stream {} }
+        // The suite is serialized, so the only live helper is OUR child.
         var observedPID: pid_t?
-        for await _ in stream {
-            // The suite is serialized, so the only live helper is OUR child.
-            if observedPID == nil { observedPID = helperPID() }
-            if observedPID != nil { break }  // abandon → onTermination → SIGTERM
+        for _ in 0..<1200 where observedPID == nil {
+            observedPID = helperPID()
+            if observedPID == nil { try await Task.sleep(for: .milliseconds(50)) }
         }
-        guard let pid = observedPID else {
-            // Tiny fixture: the helper can finish before pgrep sees it — nothing to leak then.
-            return
-        }
+        consumer.cancel()  // abandon → onTermination → SIGTERM
+        let pid = try #require(observedPID, "the helper never started")
         // Poll for the SPECIFIC child to vanish (kill(pid, 0) fails once it is fully reaped).
         var gone = false
-        for _ in 0..<40 {
+        for _ in 0..<1200 {
             if kill(pid, 0) != 0 {
                 gone = true
                 break
@@ -205,6 +211,7 @@ struct HelperProcessEngineTests {
             try await Task.sleep(for: .milliseconds(50))
         }
         #expect(gone, "helper pid \(pid) is still alive after stream abandonment")
+        await consumer.value
     }
 
     @Test func misnamedFileIsFoundAndRenamedThroughTheSubprocess() async throws {
