@@ -234,6 +234,14 @@ struct ZipExtractorTests {
         #expect(finalError(events) != nil)
         #expect(finalError(events) != .cancelled)
         expectNoStagingLeftovers(in: folder)
+        // The cut is inside file2.txt: file1.txt was complete and is still delivered.
+        #expect(placed(events)?.lastPathComponent == "file1.txt")
+        #expect(
+            try String(contentsOf: folder.appendingPathComponent("file1.txt"), encoding: .utf8)
+                == "hello from file one\n")
+        #expect(
+            !FileManager.default.fileExists(atPath: folder.appendingPathComponent("file2.txt").path)
+        )
     }
 
     @Test func nonZipFileIsRejected() async throws {

@@ -110,12 +110,14 @@ def bitvec(bits):
 
 
 def build(entries, solid=True, filt=None, aes_folders=(), aes_header=False, extra_coder=None,
-          num_files=None, header_coder=None):
+          num_files=None, header_coder=None, coder_folders=None, damaged_folders=()):
     """entries: (name, bytes) for files, (name, None) for directories.
 
     aes_folders: indexes of the folders that carry the AES coder (all folders when solid and
     0 is listed). num_files overrides the file count written in the header (a lying header).
-    header_coder packs the header itself with LZMA2 plus that extra coder."""
+    header_coder packs the header itself with LZMA2 plus that extra coder. When not solid,
+    coder_folders limits extra_coder to those folder indexes, and damaged_folders get their
+    packed bytes overwritten past the first few (the header still describes them)."""
     files = [(n, d) for n, d in entries if d]
     folders = []
     subs = []
@@ -126,7 +128,10 @@ def build(entries, solid=True, filt=None, aes_folders=(), aes_header=False, extr
         subs.append([(len(d), crc(d)) for _, d in files])
     else:
         for i, (_, d) in enumerate(files):
-            p, r, s = folder_for(d, filt, i in aes_folders, extra_coder)
+            coder = extra_coder if coder_folders is None or i in coder_folders else None
+            p, r, s = folder_for(d, filt, i in aes_folders, coder)
+            if i in damaged_folders:
+                p = p[:4] + b"\xff" * (len(p) - 4)
             folders.append((p, r, s, crc(d)))
             subs.append([(len(d), crc(d))])
     packed = b"".join(f[0] for f in folders)
@@ -161,6 +166,12 @@ CODE = bytes(range(256)) * 64 + b"\xe8\x00\x10\x00\x00" * 4000 + b"\x00\x00\x00\
 NOTES = b"filtered fixture\n" * 50
 ENTRIES = [("dir", None), ("dir/code.bin", CODE), ("dir/notes.txt", NOTES), ("empty.txt", b"")]
 
+LATE_FAILURE = [
+    ("first.txt", b"first file, complete\n" * 40),
+    ("second.txt", bytes(range(256)) * 64),
+    ("third.txt", b"third\n"),
+]
+
 FIXTURES = {
     "bcj-x86.7z": lambda: build(ENTRIES, filt="x86"),
     "bcj-arm.7z": lambda: build(ENTRIES, filt="arm"),
@@ -174,6 +185,11 @@ FIXTURES = {
     # The header itself sits behind the RISC-V filter: unsupported before any entry is read.
     "unsupported-header.7z": lambda: build(
         [("plain.txt", b"0123456789\n" * 100)], header_coder=RISCV),
+    # Not solid: first.txt is fine, then second.txt's folder cannot be read (damaged data, or
+    # a method libarchive lacks), then third.txt is never reached.
+    "damaged-second-folder.7z": lambda: build(LATE_FAILURE, solid=False, damaged_folders=(1,)),
+    "unsupported-second-folder.7z": lambda: build(
+        LATE_FAILURE, solid=False, extra_coder=RISCV, coder_folders=(1,)),
     "bad-utf16.7z": lambda: build(
         [("ok.txt", b"ok\n"), ("bad\ud800name.txt", b"bad\n"), ("after.txt", b"after\n")]),
     # The unreadable name is the second entry; a real file is called "entry 2".
