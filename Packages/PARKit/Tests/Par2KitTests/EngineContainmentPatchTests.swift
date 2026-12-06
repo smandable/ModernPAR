@@ -339,6 +339,37 @@ struct EngineContainmentPatchTests {
             "\(run.lines)")
     }
 
+    @Test func onAVolumeThatCannotRenameExclusivelyARepairStillNeverReplacesAName() throws {
+        // The helper's exclusive rename fails as on exFAT, FAT and SMB. Moving the damaged
+        // y.bin aside falls back to a plain rename after the no-follow probe, which skips the
+        // y.bin.1 already there: the repair completes and y.bin.1 is untouched.
+        let staged = try stage("no-exclusive-rename", members: ["y.bin"])
+        defer { try? FileManager.default.removeItem(at: staged.root) }
+        let y = staged.folder.appendingPathComponent("y.bin")
+        let original = try Data(contentsOf: y)
+        let damaged = try damage(y)
+        let kept = Data("someone's own file".utf8)
+        try kept.write(to: staged.folder.appendingPathComponent("y.bin.1"))
+
+        let process = Process()
+        process.executableURL = HelperProcessEngineTests.helperURL
+        process.arguments = ["r", "-q", staged.par.path]
+        process.environment = ["MODERNPAR_TEST_NO_EXCLUSIVE_RENAME": "1"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let text = String(
+            decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+
+        #expect(process.terminationStatus == 0, "\(text)")
+        #expect(text.contains("test: exclusive rename unsupported"))
+        #expect(try Data(contentsOf: y) == original)
+        #expect(try Data(contentsOf: staged.folder.appendingPathComponent("y.bin.1")) == kept)
+        #expect(try Data(contentsOf: staged.folder.appendingPathComponent("y.bin.2")) == damaged)
+    }
+
     @Test func runningOutOfDescriptorsRefusesTheRunWithTheReason() throws {
         // Allowed 9 open files, the engine can read the recovery files but not walk down to the
         // member: it says why and stops before anything is moved, never calling it missing.

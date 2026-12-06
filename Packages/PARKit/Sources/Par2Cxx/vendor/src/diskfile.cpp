@@ -495,6 +495,11 @@ DiskFile::~DiskFile(void)
 // with errno set. A refusal (the path leads out, a link points at nothing, the walk cannot go
 // on) sets `refusal` and, unless `quietrefusal`, prints it; an answer a plain path lookup would
 // also have given (ENOENT, EACCES, EPERM, ENOTDIR) prints nothing and is not a refusal.
+// MODERNPAR PATCH (see VENDORED.txt): the exclusive rename Rename(void) moves a file aside
+// with. Only the test helper ever points it elsewhere, to make the volume look unable to
+// rename exclusively.
+int (*modernpar_exclusive_rename)(int, const char *, int, const char *, unsigned int) = renameatx_np;
+
 int DiskFile::ResolveContained(const std::string &path, bool followfinal, bool create, std::string &leaf)
 {
   struct Entry
@@ -1678,7 +1683,7 @@ bool DiskFile::Rename(void)
       struct stat st;
       if (fstatat(dirfd, (leaf + suffix).c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0)
         continue;
-      int moved = renameatx_np(dirfd, leaf.c_str(), dirfd, (leaf + suffix).c_str(), RENAME_EXCL);
+      int moved = modernpar_exclusive_rename(dirfd, leaf.c_str(), dirfd, (leaf + suffix).c_str(), RENAME_EXCL);
       if (moved != 0 && (errno == ENOTSUP || errno == EINVAL))
       {
         // The volume cannot rename exclusively (exFAT, FAT, SMB and others): the name was just

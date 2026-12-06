@@ -250,7 +250,10 @@ applied to 1.5.0 without conflicts.
    the entry itself, as before. Moving a damaged file aside probes "name.N" without following
    links and uses renameatx_np(RENAME_EXCL), so it never replaces an entry (on a volume that
    cannot rename exclusively — exFAT, FAT, SMB answer ENOTSUP — it falls back to renameat after
-   the no-follow probe, as upstream's stat-then-rename did); a file opened this
+   the no-follow probe, as upstream's stat-then-rename did; the exclusive rename is called
+   through the modernpar_exclusive_rename pointer, which only the test helper, Par2HelperCLI,
+   repoints when MODERNPAR_TEST_NO_EXCLUSIVE_RENAME is set, so a test runs the fallback on
+   any volume); a file opened this
    way takes its size from fstat. An extra file whose path is inside the folder
    (VerifyExtraFiles) is opened the same way, so one swapped for a link out of the folder is
    refused rather than read. Files outside this (the .par2 files, extra files named outside
