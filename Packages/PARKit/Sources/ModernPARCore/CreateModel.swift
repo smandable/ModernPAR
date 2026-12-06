@@ -557,19 +557,19 @@ public final class CreateModel {
         switch par1VolumeMode {
         case .fixed:
             if !Self.par1FixedVolumeCountRange.contains(par1FixedVolumeCount) {
-                errors.append("The number of Pnn files must be a number between 0 and 99")
+                errors.append("The number of recovery files must be a number between 0 and 99.")
             }
         case .byFileCount:
             if !Self.par1FilesPerVolumeRange.contains(par1FilesPerVolume) {
-                errors.append("The number of files must be a number between 1 and 99")
+                errors.append("Files per recovery file must be a number between 1 and 99.")
             }
         }
         let volumes = par1VolumeCount
         if volumes > 99 {
-            errors.append("A PAR1 set allows at most 99 parity volumes (.p01–.p99).")
+            errors.append("A PAR1 set allows at most 99 recovery files (.p01–.p99).")
         } else if items.count + volumes > Par1RS.maxEntities {
             errors.append(
-                "Files plus parity volumes cannot exceed \(Par1RS.maxEntities) (a PAR1 format limit)."
+                "Files plus recovery files cannot exceed \(Par1RS.maxEntities) (a PAR1 format limit)."
             )
         }
         return errors

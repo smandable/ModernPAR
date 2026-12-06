@@ -240,7 +240,7 @@ struct CreateSetView: View {
         let insets: CGFloat = 34
         var rows: CGFloat = 1  // output name
         if isPar1 {
-            rows += 2  // Pnn mode + its number
+            rows += 2  // recovery file mode + its number
         } else {
             rows += 4  // redundancy, block size, file sizes, number of files
             if create.options.recoveryFileCount != nil { rows += 0.4 }  // the sizes subtitle
@@ -311,7 +311,7 @@ struct CreateSetView: View {
 
     private var summaryRows: [SummaryRow] {
         let bytes = { (value: UInt64) in value.formatted(.byteCount(style: .file)) }
-        let set = "\(create.includedItemCount) file(s), \(bytes(create.totalBytes))"
+        let set = "\(Plural.count(create.includedItemCount, "file")), \(bytes(create.totalBytes))"
         let folderRow = create.root.map {
             SummaryRow(
                 label: "Folder", value: ($0.path as NSString).abbreviatingWithTildeInPath,
@@ -321,13 +321,13 @@ struct CreateSetView: View {
             )
         }
         if isPar1 {
+            let volumes = create.par1VolumeCount
+            let volumeSize = bytes(create.items.map(\.sizeBytes).max() ?? 0)
             return (folderRow.map { [$0] } ?? []) + [
                 SummaryRow(label: "Set", value: set),
                 SummaryRow(
-                    label: "Parity",
-                    value:
-                        "\(create.par1VolumeCount) volume(s), each \(bytes(create.items.map(\.sizeBytes).max() ?? 0))"
-                ),
+                    label: "Recovery files",
+                    value: "\(Plural.count(volumes, "recovery file")), each \(volumeSize)"),
             ]
         }
         var rows =
@@ -426,11 +426,11 @@ struct CreateSetView: View {
         }
     }
 
-    /// The original's SaveOptions panel: Pnn count from the file count, or fixed.
-    /// (doc-01 §5.2/§6; ROADMAP Phase 8)
+    /// The original's SaveOptions panel: the number of recovery files (.p01, .p02…) from the
+    /// file count, or fixed. (doc-01 §5.2/§6; ROADMAP Phase 8)
     @ViewBuilder
     private func par1Options(create: Bindable<CreateModel>) -> some View {
-        Picker("Number of Pnn files", selection: create.par1VolumeMode) {
+        Picker("Number of recovery files", selection: create.par1VolumeMode) {
             Text("Based on the number of files")
                 .tag(ModernPARCore.Settings.Par1VolumeMode.byFileCount)
             Text("Fixed number").tag(ModernPARCore.Settings.Par1VolumeMode.fixed)
@@ -439,9 +439,9 @@ struct CreateSetView: View {
         // The label sits in the row, not squeezed into the field's 120 points (where it
         // wrapped onto three lines and was cut off).
         if self.create.par1VolumeMode == .byFileCount {
-            LabeledContent("Files per Pnn volume") {
+            LabeledContent("Files per recovery file") {
                 TextField(
-                    "Files per Pnn volume", value: create.par1FilesPerVolume, format: .number
+                    "Files per recovery file", value: create.par1FilesPerVolume, format: .number
                 )
                 .labelsHidden()
                 .multilineTextAlignment(.trailing)
@@ -449,8 +449,8 @@ struct CreateSetView: View {
                 .disabled(session.isBusy)
             }
         } else {
-            LabeledContent("Pnn volumes") {
-                TextField("Pnn volumes", value: create.par1FixedVolumeCount, format: .number)
+            LabeledContent("Recovery files") {
+                TextField("Recovery files", value: create.par1FixedVolumeCount, format: .number)
                     .labelsHidden()
                     .multilineTextAlignment(.trailing)
                     .frame(width: 80)
@@ -637,4 +637,11 @@ public struct CreateSetAction {
 
 extension FocusedValues {
     @Entry public var createSetAction: CreateSetAction?
+}
+
+/// "1 file", "3 files": a count with its noun in the right number.
+enum Plural {
+    static func count(_ count: Int, _ singular: String, plural: String? = nil) -> String {
+        "\(count.formatted()) \(count == 1 ? singular : plural ?? singular + "s")"
+    }
 }
