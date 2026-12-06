@@ -201,8 +201,9 @@ public final class Settings {
     public var showParOutput: Bool {
         didSet { defaults.set(showParOutput, forKey: Keys.showParOutput) }
     }
-    /// Last par-window size — the DEFAULT size for new windows (the system restores the
-    /// frames of restored windows itself). 0 = never resized.
+    /// Last par-window size, the whole window (title bar and toolbar included, as the
+    /// scene's `defaultSize` takes it) — the DEFAULT size for new windows (the system restores
+    /// the frames of restored windows itself). 0 = never resized.
     public var lastWindowWidth: Double {
         didSet { defaults.set(lastWindowWidth, forKey: Keys.lastWindowWidth) }
     }

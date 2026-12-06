@@ -60,6 +60,9 @@ public struct SetWindow: View {
             routeID: route?.id
         )
         .environment(model)
+        // Cascades off another window, like a set window; its size is not the one new set
+        // windows open at.
+        .background(WindowFrameKeeper(remember: nil))
         // Closing the window cancels a create in progress, as it does a verify: a create
         // left running has no window, no Cancel and no notice.
         .onDisappear { windowClosed() }
@@ -140,6 +143,11 @@ public struct SetWindow: View {
         .frame(minWidth: 560, minHeight: 360)
     }
 
+    private func rememberWindowSize(_ size: CGSize) {
+        model.settings.lastWindowWidth = size.width
+        model.settings.lastWindowHeight = size.height
+    }
+
     /// What the file list says while it is empty but the window has something open.
     private var listPlaceholder: EmptyListPlaceholder? {
         EmptyListPlaceholder.make(
@@ -162,12 +170,10 @@ public struct SetWindow: View {
             .onChange(of: model.settings.autoDeleteParFiles) { _, enabled in
                 session.trashesParFilesWhenDone = enabled
             }
-            .onGeometryChange(for: CGSize.self, of: \.size) { size in
-                // New windows open at the last-used size (the system restores the frames of
-                // RESTORED windows itself). (ROADMAP Phase 7 "window size persistence")
-                model.settings.lastWindowWidth = size.width
-                model.settings.lastWindowHeight = size.height
-            }
+            // New windows open at the last-used window size, and a new window does not open
+            // exactly on top of another (the system restores the frames of RESTORED windows
+            // itself). (ROADMAP Phase 7 "window size persistence")
+            .background(WindowFrameKeeper(remember: rememberWindowSize))
             .modifier(DocumentTitle(url: session.openedURL))
             .focusedSceneValue(\.activeSession, session)
             .focusedSceneValue(
