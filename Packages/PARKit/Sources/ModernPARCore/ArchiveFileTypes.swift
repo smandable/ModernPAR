@@ -55,21 +55,39 @@ public enum ArchiveFileTypes {
 
     /// Whether the RAR signature appears within the file's first `scanLimit` bytes.
     static func sniffsAsRAR(_ url: URL, scanLimit: Int) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: scanLimit), data.count >= rarMagic.count
+        guard let head = leadingBytes(of: url, count: scanLimit), head.count >= rarMagic.count
         else { return false }
-        if scanLimit == rarMagic.count {
-            return [UInt8](data.prefix(rarMagic.count)) == rarMagic
-        }
-        return data.firstRange(of: Data(rarMagic)) != nil
+        if scanLimit == rarMagic.count { return head == rarMagic }
+        return Data(head).firstRange(of: Data(rarMagic)) != nil
     }
 
     /// Whether the file's first bytes are `magic`.
     static func sniffs(_ url: URL, startsWith magic: [UInt8]) -> Bool {
-        guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
-        defer { try? handle.close() }
-        guard let data = try? handle.read(upToCount: magic.count) else { return false }
-        return [UInt8](data) == magic
+        leadingBytes(of: url, count: magic.count) == magic
+    }
+
+    /// Up to `count` leading bytes of a regular file (a link to one is followed); nil for
+    /// anything else. A folder scan sniffs every `name.001` it meets, and a FIFO, socket or
+    /// device with that name must never be opened: a FIFO's open waits for a writer, and its
+    /// reads wait for data. So: stat first, open non-blocking, and confirm with fstat on the
+    /// open descriptor, since the path could be swapped between the two.
+    static func leadingBytes(of url: URL, count: Int) -> [UInt8]? {
+        var info = stat()
+        guard stat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+        let fd = open(url.path, O_RDONLY | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        defer { close(fd) }
+        guard fstat(fd, &info) == 0, (info.st_mode & S_IFMT) == S_IFREG else { return nil }
+        var bytes = [UInt8](repeating: 0, count: max(0, count))
+        var filled = 0
+        while filled < bytes.count {
+            let got = bytes.withUnsafeMutableBytes { buffer in
+                read(fd, buffer.baseAddress! + filled, buffer.count - filled)
+            }
+            if got < 0 && errno == EINTR { continue }
+            guard got > 0 else { break }
+            filled += got
+        }
+        return Array(bytes.prefix(filled))
     }
 }

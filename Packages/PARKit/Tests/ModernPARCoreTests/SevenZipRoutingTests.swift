@@ -63,6 +63,46 @@ struct SevenZipRoutingTests {
         #expect(ArchiveFileTypes.isArchive(URL(fileURLWithPath: "/x/Movie.7z")))
     }
 
+    /// A folder scan sniffs every name.001. A FIFO with that name must never be opened or
+    /// read: with no writer the open waits forever, and with one the reads take whatever it
+    /// sends. Here each FIFO is held open by the test with the signature already queued, so
+    /// sniffing it would succeed (and not hang) — it has to say "not an archive" unread.
+    @Test func sniffingNeverOpensAFIFO() throws {
+        let folder = try tempFolder()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let sevenZipFIFO = folder.appendingPathComponent("s.001")
+        let rarFIFO = folder.appendingPathComponent("r.001")
+        var holders: [(fd: Int32, queued: Int)] = []
+        defer { for holder in holders { close(holder.fd) } }
+        for (url, magic) in [(sevenZipFIFO, Self.sevenZipMagic), (rarFIFO, Self.rarMagic)] {
+            #expect(mkfifo(url.path, 0o600) == 0)
+            let fd = open(url.path, O_RDWR | O_NONBLOCK)
+            try #require(fd >= 0)
+            holders.append((fd, magic.count))
+            #expect(
+                magic.withUnsafeBytes { Darwin.write(fd, $0.baseAddress, $0.count) } == magic.count)
+        }
+        #expect(!ArchiveFileTypes.is7zArchive(sevenZipFIFO))
+        #expect(!ArchiveFileTypes.isRARArchive(rarFIFO))
+        #expect(!ArchiveFileTypes.isArchive(sevenZipFIFO))
+
+        // Nothing was read: the queued signatures are still there.
+        for holder in holders {
+            var buffer = [UInt8](repeating: 0, count: 16)
+            #expect(read(holder.fd, &buffer, buffer.count) == holder.queued)
+        }
+
+        // A link to a real split is still followed, and a folder is not an archive.
+        let real = folder.appendingPathComponent("real.001")
+        try write(Self.sevenZipMagic, to: real)
+        let link = folder.appendingPathComponent("link.001")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: real)
+        #expect(ArchiveFileTypes.is7zArchive(link))
+        let directory = folder.appendingPathComponent("dir.001")
+        try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: false)
+        #expect(!ArchiveFileTypes.isArchive(directory))
+    }
+
     // MARK: - App model routing (open, drop, ⌘U, post-processing)
 
     private func model() -> AppModel {
