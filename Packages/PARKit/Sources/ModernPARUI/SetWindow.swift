@@ -45,22 +45,28 @@ public struct SetWindow: View {
 
     public var body: some View {
         if route?.mode == .createSet {
-            // A create window can be the app's ONLY window (DefaultPar = create), so it must
-            // host the Finder open-with handler too — claimed documents open proper
-            // verify/extract windows; a create window never ingests a .par2 itself.
-            // (Phase 7 review)
-            CreateSetView(
-                session: session, kind: route?.createsPar1 == true ? .par1 : .par2,
-                routeID: route?.id
-            )
-            .environment(model)
-            .background(
-                // Never claims an open into itself: every opened URL gets its own window.
-                OpenFilesClaimant(
-                    model: model, route: route, canClaim: { false }, openFirst: { _ in }))
+            createBody
         } else {
             verifyExtractBody
         }
+    }
+
+    /// A create window can be the app's ONLY window (DefaultPar = create), so it must host
+    /// the Finder open-with handler too — claimed documents open proper verify/extract
+    /// windows; a create window never ingests a .par2 itself. (Phase 7 review)
+    private var createBody: some View {
+        CreateSetView(
+            session: session, kind: route?.createsPar1 == true ? .par1 : .par2,
+            routeID: route?.id
+        )
+        .environment(model)
+        // Closing the window cancels a create in progress, as it does a verify: a create
+        // left running has no window, no Cancel and no notice.
+        .onDisappear { windowClosed() }
+        .background(
+            // Never claims an open into itself: every opened URL gets its own window.
+            OpenFilesClaimant(
+                model: model, route: route, canClaim: { false }, openFirst: { _ in }))
     }
 
     // The window's view is built in stages, each a property of its own. As one modifier
