@@ -99,11 +99,6 @@ public enum PostProcessor {
     /// exists) — LaunchServices resolves the payload at call time, and the target app then
     /// receives its own access from the system.
     private static func withFolderScope<T>(of anchor: URL, _ body: () -> T) -> T {
-        let folder = anchor.deletingLastPathComponent()
-        guard let bookmark = FolderAccessStore.bookmark(forFolder: folder),
-            let scope = try? ScopedAccess.resolve(bookmark)
-        else { return body() }
-        defer { if scope.didStart { scope.url.stopAccessingSecurityScopedResource() } }
-        return body()
+        FolderAccessStore.withAccess(toFolder: anchor.deletingLastPathComponent(), body)
     }
 }

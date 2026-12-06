@@ -38,11 +38,17 @@ final class CompletionNotifier {
         let document = session.anchorURL ?? session.openedURL
         let target = session.placedURL ?? session.anchorURL
         let folder = target?.deletingLastPathComponent()
-        let file: URL? =
-            switch RevealAction.choose(
+        // Looked up inside the folder's remembered grant: a new set written under a grant
+        // from an earlier launch is out of reach outside it, and Show in Finder would open
+        // the folder instead of selecting the set.
+        let choose = {
+            RevealAction.choose(
                 file: target, folder: folder,
                 exists: { FileManager.default.fileExists(atPath: $0.path) })
-            {
+        }
+        let action = folder.map { FolderAccessStore.withAccess(toFolder: $0, choose) } ?? choose()
+        let file: URL? =
+            switch action {
             case .selectFile(let url): url
             case .openFolder, .nothing: nil
             }

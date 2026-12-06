@@ -83,6 +83,33 @@ struct FolderGrantFlowTests {
         #expect(!session.needsFolderGrant, "a grant on a parent folder covers its children")
     }
 
+    /// A lookup made for a notification after the run (does the new set still exist?) runs
+    /// inside the folder's remembered grant, and with no grant it still runs.
+    @Test func aLookupRunsInsideTheRememberedGrant() throws {
+        FolderAccessStore.removeAll()
+        defer { FolderAccessStore.removeAll() }
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("grant-lookup-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let created = folder.appendingPathComponent("new.par2")
+        try Data("PAR2".utf8).write(to: created)
+
+        #expect(
+            FolderAccessStore.withAccess(toFolder: folder) {
+                FileManager.default.fileExists(atPath: created.path)
+            })
+        FolderAccessStore.remember(folder)
+        #expect(
+            FolderAccessStore.withAccess(toFolder: folder) {
+                FileManager.default.fileExists(atPath: created.path)
+            })
+        #expect(
+            !FolderAccessStore.withAccess(toFolder: folder) {
+                FileManager.default.fileExists(atPath: folder.appendingPathComponent("x").path)
+            })
+    }
+
     @Test func requestExtractWithoutAGrantWaitsInsteadOfRunning() throws {
         FolderAccessStore.removeAll()
         let (folder, archive) = try scratchArchive()

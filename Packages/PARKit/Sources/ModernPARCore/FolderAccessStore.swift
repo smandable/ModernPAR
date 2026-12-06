@@ -27,6 +27,17 @@ public enum FolderAccessStore {
         }
     }
 
+    /// Runs `body` inside the remembered grant covering `folderURL`, when there is one. A
+    /// grant remembered in an earlier launch reaches the folder only while its scope is
+    /// open, so even a check that a file exists must run inside it.
+    public static func withAccess<T>(toFolder folderURL: URL, _ body: () -> T) -> T {
+        guard let bookmark = bookmark(forFolder: folderURL),
+            let scope = try? ScopedAccess.resolve(bookmark)
+        else { return body() }
+        defer { if scope.didStart { scope.url.stopAccessingSecurityScopedResource() } }
+        return body()
+    }
+
     /// Test/maintenance hook.
     public static func removeAll() {
         UserDefaults.standard.removeObject(forKey: defaultsKey)
