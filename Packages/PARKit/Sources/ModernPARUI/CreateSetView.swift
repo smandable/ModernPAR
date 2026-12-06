@@ -71,7 +71,7 @@ struct CreateSetView: View {
                 isBusy: session.isBusy, onCancel: { session.cancel() })
         }
         .frame(minWidth: 560, minHeight: 460)
-        .navigationTitle(isPar1 ? "New PAR 1 Set" : "New PAR 2 Set")
+        .navigationTitle(isPar1 ? MenuTitles.newPar1Set : MenuTitles.newPar2Set)
         .onAppear {
             guard !seededFromSettings else { return }
             seededFromSettings = true
@@ -135,7 +135,7 @@ struct CreateSetView: View {
                     .help("Reveal the created recovery set in Finder")
                 }
 
-                // Operation ▸ Create Set (⌘↩) does the same; ⇧⌘S stays File ▸ New PAR 2 Set.
+                // Operation ▸ Create Set (⌘↩) does the same; ⇧⌘S stays File ▸ New PAR2 Set.
                 Button {
                     createAction.perform()
                 } label: {

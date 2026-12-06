@@ -107,7 +107,7 @@ public final class OperationSession {
     /// `AutoDeletePnn` (doc-01 §5.1), mirrored from Settings by the window. When on, the set's
     /// par files go to the Trash once they have done their job: after a successful RESTORE,
     /// or after an extraction run from the set's window (the automatic post-process chain,
-    /// Apply Rule, or the Extract button that follows it) succeeds. A clean verify alone
+    /// Run Post-Processing, or the Extract button that follows it) succeeds. A clean verify alone
     /// never sweeps — a set kept for safekeeping must stay intact. See `parFilesAreDone`.
     public var trashesParFilesWhenDone = false
     /// Set once this document's par files were swept (or the sweep was attempted), so a
@@ -118,7 +118,7 @@ public final class OperationSession {
     /// or without renames). Cleared when a verify starts, so a cancelled, failed or
     /// still-damaged verify — or none at all — never counts. An extraction may only sweep
     /// the set's par files when this holds: a set that still needs its recovery data (say
-    /// `a.zip` OK but `b.mkv` damaged, then Apply Rule on `a.zip`) must keep it.
+    /// `a.zip` OK but `b.mkv` damaged, then Run Post-Processing on `a.zip`) must keep it.
     public private(set) var lastVerifyEndedGreen = false
     /// Whether the last extraction run delivered its whole payload
     /// (`OperationSummary.payloadFullyDelivered`). A run can end `.extractedSuccessfully`

@@ -23,7 +23,7 @@ public struct SessionRoute: Codable, Hashable, Sendable, Identifiable {
     /// "remembers OK files" behavior; ROADMAP Phase 8). Optional so routes persisted before
     /// this field decode cleanly; the engine re-checks existence/size before trusting it.
     public var assumeVerifiedNames: [String]?
-    /// A `.createSet` window authoring PAR1 instead of PAR2 (the File ▸ New PAR 1 Set route).
+    /// A `.createSet` window authoring PAR1 instead of PAR2 (the File ▸ New PAR1 Set route).
     /// Optional for pre-Phase 8 route decoding.
     public var createsPar1: Bool?
     /// The path the user opened when it was a symlink to a checksum file (`.sfv`, `.md5`):

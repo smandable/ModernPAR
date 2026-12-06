@@ -20,7 +20,7 @@ public struct SetWindow: View {
     /// This window's claim on the set it opens and its place in the one-by-one multi-open
     /// queue (doc-01 §5.6): see `WindowOpenPlace`.
     @State private var placeSlot = WindowOpenPlace.Slot()
-    /// Table selection — powers Edit ▸ Copy (file names) and Select All Non-OK.
+    /// Table selection — powers Edit ▸ Copy (file names) and Select Files with Problems.
     @State private var selection: Set<UUID> = []
     /// The "verify/repair finished" notification, one per pipeline.
     @State private var completionNotifier = CompletionNotifier()

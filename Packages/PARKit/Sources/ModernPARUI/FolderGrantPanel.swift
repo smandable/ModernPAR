@@ -53,7 +53,7 @@ public enum OpenArchivePanel {
     }
 }
 
-/// Lets menu commands reach the key window's session (Cmd-., Repair Again…). (ROADMAP Phase 3)
+/// Lets menu commands reach the key window's session (Cmd-., Verify and Repair…). (ROADMAP Phase 3)
 extension FocusedValues {
     @Entry public var activeSession: OperationSession?
 }
