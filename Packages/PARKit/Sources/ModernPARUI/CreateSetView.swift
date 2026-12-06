@@ -311,7 +311,7 @@ struct CreateSetView: View {
 
     private var summaryRows: [SummaryRow] {
         let bytes = { (value: UInt64) in value.formatted(.byteCount(style: .file)) }
-        let set = "\(Plural.count(create.includedItemCount, "file")), \(bytes(create.totalBytes))"
+        let set = "\(CountText.make(create.includedItemCount, "file")), \(bytes(create.totalBytes))"
         let folderRow = create.root.map {
             SummaryRow(
                 label: "Folder", value: ($0.path as NSString).abbreviatingWithTildeInPath,
@@ -327,7 +327,7 @@ struct CreateSetView: View {
                 SummaryRow(label: "Set", value: set),
                 SummaryRow(
                     label: "Recovery files",
-                    value: "\(Plural.count(volumes, "recovery file")), each \(volumeSize)"),
+                    value: "\(CountText.make(volumes, "recovery file")), each \(volumeSize)"),
             ]
         }
         var rows =
@@ -640,8 +640,8 @@ extension FocusedValues {
 }
 
 /// "1 file", "3 files": a count with its noun in the right number.
-enum Plural {
-    static func count(_ count: Int, _ singular: String, plural: String? = nil) -> String {
+enum CountText {
+    static func make(_ count: Int, _ singular: String, plural: String? = nil) -> String {
         "\(count.formatted()) \(count == 1 ? singular : plural ?? singular + "s")"
     }
 }
