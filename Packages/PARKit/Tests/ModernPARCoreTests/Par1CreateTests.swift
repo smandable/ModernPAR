@@ -299,3 +299,83 @@ struct Par1CreateTests {
         #expect(model.par1VolumeCount == 5)
     }
 }
+
+/// "Files per Pnn volume" and the fixed Pnn count can hold any number a field accepts or a
+/// preferences file holds, and none of them may trap a build window.
+@MainActor
+final class Par1VolumeKnobTests {
+    private var suiteNames: [String] = []
+
+    private func makeDefaults() -> UserDefaults {
+        let name = "modernpar-par1-knob-tests-\(UUID().uuidString)"
+        suiteNames.append(name)
+        let defaults = UserDefaults(suiteName: name)!
+        defaults.removePersistentDomain(forName: name)
+        return defaults
+    }
+
+    deinit {
+        for name in suiteNames {
+            UserDefaults(suiteName: name)?.removePersistentDomain(forName: name)
+        }
+    }
+
+    private func twoFiles() throws -> (folder: URL, files: [URL]) {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("par1-knobs-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        let a = folder.appendingPathComponent("a.bin")
+        let b = folder.appendingPathComponent("b.bin")
+        try Data([1]).write(to: a)
+        try Data([2]).write(to: b)
+        return (folder, [a, b])
+    }
+
+    /// A PAR1 build window survives any number typed into "Files per Pnn volume": the
+    /// number is a validation error, never a trap.
+    @Test(arguments: [Int.max, Int.min, 0, -1, 100])
+    func filesPerVolumeAtTheIntegerLimitIsAValidationError(value: Int) throws {
+        let (folder, files) = try twoFiles()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = CreateModel(kind: .par1)
+        model.add(files)
+        model.par1FilesPerVolume = value
+        #expect((0...99).contains(model.par1VolumeCount))
+        #expect(model.validationErrors.contains { $0.contains("between 1 and 99") })
+        #expect(!model.canCreate)
+    }
+
+    /// The fixed count at the integer limits is a validation error too.
+    @Test(arguments: [Int.max, Int.min])
+    func fixedVolumeCountAtTheIntegerLimitIsAValidationError(value: Int) throws {
+        let (folder, files) = try twoFiles()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let model = CreateModel(kind: .par1)
+        model.add(files)
+        model.par1VolumeMode = .fixed
+        model.par1FixedVolumeCount = value
+        #expect(model.validationErrors.contains { $0.contains("between 0 and 99") })
+        #expect(!model.canCreate)
+    }
+
+    /// Settings keeps both knobs in range when they are set and when a stored value is read
+    /// back, so a bad preferences file never reaches a build window.
+    @Test func settingsClampTheKnobsOnSetAndOnLoad() {
+        let defaults = makeDefaults()
+        defaults.set(Int.max, forKey: Settings.Keys.par1FilesPerVolume)
+        defaults.set(-7, forKey: Settings.Keys.par1FixedVolumeCount)
+        let loaded = Settings(defaults: defaults)
+        #expect(loaded.par1FilesPerVolume == 99)
+        #expect(loaded.par1FixedVolumeCount == 0)
+
+        loaded.par1FilesPerVolume = 0
+        loaded.par1FixedVolumeCount = 500
+        #expect(loaded.par1FilesPerVolume == 1)
+        #expect(loaded.par1FixedVolumeCount == 99)
+        #expect(defaults.integer(forKey: Settings.Keys.par1FilesPerVolume) == 1)
+        #expect(defaults.integer(forKey: Settings.Keys.par1FixedVolumeCount) == 99)
+
+        loaded.par1FilesPerVolume = 25
+        #expect(Settings(defaults: defaults).par1FilesPerVolume == 25)
+    }
+}

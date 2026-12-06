@@ -64,10 +64,25 @@ public final class CreateModel {
     public let kind: ParKind
     /// How the PAR1 volume count is derived (doc-01 §5.2; seeded from the Par1 Settings tab).
     public var par1VolumeMode: Settings.Par1VolumeMode = .byFileCount
-    /// "Number of files per Pnn" when deriving by file count. 1…99.
+    /// "Number of files per Pnn" when deriving by file count, as typed: a value outside 1…99
+    /// is a validation error, and the volume count is worked out from the nearest valid one.
     public var par1FilesPerVolume = 10
-    /// The fixed Pnn count, independent of the number of files. 0…99.
+    /// The fixed Pnn count, independent of the number of files. 0…99, or a validation error.
     public var par1FixedVolumeCount = 9
+
+    /// The values "Files per Pnn volume" may take (`WrongNumFilesPerPARErr`).
+    public nonisolated static let par1FilesPerVolumeRange = 1...99
+    /// The values a fixed Pnn count may take (`WrongNumPARErr`).
+    public nonisolated static let par1FixedVolumeCountRange = 0...99
+
+    public nonisolated static func clampedFilesPerVolume(_ value: Int) -> Int {
+        min(max(value, par1FilesPerVolumeRange.lowerBound), par1FilesPerVolumeRange.upperBound)
+    }
+
+    public nonisolated static func clampedFixedVolumeCount(_ value: Int) -> Int {
+        min(
+            max(value, par1FixedVolumeCountRange.lowerBound), par1FixedVolumeCountRange.upperBound)
+    }
 
     public init(kind: ParKind = .par2) {
         self.kind = kind
@@ -79,8 +94,12 @@ public final class CreateModel {
         case .fixed:
             return par1FixedVolumeCount
         case .byFileCount:
-            guard !items.isEmpty, par1FilesPerVolume > 0 else { return 0 }
-            return (items.count + par1FilesPerVolume - 1) / par1FilesPerVolume
+            guard !items.isEmpty else { return 0 }
+            // Whatever was typed (`Int.max`, 0, a negative), the count comes from a value in
+            // 1…99, rounded up without adding the divisor first, so it can neither trap nor
+            // overflow; `validationErrors` reports the typed value.
+            let perVolume = Self.clampedFilesPerVolume(par1FilesPerVolume)
+            return (items.count - 1) / perVolume + 1
         }
     }
 
@@ -532,11 +551,11 @@ public final class CreateModel {
         }
         switch par1VolumeMode {
         case .fixed:
-            if !(0...99).contains(par1FixedVolumeCount) {
+            if !Self.par1FixedVolumeCountRange.contains(par1FixedVolumeCount) {
                 errors.append("The number of Pnn files must be a number between 0 and 99")
             }
         case .byFileCount:
-            if !(1...99).contains(par1FilesPerVolume) {
+            if !Self.par1FilesPerVolumeRange.contains(par1FilesPerVolume) {
                 errors.append("The number of files must be a number between 1 and 99")
             }
         }
