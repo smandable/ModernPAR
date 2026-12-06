@@ -61,7 +61,20 @@ public struct SetWindow: View {
         }
     }
 
+    // The window's view is built in stages, each a property of its own. As one modifier
+    // chain it took the compiler seconds to type-check, and the CI toolchain gave up on it.
     private var verifyExtractBody: some View {
+        sessionEventHandlers
+            .onDisappear { windowClosed() }
+            .toolbar { windowToolbar }
+            .background(
+                OpenFilesClaimant(
+                    model: model, route: route, canClaim: { canClaimOpen },
+                    openFirst: { claimFirstOpen($0) }))
+    }
+
+    /// The header, file list, optional panes and status bar.
+    private var windowContent: some View {
         VStack(spacing: 0) {
             if let set = session.parSet {
                 SetHeader(set: set)
@@ -115,214 +128,233 @@ public struct SetWindow: View {
             )
         }
         .frame(minWidth: 560, minHeight: 360)
-        .onAppear {
-            // Read the persisted pane preference ONCE per window — toggling it in another
-            // window must not collapse this one's pane mid-use.
-            if showOutput == nil { showOutput = model.settings.showParOutput }
-            // AutoDeletePnn runs inside the session at the end of a run (after a restore, or
-            // after an extraction from this set's window), so it follows the live setting.
-            session.trashesParFilesWhenDone = model.settings.autoDeleteParFiles
-        }
-        .onChange(of: model.settings.autoDeleteParFiles) { _, enabled in
-            session.trashesParFilesWhenDone = enabled
-        }
-        .onGeometryChange(for: CGSize.self, of: \.size) { size in
-            // New windows open at the last-used size (the system restores the frames of
-            // RESTORED windows itself). (ROADMAP Phase 7 "window size persistence")
-            model.settings.lastWindowWidth = size.width
-            model.settings.lastWindowHeight = size.height
-        }
-        .navigationTitle(title)
-        .focusedSceneValue(\.activeSession, session)
-        .focusedSceneValue(
-            \.grantFolderAccessAction,
-            session.docStatus == .folderAccessNeeded && !session.isBusy
-                ? GrantFolderAccessAction(grant: grantFolderAccess) : nil
-        )
-        .focusedSceneValue(
-            \.fileTableActions,
-            FileTableActions(selectAllNonOK: {
-                selection = Set(session.rows.filter(\.status.isNonOK).map(\.id))
-            })
-        )
-        .dropDestination(for: URL.self) { urls, _ in
-            // No silent interruption: a stray drag must not abort a running repair.
-            guard !session.isBusy, let url = urls.first else { return false }
-            openUserInitiated(url)
-            return true
-        }
-        .task(id: route?.id) {
-            autoRunFromRoute()
-        }
-        .onChange(of: session.openedSetPath) { _, path in
-            // Every open replaces it; an archive chained in later is no open, so the set stays.
-            if let path, let folder = session.openedURL {
-                restoredSetInFolder = folder.standardizedFileURL.path + "\0" + path
-            } else {
-                restoredSetInFolder = ""
+    }
+
+    /// Window-level state: pane and settings sync, title, focused values, drops, the route.
+    private var windowBasics: some View {
+        windowContent
+            .onAppear {
+                // Read the persisted pane preference ONCE per window — toggling it in another
+                // window must not collapse this one's pane mid-use.
+                if showOutput == nil { showOutput = model.settings.showParOutput }
+                // AutoDeletePnn runs inside the session at the end of a run (after a restore, or
+                // after an extraction from this set's window), so it follows the live setting.
+                session.trashesParFilesWhenDone = model.settings.autoDeleteParFiles
             }
-        }
-        .onChange(of: session.otherSetsFound) { _, _ in
-            // A folder-open found more sets than the one this window took: each opens in a
-            // window of its own, queued behind this one. Many windows need a yes first.
-            guard let folder = session.openedURL, !session.otherSets.isEmpty else { return }
-            let found = PendingSets(folder: folder, anchors: session.otherSets)
-            if found.anchors.count + 1 > FolderSetScanner.windowsWithoutAsking {
-                pendingOtherSets = found
-            } else {
-                openOtherSets(found)
+            .onChange(of: model.settings.autoDeleteParFiles) { _, enabled in
+                session.trashesParFilesWhenDone = enabled
             }
-        }
-        .alert(
-            "Open \((pendingOtherSets?.anchors.count ?? 0) + 1) PAR Sets?",
-            isPresented: Binding(
-                get: { pendingOtherSets != nil }, set: { if !$0 { pendingOtherSets = nil } }),
-            presenting: pendingOtherSets
-        ) { found in
-            Button("Open \(found.anchors.count) More Windows") { openOtherSets(found) }
-            Button("Don’t Open", role: .cancel) {}
-        } message: { found in
-            Text(
-                "“\(found.folder.lastPathComponent)” holds \(found.anchors.count + 1) PAR sets. This window shows the first; each of the others would open in its own window."
+            .onGeometryChange(for: CGSize.self, of: \.size) { size in
+                // New windows open at the last-used size (the system restores the frames of
+                // RESTORED windows itself). (ROADMAP Phase 7 "window size persistence")
+                model.settings.lastWindowWidth = size.width
+                model.settings.lastWindowHeight = size.height
+            }
+            .navigationTitle(title)
+            .focusedSceneValue(\.activeSession, session)
+            .focusedSceneValue(
+                \.grantFolderAccessAction,
+                session.docStatus == .folderAccessNeeded && !session.isBusy
+                    ? GrantFolderAccessAction(grant: grantFolderAccess) : nil
             )
-        }
-        .onChange(of: session.awaitingFolderGrant) { _, awaiting in
-            guard awaiting else { return }
-            presentFolderGrant()
-        }
-        .onChange(of: session.docStatus) { _, status in
-            // Unattended operation reports terminal failures as notifications — the run
-            // already avoided dialogs (declined passwords, keep-both conflicts). (doc-01 §5.1)
-            if model.settings.unattendedOperation, status.isFailureEndState {
-                ExtractionNotifier.shared.notifyFailure(
-                    documentName: session.openedURL?.lastPathComponent ?? "this set",
-                    status: status.label)
+            .focusedSceneValue(
+                \.fileTableActions,
+                FileTableActions(selectAllNonOK: {
+                    selection = Set(session.rows.filter(\.status.isNonOK).map(\.id))
+                })
+            )
+            .dropDestination(for: URL.self) { urls, _ in
+                // No silent interruption: a stray drag must not abort a running repair.
+                guard !session.isBusy, let url = urls.first else { return false }
+                openUserInitiated(url)
+                return true
             }
-            if status == .extractionFailed {
-                closeWhenExtracted = false
+            .task(id: route?.id) {
+                autoRunFromRoute()
             }
-            // Notify only on the green end state — a partial/failed extraction may still
-            // place output, and a success notification for it would be a lie.
-            guard status == .extractedSuccessfully, let placed = session.placedURL else {
-                return
-            }
-            ExtractionNotifier.shared.notifyExtractionFinished(of: placed)
-            // AutoCloseDocument: the automatic post-process chain just finished green —
-            // the document's work is done. (doc-01 §5.1)
-            if closeWhenExtracted {
-                closeWhenExtracted = false
-                dismiss()
-            }
-        }
-        .onChange(of: session.lastError) { _, error in
-            // An engine-reported cancel (destination-conflict Cancel, declined prompts)
-            // disarms auto-close like the status-bar Cancel does. NOT keyed on docStatus ==
-            // .waitingToStart — the chained run itself passes through that state right after
-            // the flag is armed. (Phase 7 review)
-            if error == .cancelled { closeWhenExtracted = false }
-            // Wrong password → re-prompt and re-run (the prompt-once cache lives per run).
-            // A declined prompt (.passwordNeeded) deliberately does NOT loop.
-            guard error == .badPassword, !session.isBusy else { return }
-            startExtraction(retryAfterFailure: true)
-        }
-        .onChange(of: session.postProcessReady) { _, generation in
-            // A verify/repair just ended green: chain into the first matching rule — the
-            // hands-off MacPAR/SABnzbd pipeline. AutoDeletePnn has already run inside the
-            // session if this was a restore. (ROADMAP Phase 5; Phase 7 prefs)
-            guard generation > 0 else { return }
-            guard model.settings.autoPostProcess else {
-                completionNotifier.postProcessResolved(
-                    session, chainedIntoExtraction: false, settings: model.settings)
-                return
-            }
-            let outcome = PostProcessor.apply(session: session, model: model, manual: false)
-            // A chained extraction's own notification stands for the whole pipeline.
-            completionNotifier.postProcessResolved(
-                session, chainedIntoExtraction: outcome == .chained, settings: model.settings)
-            if model.settings.autoCloseAfterPostProcess {
-                switch outcome {
-                case .opened: dismiss()
-                case .chained: closeWhenExtracted = true
-                case .none: break
-                }
-            }
-        }
-        .onChange(of: session.runEnded) { _, _ in
-            completionNotifier.runEnded(session, settings: model.settings)
-            // Settle the multi-open ticket one runloop tick later: a post-process chain or a
-            // wrong-password retry fired by this same event has set the session busy again by
-            // then, and the queue keeps waiting. Settling twice is harmless (no-op).
-            guard let ticket = queueTicket else { return }
-            Task { @MainActor in
-                if !session.isBusy, !session.awaitingFolderGrant {
-                    model.openQueue.settle(ticket)
-                }
-            }
-        }
-        .onDisappear { windowClosed() }
-        .toolbar {
-            ToolbarItemGroup(placement: .primaryAction) {
-                Button {
-                    if let url = OpenSetPanel.present() { openUserInitiated(url) }
-                } label: {
-                    Label("Open", systemImage: "folder")
-                }
-                .help("Open a .par2 / .par file, an .sfv / .md5 file, or a folder containing a set")
-                .disabled(session.isBusy)
+    }
 
-                Button {
-                    let next = !isOutputShown
-                    showOutput = next
-                    model.settings.showParOutput = next
-                } label: {
-                    Label("par Output", systemImage: "text.alignleft")
-                }
-                .help(isOutputShown ? "Hide par Output" : "Show par Output")
-
-                if isArchiveSession {
-                    Button {
-                        startExtraction()
-                    } label: {
-                        Label("Extract", systemImage: "archivebox")
-                    }
-                    .disabled(session.isBusy || session.anchorURL == nil)
-                    .help("Extract the open archive")
-                } else if session.docStatus == .repairNeeded, session.emptyFileDefect == nil {
-                    Button {
-                        session.requestVerify(using: model.par2Engine, autoRepair: true)
-                    } label: {
-                        Label("Repair", systemImage: "bandage")
-                    }
-                    .disabled(session.isBusy)
-                    .help("Repair the damaged files using the available recovery data")
+    /// What follows an open: the set a folder window took, further sets, the folder grant.
+    private var folderOpenHandlers: some View {
+        windowBasics
+            .onChange(of: session.openedSetPath) { _, path in
+                // Every open replaces it; an archive chained in later is no open, so the set stays.
+                if let path, let folder = session.openedURL {
+                    restoredSetInFolder = folder.standardizedFileURL.path + "\0" + path
                 } else {
-                    // A set with the empty-file checksum defect gets a verify-only button:
-                    // its damage report is an artifact of its own checksums, so repairing
-                    // would overwrite intact files. (`Par2EmptyFileDefect`)
-                    // A checksum file (SFV, MD5) verifies only: there is nothing to repair with.
-                    let isChecksumFile = session.checksumFormat != nil
-                    let repairs =
-                        model.settings.autoRepair && session.emptyFileDefect == nil
-                        && !isChecksumFile
-                    Button {
-                        session.requestVerify(using: model.par2Engine, autoRepair: repairs)
-                    } label: {
-                        Label("Verify", systemImage: "checkmark.shield")
-                    }
-                    .disabled(session.isBusy || session.anchorURL == nil)
-                    .help(
-                        isChecksumFile
-                            ? "Check the files against the checksum file"
-                            : repairs
-                                ? "Verify the open set (repairs automatically if damage is found)"
-                                : "Verify the open set")
+                    restoredSetInFolder = ""
                 }
             }
+            .onChange(of: session.otherSetsFound) { _, _ in
+                // A folder-open found more sets than the one this window took: each opens in a
+                // window of its own, queued behind this one. Many windows need a yes first.
+                guard let folder = session.openedURL, !session.otherSets.isEmpty else { return }
+                let found = PendingSets(folder: folder, anchors: session.otherSets)
+                if found.anchors.count + 1 > FolderSetScanner.windowsWithoutAsking {
+                    pendingOtherSets = found
+                } else {
+                    openOtherSets(found)
+                }
+            }
+            .alert(
+                otherSetsQuestion, isPresented: isAskingAboutOtherSets, presenting: pendingOtherSets
+            ) { found in
+                Button("Open \(found.anchors.count) More Windows") { openOtherSets(found) }
+                Button("Don’t Open", role: .cancel) {}
+            } message: { found in
+                Text(
+                    "“\(found.folder.lastPathComponent)” holds \(found.anchors.count + 1) PAR sets. This window shows the first; each of the others would open in its own window."
+                )
+            }
+            .onChange(of: session.awaitingFolderGrant) { _, awaiting in
+                guard awaiting else { return }
+                presentFolderGrant()
+            }
+    }
+
+    /// Reactions to the session's run: notices, password retry, post-processing, the queue.
+    private var sessionEventHandlers: some View {
+        folderOpenHandlers
+            .onChange(of: session.docStatus) { _, status in
+                // Unattended operation reports terminal failures as notifications — the run
+                // already avoided dialogs (declined passwords, keep-both conflicts). (doc-01 §5.1)
+                if model.settings.unattendedOperation, status.isFailureEndState {
+                    ExtractionNotifier.shared.notifyFailure(
+                        documentName: session.openedURL?.lastPathComponent ?? "this set",
+                        status: status.label)
+                }
+                if status == .extractionFailed {
+                    closeWhenExtracted = false
+                }
+                // Notify only on the green end state — a partial/failed extraction may still
+                // place output, and a success notification for it would be a lie.
+                guard status == .extractedSuccessfully, let placed = session.placedURL else {
+                    return
+                }
+                ExtractionNotifier.shared.notifyExtractionFinished(of: placed)
+                // AutoCloseDocument: the automatic post-process chain just finished green —
+                // the document's work is done. (doc-01 §5.1)
+                if closeWhenExtracted {
+                    closeWhenExtracted = false
+                    dismiss()
+                }
+            }
+            .onChange(of: session.lastError) { _, error in
+                // An engine-reported cancel (destination-conflict Cancel, declined prompts)
+                // disarms auto-close like the status-bar Cancel does. NOT keyed on docStatus ==
+                // .waitingToStart — the chained run itself passes through that state right after
+                // the flag is armed. (Phase 7 review)
+                if error == .cancelled { closeWhenExtracted = false }
+                // Wrong password → re-prompt and re-run (the prompt-once cache lives per run).
+                // A declined prompt (.passwordNeeded) deliberately does NOT loop.
+                guard error == .badPassword, !session.isBusy else { return }
+                startExtraction(retryAfterFailure: true)
+            }
+            .onChange(of: session.postProcessReady) { _, generation in
+                // A verify/repair just ended green: chain into the first matching rule — the
+                // hands-off MacPAR/SABnzbd pipeline. AutoDeletePnn has already run inside the
+                // session if this was a restore. (ROADMAP Phase 5; Phase 7 prefs)
+                guard generation > 0 else { return }
+                guard model.settings.autoPostProcess else {
+                    completionNotifier.postProcessResolved(
+                        session, chainedIntoExtraction: false, settings: model.settings)
+                    return
+                }
+                let outcome = PostProcessor.apply(session: session, model: model, manual: false)
+                // A chained extraction's own notification stands for the whole pipeline.
+                completionNotifier.postProcessResolved(
+                    session, chainedIntoExtraction: outcome == .chained, settings: model.settings)
+                if model.settings.autoCloseAfterPostProcess {
+                    switch outcome {
+                    case .opened: dismiss()
+                    case .chained: closeWhenExtracted = true
+                    case .none: break
+                    }
+                }
+            }
+            .onChange(of: session.runEnded) { _, _ in
+                completionNotifier.runEnded(session, settings: model.settings)
+                // Settle the multi-open ticket one runloop tick later: a post-process chain or a
+                // wrong-password retry fired by this same event has set the session busy again by
+                // then, and the queue keeps waiting. Settling twice is harmless (no-op).
+                guard let ticket = queueTicket else { return }
+                Task { @MainActor in
+                    if !session.isBusy, !session.awaitingFolderGrant {
+                        model.openQueue.settle(ticket)
+                    }
+                }
+            }
+    }
+
+    private var otherSetsQuestion: String {
+        let count = (pendingOtherSets?.anchors.count ?? 0) + 1
+        return "Open \(count) PAR Sets?"
+    }
+
+    private var isAskingAboutOtherSets: Binding<Bool> {
+        Binding(
+            get: { pendingOtherSets != nil },
+            set: { asking in if !asking { pendingOtherSets = nil } })
+    }
+
+    @ToolbarContentBuilder private var windowToolbar: some ToolbarContent {
+        ToolbarItemGroup(placement: .primaryAction) {
+            Button {
+                if let url = OpenSetPanel.present() { openUserInitiated(url) }
+            } label: {
+                Label("Open", systemImage: "folder")
+            }
+            .help("Open a .par2 / .par file, an .sfv / .md5 file, or a folder containing a set")
+            .disabled(session.isBusy)
+
+            Button {
+                let next = !isOutputShown
+                showOutput = next
+                model.settings.showParOutput = next
+            } label: {
+                Label("par Output", systemImage: "text.alignleft")
+            }
+            .help(isOutputShown ? "Hide par Output" : "Show par Output")
+
+            if isArchiveSession {
+                Button {
+                    startExtraction()
+                } label: {
+                    Label("Extract", systemImage: "archivebox")
+                }
+                .disabled(session.isBusy || session.anchorURL == nil)
+                .help("Extract the open archive")
+            } else if session.docStatus == .repairNeeded, session.emptyFileDefect == nil {
+                Button {
+                    session.requestVerify(using: model.par2Engine, autoRepair: true)
+                } label: {
+                    Label("Repair", systemImage: "bandage")
+                }
+                .disabled(session.isBusy)
+                .help("Repair the damaged files using the available recovery data")
+            } else {
+                // A set with the empty-file checksum defect gets a verify-only button:
+                // its damage report is an artifact of its own checksums, so repairing
+                // would overwrite intact files. (`Par2EmptyFileDefect`)
+                // A checksum file (SFV, MD5) verifies only: there is nothing to repair with.
+                let isChecksumFile = session.checksumFormat != nil
+                let repairs =
+                    model.settings.autoRepair && session.emptyFileDefect == nil
+                    && !isChecksumFile
+                Button {
+                    session.requestVerify(using: model.par2Engine, autoRepair: repairs)
+                } label: {
+                    Label("Verify", systemImage: "checkmark.shield")
+                }
+                .disabled(session.isBusy || session.anchorURL == nil)
+                .help(
+                    isChecksumFile
+                        ? "Check the files against the checksum file"
+                        : repairs
+                            ? "Verify the open set (repairs automatically if damage is found)"
+                            : "Verify the open set")
+            }
         }
-        .background(
-            OpenFilesClaimant(
-                model: model, route: route, canClaim: { canClaimOpen },
-                openFirst: { claimFirstOpen($0) }))
     }
 
     /// Closing the document cancels its operation (the original's behavior) and frees the quit
