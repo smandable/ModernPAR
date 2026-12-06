@@ -199,9 +199,10 @@ struct EngineTargetVetTests {
 
     @Test func theSetTheEngineChoosesIsTheOneVetted() async throws {
         // The anchor starts with one packet of set B, then holds all of set A, then the rest of
-        // B. The native parser takes A (the first Main whose set ID is in the anchor); the engine
-        // takes B (the first packet's set ID), whose one member `link/x.bin` leads through a
-        // symbolic link out of the folder.
+        // B. The engine takes B (the first packet's set ID), whose one member `link/x.bin` leads
+        // through a symbolic link out of the folder; the native parser now takes B the same way
+        // (it used to take A, the first Main whose set ID was anywhere in the anchor, and only
+        // the engine's own target vet caught the difference).
         let root = try scratch("other-set")
         defer { try? FileManager.default.removeItem(at: root) }
         let folder = root.appendingPathComponent("set")
@@ -234,7 +235,7 @@ struct EngineTargetVetTests {
             at: folder.appendingPathComponent("link"), withDestinationURL: outside)
 
         let set = try Par2Parser.loadSet(anchor: par)
-        #expect(EngineRunSupport.targetNames(for: set).sorted() == ["a.bin", "b.bin"])
+        #expect(EngineRunSupport.targetNames(for: set) == ["link/x.bin"])
 
         let events = try await run(anchor: par)
         let reason = try #require(refusal(events))
