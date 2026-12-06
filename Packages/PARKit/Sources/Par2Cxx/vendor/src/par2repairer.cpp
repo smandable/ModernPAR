@@ -2484,6 +2484,13 @@ bool Par2Repairer::RenameTargetFiles(void)
   u32 filenumber = 0;
   std::vector<Par2RepairerSourceFile*>::iterator sf = sourcefiles.begin();
 
+  // MODERNPAR PATCH (see VENDORED.txt): a damaged file is never moved aside to a name of the
+  // set, which the second loop below or the repair could fill later.
+  std::set<std::string> reserved;
+  for (Par2RepairerSourceFile *file : sourcefiles)
+    if (file != 0)
+      reserved.insert(DiskFile::FoldName(file->TargetFileName()));
+
   // Rename any damaged target files
   while (sf != sourcefiles.end() && filenumber < mainpacket->TotalFileCount())
   {
@@ -2508,7 +2515,10 @@ bool Par2Repairer::RenameTargetFiles(void)
       // Rename it
       diskFileMap.Remove(targetfile);
 
-      if (!targetfile->Rename())
+      targetfile->ReserveNames(&reserved); // MODERNPAR PATCH (see VENDORED.txt)
+      bool renamed = targetfile->Rename();
+      targetfile->ReserveNames(0);
+      if (!renamed)
         return false;
 
       backuplist.push_back(targetfile);

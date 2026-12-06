@@ -370,6 +370,94 @@ struct EngineContainmentPatchTests {
         #expect(try Data(contentsOf: staged.folder.appendingPathComponent("y.bin.2")) == damaged)
     }
 
+    /// A set over a.bin and a.bin.1 with a.bin damaged and a.bin.1's data under copy.bin: the
+    /// name a.bin would be moved aside to on disk is free, but the repair fills it later.
+    private func stageAsideOntoAMember() throws -> (
+        root: URL, folder: URL, par: URL, copy: URL, damaged: Data, original: Data, member: Data
+    ) {
+        let staged = try stage("aside-onto-member", members: ["a.bin.1"])
+        let a = staged.folder.appendingPathComponent("a.bin")
+        let original = try Data(contentsOf: a)
+        let member = try Data(contentsOf: staged.folder.appendingPathComponent("a.bin.1"))
+        let copy = staged.folder.appendingPathComponent("copy.bin")
+        try FileManager.default.moveItem(
+            at: staged.folder.appendingPathComponent("a.bin.1"), to: copy)
+        let damaged = try damage(a)
+        return (staged.root, staged.folder, staged.par, copy, damaged, original, member)
+    }
+
+    @Test func aDamagedFileIsNeverMovedAsideToANameTheSetFillsLater() async throws {
+        let staged = try stageAsideOntoAMember()
+        defer { try? FileManager.default.removeItem(at: staged.root) }
+        let run = Run()
+
+        let result = await shim(anchor: staged.par, extras: [staged.copy], repair: true, run: run)
+
+        #expect(result == PAR2SHIM_SUCCESS, "\(run.lines)")
+        let folder = staged.folder
+        #expect(try Data(contentsOf: folder.appendingPathComponent("a.bin")) == staged.original)
+        #expect(try Data(contentsOf: folder.appendingPathComponent("a.bin.1")) == staged.member)
+        #expect(try Data(contentsOf: folder.appendingPathComponent("a.bin.2")) == staged.damaged)
+    }
+
+    @Test func onAVolumeThatCannotRenameExclusivelyNoSetNameIsUsedToMoveAside() throws {
+        // The same, in the helper with its exclusive rename failing as on exFAT, FAT and SMB:
+        // both the move aside and the move into place take the fallback.
+        let staged = try stageAsideOntoAMember()
+        defer { try? FileManager.default.removeItem(at: staged.root) }
+
+        let process = Process()
+        process.executableURL = HelperProcessEngineTests.helperURL
+        process.arguments = ["r", "-q", staged.par.path, staged.copy.path]
+        process.environment = ["MODERNPAR_TEST_NO_EXCLUSIVE_RENAME": "1"]
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let text = String(
+            decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+
+        #expect(process.terminationStatus == 0, "\(text)")
+        #expect(text.contains("test: exclusive rename unsupported"))
+        let folder = staged.folder
+        #expect(try Data(contentsOf: folder.appendingPathComponent("a.bin")) == staged.original)
+        #expect(try Data(contentsOf: folder.appendingPathComponent("a.bin.1")) == staged.member)
+        #expect(try Data(contentsOf: folder.appendingPathComponent("a.bin.2")) == staged.damaged)
+    }
+
+    @Test(arguments: [true, false])
+    func aFoundCopyIsNeverMovedOntoAFileThatAppearedAtItsName(exclusiveRename: Bool) throws {
+        // x.bin is missing and a complete copy sits in the folder. In the helper, a file is
+        // written at x.bin right before the copy is moved there (after every check), on a
+        // volume that renames exclusively and on one that cannot. It is never replaced.
+        let staged = try stage("rename-into-place", members: ["x.bin"])
+        defer { try? FileManager.default.removeItem(at: staged.root) }
+        let x = staged.folder.appendingPathComponent("x.bin")
+        let copy = staged.folder.appendingPathComponent("copy.bin")
+        let member = try Data(contentsOf: x)
+        try FileManager.default.moveItem(at: x, to: copy)
+
+        let process = Process()
+        process.executableURL = HelperProcessEngineTests.helperURL
+        process.arguments = ["r", "-q", staged.par.path, copy.path]
+        var environment = ["MODERNPAR_TEST_RACE_RENAME": "1"]
+        if !exclusiveRename { environment["MODERNPAR_TEST_NO_EXCLUSIVE_RENAME"] = "1" }
+        process.environment = environment
+        let output = Pipe()
+        process.standardOutput = output
+        process.standardError = output
+        try process.run()
+        let text = String(
+            decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        process.waitUntilExit()
+
+        #expect(process.terminationStatus != 0, "\(text)")
+        #expect(text.contains("cannot be renamed to") && text.contains("File exists"), "\(text)")
+        #expect(try Data(contentsOf: x) == Data("written meanwhile\n".utf8))
+        #expect(try Data(contentsOf: copy) == member)
+    }
+
     @Test func runningOutOfDescriptorsRefusesTheRunWithTheReason() throws {
         // Allowed 9 open files, the engine can read the recovery files but not walk down to the
         // member: it says why and stops before anything is moved, never calling it missing.

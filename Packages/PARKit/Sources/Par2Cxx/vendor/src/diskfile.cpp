@@ -1747,6 +1747,8 @@ bool DiskFile::Rename(void)
         *serr << filename << " pathlength is more than " << _MAX_PATH << "." << std::endl;
         return false;
       }
+      if (reservednames != 0 && reservednames->count(FoldName(filename + suffix)) != 0)
+        continue;
       struct stat st;
       if (fstatat(dirfd, (leaf + suffix).c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0)
         continue;
@@ -1789,9 +1791,21 @@ bool DiskFile::Rename(void)
       *serr << filename << " pathlength is more than " << _MAX_PATH << "." << std::endl;
       return false;
     }
-  } while (stat(newname.c_str(), &st) == 0);
+  } while (stat(newname.c_str(), &st) == 0 ||
+           (reservednames != 0 && reservednames->count(FoldName(newname)) != 0));
 
   return Rename(newname);
+}
+
+// MODERNPAR PATCH (see VENDORED.txt): ASCII lower case, so a reserved name is also skipped in
+// another case (a case-insensitive volume holds both as one file); skipping more is harmless.
+std::string DiskFile::FoldName(const std::string &name)
+{
+  std::string folded = name;
+  for (char &c : folded)
+    if (c >= 'A' && c <= 'Z')
+      c = (char)(c - 'A' + 'a');
+  return folded;
 }
 #endif
 
@@ -1860,12 +1874,36 @@ bool DiskFile::Rename(std::string _filename)
     int fromdir = AT_FDCWD;
     if (todir >= 0 && filename.size() > containroot.size() && filename.compare(0, containroot.size(), containroot) == 0)
       fromdir = ResolveContained(filename, false, false, fromleaf);
+    // Never replace what is at the new name: the exclusive rename, or, on a volume that
+    // cannot rename exclusively, a no-follow probe and then a plain rename (as Rename(void)).
+    int savederrno = 0;
     if (todir >= 0 && fromdir != -1)
-      renamed = renameat(fromdir, fromleaf.c_str(), todir, toleaf.c_str()) == 0;
+    {
+      int moved = modernpar_exclusive_rename(fromdir, fromleaf.c_str(), todir, toleaf.c_str(), RENAME_EXCL);
+      if (moved != 0 && (errno == ENOTSUP || errno == EINVAL))
+      {
+        struct stat st;
+        if (fstatat(todir, toleaf.c_str(), &st, AT_SYMLINK_NOFOLLOW) == 0)
+        {
+          moved = -1;
+          errno = EEXIST;
+        }
+        else
+          moved = renameat(fromdir, fromleaf.c_str(), todir, toleaf.c_str());
+      }
+      renamed = moved == 0;
+      savederrno = errno;
+    }
     if (todir >= 0)
       close(todir);
     if (fromdir >= 0)
       close(fromdir);
+    if (!renamed && savederrno != 0)
+    {
+      std::lock_guard<std::mutex> lock(*serr_lock);
+      *serr << filename << " cannot be renamed to " << _filename << ": " << strerror(savederrno) << std::endl;
+      return false;
+    }
   }
   if (renamed)
   {

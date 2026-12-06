@@ -254,12 +254,19 @@ applied to 1.5.0 without conflicts.
    file's own name is followed the same way for reads; Create
    (O_CREAT|O_EXCL|O_NOFOLLOW, missing folders made with mkdirat), Rename and Delete act on
    the entry itself, as before. Moving a damaged file aside probes "name.N" without following
-   links and uses renameatx_np(RENAME_EXCL), so it never replaces an entry (on a volume that
-   cannot rename exclusively — exFAT, FAT, SMB answer ENOTSUP — it falls back to renameat after
-   the no-follow probe, as upstream's stat-then-rename did; the exclusive rename is called
-   through the modernpar_exclusive_rename pointer, which only the test helper, Par2HelperCLI,
-   repoints when MODERNPAR_TEST_NO_EXCLUSIVE_RENAME is set, so a test runs the fallback on
-   any volume); a file opened this
+   links, skips every name that is a target of the set (RenameTargetFiles reserves the whole
+   roster, compared in ASCII lower case: upstream could move a.bin aside to a.bin.1 when a.bin.1
+   was a missing member, and then move a.bin.1's found copy onto it with a plain rename,
+   replacing the damaged original), and uses renameatx_np(RENAME_EXCL), so it never replaces an
+   entry. Moving a found copy into place (Rename(name)) never replaces either: the same
+   exclusive rename, and an entry already at the name fails it ("… cannot be renamed to …:
+   File exists"). On a volume that cannot rename exclusively — exFAT, FAT, SMB answer ENOTSUP —
+   both fall back to renameat after a no-follow probe of the new name, as upstream's
+   stat-then-rename did. The exclusive rename is called through the modernpar_exclusive_rename
+   pointer, which only the test helper, Par2HelperCLI, repoints: with
+   MODERNPAR_TEST_NO_EXCLUSIVE_RENAME it answers ENOTSUP, so a test runs the fallback on any
+   volume, and with MODERNPAR_TEST_RACE_RENAME the first rename finds a file just written at
+   its new name; a file opened this
    way takes its size from fstat. An extra file whose path is inside the folder
    (VerifyExtraFiles) is opened the same way, so one swapped for a link out of the folder is
    refused rather than read. Files outside this (the .par2 files, extra files named outside

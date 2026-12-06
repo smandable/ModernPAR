@@ -36,6 +36,7 @@
 
 #include <list>
 #include <map>
+#include <set>
 #include <vector>
 #include <memory>
 #include <mutex>
@@ -92,6 +93,10 @@ public:
   // Rename the file
   bool Rename(void); // Pick a filename automatically
   bool Rename(std::string filename);
+  // MODERNPAR PATCH (see VENDORED.txt): names Rename(void) must not pick, folded to lower case
+  // (every target of the set, which the run may fill later); null for none.
+  void ReserveNames(const std::set<std::string> *names) { reservednames = names; }
+  static std::string FoldName(const std::string &name);
 
   // Delete the file
   bool Delete(void);
@@ -159,6 +164,7 @@ protected:
   std::string refusal;       // why the last contained walk refused, empty if it did not
   bool quietrefusal = false; // keep the refusal off serr (the caller reports it)
   bool openrefused = false;
+  const std::set<std::string> *reservednames = 0;
   // The device and inode of the file Create made, so Delete removes only that file. Read once
   // the file has its size and again as Create's descriptor closes: exFAT and FAT give an empty
   // file a placeholder inode that changes when it gets data.
