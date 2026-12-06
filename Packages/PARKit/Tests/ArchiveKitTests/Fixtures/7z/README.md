@@ -110,11 +110,28 @@ re-running gives identical bytes). The shared entry list is `dir/`,
   real file's row.
 - `huge-count.7z` — a header claiming 99 999 999 files for two entries.
 
-## Wanted from a public corpus (not made locally)
+## From the libarchive test corpus (BSD-2-Clause)
 
-Real AES-256 7z archives can only be made with 7-Zip itself. libarchive's
-own test suite has them, BSD-2-Clause, at
-https://github.com/libarchive/libarchive/tree/v3.7.4/libarchive/test
-(uuencoded): `test_read_format_7zip_encryption_data.7z.uu`,
-`test_read_format_7zip_encryption_header.7z.uu` and
-`test_read_format_7zip_encryption_partially.7z.uu`, plus `test_read_format_7zip_bcj2_lzma2_1.7z.uu` for BCJ2.
+Real 7-Zip-made archives that macOS tools cannot make. Each is a file from
+libarchive's own test suite at tag `v3.7.4`, licensed BSD-2-Clause (the
+default licence in libarchive's `COPYING`). Each was downloaded on 2026-12-05
+into its own empty folder from
+`https://raw.githubusercontent.com/libarchive/libarchive/v3.7.4/libarchive/test/<name>.uu`,
+uudecoded (`uudecode -o <name> <name>.uu`) and renamed:
+
+- `libarchive-encryption-data.7z` — `test_read_format_7zip_encryption.7z`:
+  `bar.txt` (4 B) in AES-256, password `password`.
+  SHA-256 `91f5427859ad1391c9fb877c98e4b55213c479f39fd012882f7d112388842076`.
+- `libarchive-encryption-header.7z` —
+  `test_read_format_7zip_encryption_header.7z`: the header itself encrypted.
+  SHA-256 `6d91af6a1632666d014ea44736074b77a6722c820c8400d14e036f3b6f4538ac`.
+- `libarchive-encryption-partially.7z` —
+  `test_read_format_7zip_encryption_partially.7z`: `bar_unencrypted.txt`
+  plain, `bar_encrypted.txt` in AES-256. Nothing may be extracted.
+  SHA-256 `7dfdfacca7d6c77cf1ddb1bf90990d13f181cf3e74b02631d47819875254e592`.
+- `libarchive-bcj2-lzma2.7z` — `test_read_format_7zip_bcj2_lzma2_1.7z`: BCJ2
+  plus LZMA2 holding `x86exe` (27 328 B, a FreeBSD i386 executable; its
+  SHA-256 is `9f240067…` and bsdtar's CRC check agrees).
+  SHA-256 `8389624dbe6f2c0be6ca50f45fad07c55c66096dc689840135bbf2ea0b242e71`.
+
+Browse: https://github.com/libarchive/libarchive/tree/v3.7.4/libarchive/test
