@@ -8,12 +8,14 @@ import SwiftUI
 @MainActor
 final class CompletionNotifier {
     private var notices = CompletionNotices()
+    /// Delivers a notice. Tests replace it to see what would be posted.
+    static var post: (CompletionNotice) -> Void = { ExtractionNotifier.shared.notify($0) }
 
     /// From `onChange(of: session.runEnded)`.
     func runEnded(_ session: OperationSession, settings: ModernPARCore.Settings) {
         let notice = notices.runEnded(
             session.lastRunEnd, context: Self.context(session, settings: settings))
-        if let notice { ExtractionNotifier.shared.notify(notice) }
+        if let notice { Self.post(notice) }
     }
 
     /// From `onChange(of: session.postProcessReady)`, once the automatic post-process has
@@ -25,7 +27,7 @@ final class CompletionNotifier {
         let notice = notices.postProcessResolved(
             session.lastRunEnd, chainedIntoExtraction: chainedIntoExtraction,
             context: Self.context(session, settings: settings))
-        if let notice { ExtractionNotifier.shared.notify(notice) }
+        if let notice { Self.post(notice) }
     }
 
     private static func context(

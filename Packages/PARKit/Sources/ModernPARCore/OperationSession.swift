@@ -226,6 +226,9 @@ public final class OperationSession {
     private var extractGate: ExtractCommitGate?
     /// This run already said its Cancel came too late.
     private var reportedLateCancel = false
+    /// The running create's Cancel (`CreateCancel`), while it runs.
+    private var createCancel: CreateCancel?
+    private var idleWaiters: [CheckedContinuation<Void, Never>] = []
 
     /// Moves one file to the Trash. Injected so the test suite can sweep into a scratch
     /// folder instead of the user's real Trash; the app always uses `moveToTrash`.
@@ -339,8 +342,16 @@ public final class OperationSession {
 
     /// The user's Cancel. An extraction already past its point of no return (moving its output
     /// into place, see `ExtractCommitGate`) is not stopped: it finishes as it would have, and the
-    /// log says the Cancel came too late.
+    /// log says the Cancel came too late. A create that is writing is asked to stop and its run
+    /// read to the end: the creator removes a set it had not finished, and keeps (and reports
+    /// as created) one it had.
     public func cancel() {
+        if isBusy, runKind == .create, docStatus == .creating, let createCancel,
+            createCancel.isHeeded
+        {
+            createCancel.press()
+            return
+        }
         if isBusy, let extractGate, !extractGate.cancel() {
             if !reportedLateCancel {
                 reportedLateCancel = true
@@ -350,6 +361,18 @@ public final class OperationSession {
             return
         }
         stopRun()
+    }
+
+    /// Whether a create's Cancel was passed to its creator and the run has not ended yet: it
+    /// ends cancelled or created, and a window that closed meanwhile has not seen which.
+    public var isFinishingAfterCancel: Bool {
+        isBusy && runKind == .create && createCancel?.isPressed == true
+    }
+
+    /// Returns once no run is going.
+    public func untilIdle() async {
+        guard isBusy else { return }
+        await withCheckedContinuation { idleWaiters.append($0) }
     }
 
     /// Ends the current run now, if there is one: the user's Cancel that won, or a new run (or
@@ -438,6 +461,10 @@ public final class OperationSession {
         anchorURL = request.parFile
         anchorIsArchive = false
         setBusy(true)
+        let cancel = CreateCancel()
+        createCancel = cancel
+        var request = request
+        request.cancel = cancel
         // The engine emits .extractionPlaced(parFile) on success, which sets placedURL for
         // "Show in Finder" — the same machinery extraction uses.
         let stream = creator.create(request)
@@ -649,6 +676,11 @@ public final class OperationSession {
     private func setBusy(_ busy: Bool) {
         isBusy = busy
         OperationRegistry.shared.setBusy(busy, session: self)
+        if !busy {
+            let waiters = idleWaiters
+            idleWaiters = []
+            for waiter in waiters { waiter.resume() }
+        }
     }
 
     // MARK: - Opening a set (native parse, then optional auto-verify)
@@ -1120,6 +1152,7 @@ public final class OperationSession {
         declinedVerify = nil
         extractGate = nil
         reportedLateCancel = false
+        createCancel = nil
         if !keepingDocument {
             parSet = nil
             checksumFormat = nil
@@ -1283,7 +1316,11 @@ public final class OperationSession {
                     case .extract:
                         lastExtractionFullyDelivered = summary.payloadFullyDelivered
                     case .create:
-                        break
+                        if createCancel?.isPressed == true {
+                            log.append(
+                                "Too late to cancel: the PAR set was already written, so it was kept."
+                            )
+                        }
                     }
                 }
                 // AutoDeletePnn before the post-process chain fires: a restore's par files are

@@ -35,6 +35,7 @@ public struct Par1CreateEngine: Par2Creator, Sendable {
         AsyncStream { continuation in
             let token = Par1CancelToken()
             continuation.onTermination = { _ in token.cancel() }
+            request.cancel?.onCancel { token.cancel() }
             let budget = openFileBudget
             let stats = openFileStats
             let hooks = hooks

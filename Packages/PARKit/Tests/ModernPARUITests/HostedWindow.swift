@@ -63,6 +63,22 @@ let uiTestDefaults: ScratchDefaults = {
     return scratch
 }()
 
+/// A create that runs until its Cancel is pressed, then reports the set it had already
+/// written, as the engine does for a Cancel that arrives after the last file is closed.
+struct FinishesOnCancelCreator: Par2Creator {
+    func create(_ request: CreateRequest) -> AsyncStream<EngineEvent> {
+        AsyncStream { continuation in
+            continuation.yield(.docStatusChanged(.creating))
+            request.cancel?.onCancel {
+                continuation.yield(.extractionPlaced(request.parFile))
+                continuation.yield(.docStatusChanged(.createdSuccessfully))
+                continuation.yield(.finished(.success(OperationSummary())))
+                continuation.finish()
+            }
+        }
+    }
+}
+
 /// A model with private settings, so no test touches the user's preferences.
 @MainActor
 func testModel(simultaneous: Bool = false) -> AppModel {

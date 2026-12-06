@@ -14,6 +14,7 @@ extension EmbeddedEngine: Par2Creator {
         return AsyncStream { continuation in
             let token = CancelToken()
             continuation.onTermination = { _ in token.cancel() }
+            request.cancel?.onCancel { token.cancel() }
             var onLine: (@Sendable (String) -> Void)? = nil
             if let lineObserver {
                 onLine = { line in lineObserver(line, token) }

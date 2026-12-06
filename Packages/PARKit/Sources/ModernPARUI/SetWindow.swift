@@ -403,6 +403,15 @@ public struct SetWindow: View {
         place.close()
         let scopes = scopes
         let session = session
+        if session.isFinishingAfterCancel {
+            // A create the Cancel may have come too late for: it ends cancelled or created,
+            // and with no window left to show which, the notification says so.
+            let settings = model.settings
+            Task {
+                await session.untilIdle()
+                CompletionNotifier().runEnded(session, settings: settings)
+            }
+        }
         let release: @MainActor @Sendable () async -> Void = {
             await scopes.release(after: session)
         }

@@ -161,6 +161,9 @@ public struct CreateRequest: Sendable {
     /// Set for a PAR1 create (the number of `.pNN` volumes, 0–99); nil = PAR2.
     /// (ROADMAP Phase 8 — PAR1 authoring rides the native RS code.)
     public var par1VolumeCount: Int?
+    /// The user's Cancel, passed to the creator without ending its event stream, so a create
+    /// that had already finished when Cancel arrived can still say so. Set by the session.
+    public var cancel: CreateCancel?
 
     public init(
         parFile: URL, files: [URL], options: CreateOptions, folderBookmark: Data? = nil,
@@ -207,6 +210,50 @@ extension CreateRequest {
             }
         }
         return name
+    }
+}
+
+/// Cancel for one create. The creator registers what stopping means (`onCancel`); the session
+/// presses it and keeps reading the run's events, which end either cancelled or, when the set
+/// was already complete, created.
+public final class CreateCancel: @unchecked Sendable {
+    private let lock = NSLock()
+    private var pressed = false
+    private var actions: [@Sendable () -> Void] = []
+    private var heeded = false
+
+    public init() {}
+
+    /// Whether a creator registered for it: one that did not cannot be stopped this way.
+    public var isHeeded: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return heeded
+    }
+
+    public var isPressed: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return pressed
+    }
+
+    /// The creator: `action` runs when Cancel is pressed, at once if it already was.
+    public func onCancel(_ action: @escaping @Sendable () -> Void) {
+        lock.lock()
+        heeded = true
+        let now = pressed
+        if !now { actions.append(action) }
+        lock.unlock()
+        if now { action() }
+    }
+
+    public func press() {
+        lock.lock()
+        let run = pressed ? [] : actions
+        pressed = true
+        actions = []
+        lock.unlock()
+        for action in run { action() }
     }
 }
 
