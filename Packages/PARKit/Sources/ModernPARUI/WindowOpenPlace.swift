@@ -20,6 +20,10 @@ final class WindowOpenPlace {
     /// The last post-processing decision (`OperationSession.postProcessReady` generation) the
     /// window has finished making.
     private(set) var postProcessDecided = 0
+    /// The window has closed: nothing more is claimed, queued or started for it.
+    private(set) var isClosed = false
+    /// Work the window started that must not outlive it (a drop being planned).
+    private var tasks: [Task<Void, Never>] = []
 
     init(owner: UUID, openingSets: OpeningSets, queue: MultiOpenQueue) {
         self.owner = owner
@@ -35,14 +39,15 @@ final class WindowOpenPlace {
         _ url: URL, simultaneous: Bool, isFree: @escaping () -> Bool,
         open: @escaping (URL) -> Void, handOff: @escaping (URL) -> Void
     ) {
+        guard !isClosed else { return }
         openingSets.claim(url, owner: owner)
         if simultaneous {
             open(url)
             return
         }
         waitingURL = url
-        enqueue { [weak self] in
-            guard let self else { return }
+        // Held strongly while queued: closing the window withdraws the place, which drops it.
+        enqueue {
             self.waitingURL = nil
             guard isFree() else {
                 self.release()
@@ -55,12 +60,21 @@ final class WindowOpenPlace {
 
     /// Takes a place in the queue; `start` runs when it is this window's turn (at once when
     /// the queue is idle). The place is kept while it waits, so closing or taking over the
-    /// window withdraws it.
+    /// window withdraws it. Should the turn come for a place that is gone or closed anyway,
+    /// the turn is given up and nothing starts.
     func enqueue(_ start: @escaping () -> Void) {
-        ticket = queue.enqueue { [weak self] ticket in
-            self?.ticket = ticket
+        guard !isClosed else { return }
+        let queue = queue
+        let ticket = queue.enqueue { [weak self] ticket in
+            guard let self, !self.isClosed else {
+                queue.settle(ticket)
+                return
+            }
+            self.ticket = ticket
             start()
         }
+        // The turn may have come, and been given up, before `enqueue` returned.
+        if !isClosed, queue.holds(ticket) { self.ticket = ticket }
     }
 
     /// The user opened `url` into this window (Open, a drop): any queued run is withdrawn so
@@ -68,6 +82,7 @@ final class WindowOpenPlace {
     /// Returns a Finder-opened URL that was still waiting for this window, which then needs a
     /// window of its own.
     func takeOver(with url: URL) -> URL? {
+        guard !isClosed else { return nil }
         let waiting = waitingURL
         waitingURL = nil
         withdraw()
@@ -89,6 +104,26 @@ final class WindowOpenPlace {
     func release() {
         openingSets.release(owner: owner)
         withdraw()
+    }
+
+    /// The window closed: its claim and queue place go, work it started is cancelled, and
+    /// nothing is claimed or queued for it from now on.
+    func close() {
+        isClosed = true
+        waitingURL = nil
+        for task in tasks { task.cancel() }
+        tasks = []
+        release()
+    }
+
+    /// Keeps `task` until the window closes, which cancels it.
+    func track(_ task: Task<Void, Never>) {
+        guard !isClosed else {
+            task.cancel()
+            return
+        }
+        tasks.removeAll { $0.isCancelled }
+        tasks.append(task)
     }
 
     /// The post-processing decision for `generation` is made (destination panel and all).

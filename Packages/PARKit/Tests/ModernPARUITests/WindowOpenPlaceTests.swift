@@ -136,4 +136,69 @@ struct WindowOpenPlaceTests {
         let window = place(OpeningSets())
         #expect(window.settleIfDone(after: OperationSession()))
     }
+
+    // MARK: A closed window, and a place that is gone
+
+    /// A closed window claims, queues and starts nothing, and work it started is cancelled.
+    @Test func aClosedWindowTakesNothingMore() async {
+        let sets = OpeningSets()
+        let queue = MultiOpenQueue()
+        let window = place(sets, queue)
+        let work = Task { @MainActor in
+            while !Task.isCancelled { await Task.yield() }
+        }
+        window.track(work)
+        window.close()
+        await work.value
+        #expect(work.isCancelled)
+
+        window.takeFirstOpen(
+            file("show.par2"), simultaneous: true, isFree: { true },
+            open: { _ in Issue.record("opened for a closed window") }, handOff: { _ in })
+        #expect(window.takeOver(with: file("other.par2")) == nil)
+        window.enqueue { Issue.record("started for a closed window") }
+        #expect(window.ticket == nil)
+        #expect(sets.admit([file("show.par2"), file("other.par2")]).count == 2)
+        var next = false
+        queue.enqueue { _ in next = true }
+        #expect(next, "the closed window holds no place")
+    }
+
+    /// The window closes while its turn waits: the turn is withdrawn and the next one starts.
+    @Test func closingWhileQueuedLetsTheNextStart() {
+        let queue = MultiOpenQueue()
+        let busyElsewhere = queue.enqueue { _ in }
+        let window = place(OpeningSets(), queue)
+        window.enqueue { Issue.record("started after its window closed") }
+        var next = false
+        queue.enqueue { _ in next = true }
+        window.close()
+        queue.settle(busyElsewhere)
+        #expect(next)
+    }
+
+    /// A place that is gone by the time its turn comes gives the turn up: nothing starts, and
+    /// the queue moves on.
+    @Test func aTurnForAPlaceThatIsGoneIsGivenUp() {
+        let queue = MultiOpenQueue()
+        let busyElsewhere = queue.enqueue { _ in }
+        var started = false
+        do {
+            let window = WindowOpenPlace(owner: UUID(), openingSets: OpeningSets(), queue: queue)
+            window.enqueue { started = true }
+        }
+        var next = false
+        queue.enqueue { _ in next = true }
+        queue.settle(busyElsewhere)
+        #expect(!started)
+        #expect(next)
+    }
+
+    /// A turn that starts at once and finishes at once leaves no settled ticket behind.
+    @Test func aTurnSettledAtOnceIsNotKept() {
+        let queue = MultiOpenQueue()
+        let window = place(OpeningSets(), queue)
+        window.enqueue { window.withdraw() }
+        #expect(window.ticket == nil)
+    }
 }
