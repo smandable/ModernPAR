@@ -7,20 +7,23 @@ All notable changes to ModernPAR are documented here. The format follows
 ## [2.0.0] — 2026-12-06
 
 The biggest update since 1.0: new features, a reworked interface and many safety fixes for
-damaged and deliberately crafted files. Your settings and post-processing rules carry over.
+damaged and deliberately crafted files. Your settings and post-processing rules are kept; only
+the file list's stored column widths are reset once.
 
 ### Highlights
 - 7z extraction, including split `.7z.001` sets.
 - SFV and MD5 checking, which can go straight on to extraction.
-- PAR2 sets that span subfolders, and opening a folder opens every set inside it.
+- PAR2 sets that span subfolders, and opening a folder opens every set inside it, subfolders
+  included unless you turn that off.
 - Finder Services: "Verify or Extract with ModernPAR" and "Create PAR2 Set with ModernPAR".
 - A notification when a verify, repair or create finishes.
 - A file list you can sort, with Quick Look, Show in Finder and VoiceOver.
 - File ▸ Open Recent, an optional CPU-core limit for PAR2, and clearer menus, Settings, status
   line and Log.
 - The PAR2 engine is now par2cmdline-turbo 1.5.0.
-- Many safety fixes for repair and extraction: nothing is written outside a set's folder or an
-  archive's output, and a repair that can't go ahead safely stops before it changes anything.
+- Many safety fixes: a crafted PAR2 set or RAR archive can no longer reach files outside its
+  folder or the extraction's output, and a PAR2 or PAR1 repair that can't go ahead safely stops
+  before it changes anything.
 
 ### Added
 - Extract 7z archives with ⌘U, by dropping one on a window, from Finder's Open With and the
@@ -145,11 +148,11 @@ damaged and deliberately crafted files. Your settings and post-processing rules 
   the status line and notifications too ("1,287 more recovery blocks needed").
 - The recoverable-file triangle carries a black exclamation mark, so it stands out on white
   rows.
-- The New PAR2 Set window shows every option and the set summary at its default size, with
-  the summary in view below the options and the Log once a run has produced output. Both New
-  Set windows cut long names in the middle with the full name as a tooltip, show no error before any file is
-  added, put the redundancy percentage at the right beside its stepper, and call PAR1
-  recovery files "recovery files" rather than "Pnn".
+- The New PAR2 Set window shows every option and the set summary at its default size, with the
+  summary in view below the options and the Log once a run has produced output. Both New Set
+  windows cut long names in the middle with the full name as a tooltip, show no error before
+  any file is added, put the redundancy percentage at the right beside its stepper, and call
+  PAR1 recovery files "recovery files" rather than "Pnn".
 - Settings tabs read Basic, PAR1, PAR2, Extraction, Post-Processing and Other, and the window
   is as tall as the tab it shows. The "Unrar" tab is now "Extraction", since it governs zip
   and 7z extraction too, with the headings Destination and After a Successful Extraction; its
@@ -167,7 +170,8 @@ damaged and deliberately crafted files. Your settings and post-processing rules 
   VoiceOver.
 - The wrong-checksums warning takes one line in the Log instead of two paragraphs, its
   explanation is easier to read, and a Make a New Set… button opens a New PAR2 Set window.
-  Such a set is still never repaired, however the run is started.
+  A set with the checksum problem from ModernPAR 1.0.1 and earlier is still never repaired,
+  however the run is started, and it shows the same warning as when it is opened.
 - Log lines say "Loaded the PAR2 set: 3 files." (without the set's id) and "Moved 3 PAR files
   to the Trash.", with real plurals ("2 files", "1 segment") instead of "file(s)", and
   "canceled" is spelled one way throughout.
