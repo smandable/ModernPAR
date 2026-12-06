@@ -74,6 +74,40 @@ struct Par1HardeningTests {
             .write(to: folder.appendingPathComponent("set.p01"))
     }
 
+    final class Once: @unchecked Sendable {
+        private let lock = NSLock()
+        private var continuation: CheckedContinuation<Void, Never>?
+        init(_ continuation: CheckedContinuation<Void, Never>) { self.continuation = continuation }
+        func resume() {
+            lock.lock()
+            let pending = continuation
+            continuation = nil
+            lock.unlock()
+            pending?.resume()
+        }
+    }
+
+    /// Waits until `condition` holds for the session, woken by observation (no polling, no
+    /// clock).
+    func waitUntil(
+        _ session: OperationSession, _ condition: @escaping (OperationSession) -> Bool
+    ) async {
+        while !condition(session) {
+            await withCheckedContinuation { continuation in
+                let once = Once(continuation)
+                let holds = withObservationTracking {
+                    condition(session)
+                } onChange: {
+                    once.resume()
+                }
+                if holds { once.resume() }
+            }
+        }
+    }
+
+    /// Permission tests mean nothing to root, who reads and writes regardless.
+    nonisolated static let notRoot = getuid() != 0
+
     func contents(of folder: URL) throws -> [String] {
         try FileManager.default.contentsOfDirectory(atPath: folder.path).sorted()
     }
@@ -82,7 +116,8 @@ struct Par1HardeningTests {
 
     /// A roster with more in-set entries than the format has indices for is refused like
     /// any other malformed index, with a reason the window can show.
-    @Test func rosterLargerThanTheFormatAllowsIsRefused() async throws {
+    @Test(.timeLimit(.minutes(1)))
+    func rosterLargerThanTheFormatAllowsIsRefused() async throws {
         let folder = try scratch()
         defer { try? FileManager.default.removeItem(at: folder) }
         let present = Data([0x41, 0x42])
@@ -98,9 +133,7 @@ struct Par1HardeningTests {
         // Opening the set shows the same reason in the window.
         let session = OperationSession()
         session.open(folder.appendingPathComponent("set.par"))
-        for _ in 0..<400 where session.docStatus != .notValid {
-            try await Task.sleep(for: .milliseconds(10))
-        }
+        await waitUntil(session) { $0.docStatus == .notValid }
         #expect(session.docStatus == .notValid)
         #expect(session.log.contains { $0.contains("more than the 255 the format allows") })
     }
@@ -629,7 +662,8 @@ struct Par1HardeningTests {
 
     /// A repair that cannot write in the folder stops before it moves anything, and its log
     /// claims no move.
-    @Test func aRepairThatCannotWriteMovesNothingAndSaysSo() async throws {
+    @Test(.enabled(if: notRoot, "permissions do not apply to root"))
+    func aRepairThatCannotWriteMovesNothingAndSaysSo() async throws {
         let folder = try stage("five-files")
         defer {
             try? FileManager.default.setAttributes(
@@ -705,7 +739,8 @@ struct Par1HardeningTests {
 
     /// One protected file that cannot be read is reported as damaged; the rest of the set
     /// is still checked.
-    @Test func anUnreadableDataFileDoesNotStopTheVerify() async throws {
+    @Test(.enabled(if: notRoot, "permissions do not apply to root"))
+    func anUnreadableDataFileDoesNotStopTheVerify() async throws {
         let folder = try stage("five-files")
         let target = folder.appendingPathComponent("four.dat")
         defer {
