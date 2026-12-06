@@ -84,28 +84,34 @@ public enum ExtractPlacement {
     static func discardStaging(_ staging: URL) {
         if (try? FileManager.default.removeItem(at: staging)) == nil {
             // An archive can ask for folders nobody may open, which nothing can empty.
-            grantOwnerAccess(staging)
+            settleModes(staging)
             try? FileManager.default.removeItem(at: staging)
         }
         _ = liveNames.withLock { $0.remove(staging.lastPathComponent) }
     }
 
-    /// Makes everything under `url` readable and writable by its owner, and every folder
-    /// openable: an archive can store a folder or file with no permissions at all, which
-    /// would otherwise reach the user's folder locked, or leave a staging folder no one can
-    /// remove. Links are left alone (never followed).
-    static func grantOwnerAccess(_ url: URL) {
+    /// Settles the modes of everything under `url`: readable and writable by its owner, every
+    /// folder openable, and no set-user-ID, set-group-ID or sticky bit. An archive can store
+    /// a folder or file with no permissions at all, which would otherwise reach the user's
+    /// folder locked, or leave a staging folder no one can remove; and a mode such as 4755
+    /// would make an extracted program run as whoever owns it. Links are left alone (never
+    /// followed).
+    static func settleModes(_ url: URL) {
         var info = stat()
         guard lstat(url.path, &info) == 0 else { return }
+        func settle(adding owner: mode_t) {
+            let wanted = (info.st_mode & 0o777) | owner
+            if info.st_mode & 0o7777 != wanted { lchmod(url.path, wanted) }
+        }
         switch info.st_mode & S_IFMT {
         case S_IFDIR:
-            if info.st_mode & 0o700 != 0o700 { lchmod(url.path, (info.st_mode & 0o7777) | 0o700) }
+            settle(adding: 0o700)
             let children =
                 (try? FileManager.default.contentsOfDirectory(
                     at: url, includingPropertiesForKeys: nil, options: [])) ?? []
-            for child in children { grantOwnerAccess(child) }
+            for child in children { settleModes(child) }
         case S_IFREG:
-            if info.st_mode & 0o600 != 0o600 { lchmod(url.path, (info.st_mode & 0o7777) | 0o600) }
+            settle(adding: 0o600)
         default:
             break
         }
@@ -139,7 +145,7 @@ public enum ExtractPlacement {
         continuation: AsyncStream<EngineEvent>.Continuation
     ) -> Placement {
         let manager = FileManager.default
-        grantOwnerAccess(staging)
+        settleModes(staging)
         let items: [URL]
         do {
             items = try manager.contentsOfDirectory(

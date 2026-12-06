@@ -192,6 +192,38 @@ struct SpecialEntryTests {
         #expect(lines.contains("Skipped \"pipe\" (a named pipe, not a file)."))
     }
 
+    /// RAR restores Unix modes as stored; set-user-ID, set-group-ID and sticky bits are not
+    /// kept, so an extracted program never runs as whoever owns it.
+    @Test func aRARProgramNeverArrivesSetUserID() async throws {
+        let folder = try scratch()
+        defer { remove(folder) }
+        let archive = folder.appendingPathComponent("special-modes.rar")
+        try FileManager.default.copyItem(
+            at: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
+                .appendingPathComponent("Fixtures/rar/special-modes.rar"),
+            to: archive)
+        let route = SessionRoute(
+            mode: .extractArchive,
+            folderBookmark: try? ScopedAccess.bookmark(for: folder),
+            anchorBookmark: try ScopedAccess.bookmark(for: archive))
+        var events: [EngineEvent] = []
+        for await event in RARExtractor(trash: .unavailable).extract(
+            route, options: ExtractOptions(), password: CountingPasswordProvider(nil),
+            conflicts: AutoConflictResolver(.cancel))
+        {
+            events.append(event)
+        }
+        guard case .finished(.success) = events.last else {
+            Issue.record("did not succeed: \(events.suffix(3))")
+            return
+        }
+        let out = folder.appendingPathComponent("special-modes")
+        #expect(permissions(out.appendingPathComponent("suid")) == 0o755)
+        #expect(permissions(out.appendingPathComponent("sgid")) == 0o755)
+        #expect(permissions(out.appendingPathComponent("sticky")) == 0o777)
+        #expect(permissions(out.appendingPathComponent("sticky/f.txt")) == 0o644)
+    }
+
     @Test func aLockedRARFolderComesOutOpenable() async throws {
         let folder = try scratch()
         defer { remove(folder) }
