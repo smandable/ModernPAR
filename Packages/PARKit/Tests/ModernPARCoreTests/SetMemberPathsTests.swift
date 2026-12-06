@@ -74,28 +74,31 @@ struct SetMemberPathsTests {
             SetMemberPaths.containmentProblem(names: ["a.bin", "a.bin"], root: tree.root) != nil)
     }
 
-    @Test func aLinkToAnotherMemberIsTheSameFile() throws {
+    @Test func aLinkToAnotherMemberIsRefusedAsLinked() throws {
         let tree = try makeTree()
         defer { try? FileManager.default.removeItem(at: tree.base) }
         try Data("a".utf8).write(to: tree.root.appendingPathComponent("a"))
         try FileManager.default.createSymbolicLink(
             at: tree.root.appendingPathComponent("b"),
             withDestinationURL: tree.root.appendingPathComponent("a"))
-        #expect(
-            SetMemberPaths.containmentProblem(names: ["a", "b"], root: tree.root)?
-                .contains("same file") == true)
+        let problem = SetMemberPaths.containmentProblem(names: ["a", "b"], root: tree.root)
+        #expect(problem?.contains("linked to the same file") == true)
+        #expect(problem?.contains("unsafe") == false)
     }
 
-    @Test func aHardLinkToAnotherMemberIsTheSameFile() throws {
+    @Test func twoHardLinksToOneFileAreTwoMembers() throws {
+        // A folder deduplicated with hard links (jdupes -L, rdfind, backup tools).
         let tree = try makeTree()
         defer { try? FileManager.default.removeItem(at: tree.base) }
         try Data("a".utf8).write(to: tree.root.appendingPathComponent("a"))
         try FileManager.default.linkItem(
             at: tree.root.appendingPathComponent("a"),
             to: tree.root.appendingPathComponent("sub dir/h"))
+        try FileManager.default.linkItem(
+            at: tree.root.appendingPathComponent("a"), to: tree.root.appendingPathComponent("c"))
         #expect(
-            SetMemberPaths.containmentProblem(names: ["a", "sub dir/h"], root: tree.root)?
-                .contains("same file") == true)
+            SetMemberPaths.containmentProblem(names: ["a", "sub dir/h", "c"], root: tree.root)
+                == nil)
     }
 
     @Test func twoFoldersThatAreOneFolderMakeOneFile() throws {
@@ -111,7 +114,7 @@ struct SetMemberPathsTests {
         ] {
             #expect(
                 SetMemberPaths.containmentProblem(names: names, root: tree.root)?
-                    .contains("same file") == true, "\(names)")
+                    .contains("linked to the same file") == true, "\(names)")
         }
         // Different files behind the same link are fine.
         #expect(
