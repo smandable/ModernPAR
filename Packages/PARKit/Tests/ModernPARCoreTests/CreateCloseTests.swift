@@ -3,9 +3,10 @@ import Testing
 
 @testable import ModernPARCore
 
-/// Closing a New PAR Set window cancels the create it is running (the window's close calls
-/// `cancel()`, as a verify window's does): the engine's stream is ended, and the run ends
-/// cancelled, so no notice, no Finder reveal and no busy session are left behind.
+/// The session half of closing a New PAR Set window: the window's close calls `cancel()`,
+/// which ends the create engine's stream and the run, so no notice, no Finder reveal and no
+/// busy session are left behind. That the window calls it at all is tested with a window on
+/// screen (`SetWindowOpenTests.closingACreateWindowCancelsItsCreate`).
 @MainActor
 struct CreateCloseTests {
 
