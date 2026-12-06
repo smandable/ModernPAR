@@ -245,8 +245,9 @@ struct Par1NamePlanner {
         }
     }
 
+    /// The loosest rule, whatever the volume: a planned name never even resembles another.
     private static func key(_ name: String) -> String {
-        name.precomposedStringWithCanonicalMapping.lowercased()
+        Par1FolderNames.looseKey(name)
     }
 }
 

@@ -44,8 +44,8 @@ public enum Par1Parser {
         case malformedFileList
         /// More protected files than the format has recovery indices for (`Par1RS.maxEntities`).
         case tooManyFiles(Int)
-        /// Two entries name one file on a Mac disk (equal, or equal ignoring case or Unicode
-        /// normalization). A repair would move the intact one aside to rebuild the other.
+        /// Two entries carry the very same name. (Names that differ only in case or Unicode
+        /// normalization are judged against the folder's disk: `Par1FolderNames`.)
         case duplicateName(String)
 
         /// What the window shows when a PAR1 file is refused.
@@ -65,7 +65,7 @@ public enum Par1Parser {
                     "The PAR1 file lists \(count) protected files, more than the \(Par1RS.maxEntities) the format allows, so it is damaged and cannot be used."
             case .duplicateName(let name):
                 return
-                    "The PAR1 file lists “\(name)” more than once (names that differ only in case or accents are one file on a Mac disk), so it is damaged and cannot be used safely."
+                    "The PAR1 file lists “\(name)” more than once, so it is damaged and cannot be used safely."
             }
         }
     }
@@ -308,8 +308,8 @@ public enum Par1Parser {
         guard inSetCount <= Par1RS.maxEntities else { throw ParseError.tooManyFiles(inSetCount) }
         // Two entries for one file on disk: verify would judge one file against two rosters,
         // and repair would move the intact one aside to rebuild the other in its place.
-        var seenNames = Set<String>()
-        for file in files where !seenNames.insert(collisionKey(file.name)).inserted {
+        var seenNames = Set<Data>()
+        for file in files where !seenNames.insert(Data(file.name.utf8)).inserted {
             throw ParseError.duplicateName(file.name)
         }
         return files
@@ -326,12 +326,6 @@ public enum Par1Parser {
             dataSize <= UInt64(data.count) - dataOffset
         else { return nil }
         return data.field(at: Int(dataOffset), count: Int(dataSize))
-    }
-
-    /// The form under which two names are one file on a case-insensitive Mac disk: Unicode
-    /// canonical composition, then case folding.
-    static func collisionKey(_ name: String) -> String {
-        name.precomposedStringWithCanonicalMapping.folding(options: .caseInsensitive, locale: nil)
     }
 
     private static func trimTrailingZeroPairs(_ data: Data) -> Data {

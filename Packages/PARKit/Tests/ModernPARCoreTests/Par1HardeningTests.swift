@@ -174,18 +174,64 @@ struct Par1HardeningTests {
         #expect(try contents(of: folder) == ["set.p01", "set.par", "x.bin"])
     }
 
-    /// Names that differ only in case or in Unicode normalization are one file on a Mac
-    /// disk, so they collide too.
-    @Test func rosterNamesCollidingByCaseOrNormalizationAreRefused() {
-        let payload = Data([1, 2])
-        let pairs = [("Movie.AVI", "movie.avi"), ("caf\u{E9}.txt", "cafe\u{301}.txt")]
-        for (first, second) in pairs {
+    /// Pairs of names that are one file on a disk that ignores case (APFS's folding: also
+    /// ß/ss, the ﬁ ligature, and the old Cyrillic letter forms Foundation does not fold).
+    static let oneFileIgnoringCase = [
+        ("Movie.AVI", "movie.avi"), ("caf\u{E9}.txt", "cafe\u{301}.txt"),
+        ("Stra\u{DF}e.txt", "Strasse.txt"), ("\u{FB01}le.txt", "file.txt"),
+        ("\u{1C80}.txt", "\u{0412}.txt"),
+    ]
+    /// Pairs that are two files even there.
+    static let twoFilesIgnoringCase = [("\u{131}.txt", "I.txt"), ("\u{130}.txt", "i.txt")]
+
+    /// Names that differ only in case or normalization are not refused when the set is
+    /// read — a case-sensitive disk holds both — but on a disk where they are one file the
+    /// run refuses the set before it touches anything.
+    @Test func rosterNamesThatAreOneFileOnThisDiskAreRefused() async throws {
+        for (first, second) in Self.oneFileIgnoringCase {
             let archive = Par1Builder.archive(files: [
-                entry(first, payload), entry(second, Data([3, 4])),
+                entry(first, Data([1, 2])), entry(second, Data([3, 4])),
             ])
-            #expect(throws: Par1Parser.ParseError.duplicateName(second)) {
-                _ = try Par1Parser.parse(archive)
+            #expect(throws: Never.self) { _ = try Par1Parser.parse(archive) }
+
+            let folder = try scratch()
+            defer { try? FileManager.default.removeItem(at: folder) }
+            guard !Par1FolderNames(folder: folder).caseSensitive else { continue }
+            let present = Data([0x41, 0x42])
+            try present.write(to: folder.appendingPathComponent(first))
+            try writeSet([entry(first, present), entry(second, Data([0x39, 0x42]))], in: folder)
+            let before = try contents(of: folder)
+
+            let events = try await run(anchor: "set.par", in: folder, autoRepair: true)
+            #expect(finalStatus(events) == .notValid, "\(first)")
+            #expect(logs(events).contains { $0.contains("which are one file on this disk") })
+            #expect(try contents(of: folder) == before)
+            #expect(try Data(contentsOf: folder.appendingPathComponent(first)) == present)
+        }
+    }
+
+    /// The rule the engine uses when neither name is on disk agrees with the disk itself.
+    @Test func theCaseRuleMatchesTheDisk() throws {
+        let folder = try scratch()
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let names = Par1FolderNames(folder: folder)
+        let pairs =
+            Self.oneFileIgnoringCase.map { ($0, true) }
+            + Self.twoFilesIgnoringCase.map { ($0, false) }
+        for ((first, second), oneFileWhenIgnoringCase) in pairs {
+            // By the rule (neither name exists yet).
+            #expect(
+                names.sameFile(first, second) == (oneFileWhenIgnoringCase && !names.caseSensitive))
+            // By the disk.
+            let url = folder.appendingPathComponent(first)
+            try Data([1]).write(to: url)
+            let diskSaysOne = FileManager.default.fileExists(
+                atPath: folder.appendingPathComponent(second).path)
+            #expect(names.sameFile(first, second) == diskSaysOne, "\(first) / \(second)")
+            if !names.caseSensitive && !first.utf8.elementsEqual(second.utf8) {
+                #expect(diskSaysOne == oneFileWhenIgnoringCase, "\(first) / \(second)")
             }
+            try FileManager.default.removeItem(at: url)
         }
     }
 

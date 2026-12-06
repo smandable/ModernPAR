@@ -353,7 +353,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
         token: Par1CancelToken
     ) throws {
         guard outcomes.contains(where: { $0.state.needsRecovery }) else { return }
-        let rosterNames = Set(set.roster.map { $0.name.lowercased() })
+        let rosterNames = Set(set.roster.map { set.names.key($0.name) })
         // An MD5 match implies size equality — never hash a candidate whose size cannot
         // match any bad entry (the folder may hold the multi-GB extracted payload, and
         // grinding through it here looks like a hang). (Phase 8 review)
@@ -367,7 +367,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
         for url in entries {
             try token.checkCancelled()
             guard (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
-                !rosterNames.contains(url.lastPathComponent.lowercased()),
+                !rosterNames.contains(set.names.key(url.lastPathComponent)),
                 !Par1Roster.isParArtifact(url),
                 let size = fileSize(at: url), neededSizes.contains(size)
             else { continue }
@@ -679,6 +679,8 @@ private struct Par1SetContext {
     /// False when the roster came from a file whose control hash fails and no intact copy
     /// was found: its names may be garbled, so nothing is renamed or rebuilt by them.
     let namesTrusted: Bool
+    /// When two names are one file in `folder`.
+    let names: Par1FolderNames
 
     init(anchor: URL, continuation: AsyncStream<EngineEvent>.Continuation) throws {
         // One streamed read per file of the set: the anchor, and every sibling carrying its
@@ -770,15 +772,27 @@ private struct Par1SetContext {
 
         // A roster name that is one of the set's own PAR files: a repair would move the index
         // or a volume aside as "damaged" and then read parity from a file that is gone.
-        let ownFiles = Set(memberNames.map(Par1Parser.collisionKey))
-        if let clash = roster.first(where: { ownFiles.contains(Par1Parser.collisionKey($0.name)) })
-        {
+        let names = Par1FolderNames(folder: folder)
+        self.names = names
+        if let clash = roster.first(where: { file in
+            memberNames.contains { names.sameFile($0, file.name) }
+        }) {
             continuation.yield(.docStatusChanged(.notValid))
             continuation.yield(
                 .logLine(
                     "The PAR file lists “\(clash.name)”, one of the set's own PAR files, as a file to protect — the file is damaged."
                 ))
             throw EngineError.launchFailed("PAR1 roster names a PAR file of the set")
+        }
+        // Two roster names that are one file here: verify would judge one file against two
+        // entries, and repair would move the intact one aside to rebuild the other.
+        if let (first, second) = names.firstCollision(in: roster.map(\.name)) {
+            continuation.yield(.docStatusChanged(.notValid))
+            continuation.yield(
+                .logLine(
+                    "The PAR file lists “\(first)” and “\(second)”, which are one file on this disk, so the set cannot be checked here."
+                ))
+            throw EngineError.launchFailed("PAR1 roster names one file twice on this disk")
         }
     }
 }
