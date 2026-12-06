@@ -113,12 +113,12 @@ public struct ExtractTally: Sendable, Hashable {
         let files = total == 1 ? "file" : "files"
         let head =
             extracted == total
-            ? "Extracted \(extracted) \(files), but the extraction ended with an error, so some of the archive may be missing"
-            : "Partly extracted: \(extracted) of \(total) \(files)"
+            ? "Extracted \(extracted.formatted()) \(files), but the extraction ended with an error, so some of the archive may be missing"
+            : "Partly extracted: \(extracted.formatted()) of \(total.formatted()) \(files)"
         var rest: [String] = []
-        if failed > 0 { rest.append("\(failed) failed") }
-        if skipped > 0 { rest.append("\(skipped) skipped") }
-        if notReached > 0 { rest.append("\(notReached) not reached") }
+        if failed > 0 { rest.append("\(failed.formatted()) failed") }
+        if skipped > 0 { rest.append("\(skipped.formatted()) skipped") }
+        if notReached > 0 { rest.append("\(notReached.formatted()) not reached") }
         return rest.isEmpty ? head + "." : head + "; " + rest.joined(separator: ", ") + "."
     }
 }
