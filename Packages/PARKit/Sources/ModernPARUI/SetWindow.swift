@@ -24,6 +24,8 @@ public struct SetWindow: View {
     /// ticket is still waiting behind another window's run). Set synchronously at claim
     /// time, so the window stops looking pristine before the next delivery arrives.
     @State private var claimedURL: URL?
+    /// This window's identity in `AppModel.openingSets` when its route has none.
+    @State private var fallbackOpenerID = UUID()
     /// Table selection — powers Edit ▸ Copy (file names) and Select All Non-OK.
     @State private var selection: Set<UUID> = []
     /// The "verify/repair finished" notification, one per pipeline.
@@ -283,17 +285,25 @@ public struct SetWindow: View {
             }
             .onChange(of: session.runEnded) { _, _ in
                 completionNotifier.runEnded(session, settings: model.settings)
-                // Settle the multi-open ticket one runloop tick later: a post-process chain or a
-                // wrong-password retry fired by this same event has set the session busy again by
-                // then, and the queue keeps waiting. Settling twice is harmless (no-op).
-                guard let ticket = queueTicket else { return }
-                Task { @MainActor in
-                    if !session.isBusy, !session.awaitingFolderGrant {
-                        model.openQueue.settle(ticket)
-                    }
-                }
+                settleAfterRun()
             }
     }
+
+    /// Settles the multi-open ticket and the open claim one runloop tick after a run ended: a
+    /// post-process chain or a wrong-password retry fired by this same event has set the
+    /// session busy again by then, and the queue keeps waiting. Settling twice is harmless.
+    private func settleAfterRun() {
+        let ticket = queueTicket
+        Task { @MainActor in
+            guard !session.isBusy, !session.awaitingFolderGrant else { return }
+            model.openingSets.release(owner: openerID)
+            if let ticket { model.openQueue.settle(ticket) }
+        }
+    }
+
+    /// This window's identity in `AppModel.openingSets`: its route's id, which a window
+    /// opened for a Finder-opened file was claimed under before it appeared.
+    private var openerID: UUID { route?.id ?? fallbackOpenerID }
 
     private var otherSetsQuestion: String {
         let count = (pendingOtherSets?.anchors.count ?? 0) + 1
@@ -396,6 +406,7 @@ public struct SetWindow: View {
     /// multi-open would run their pipelines concurrently under one-by-one mode.
     /// (doc-01 §5.6; Phase 7 review)
     private func claimFirstOpen(_ url: URL) {
+        model.openingSets.claim(url, owner: openerID)
         if model.settings.simultaneousProcessing {
             openUserInitiated(url)
         } else {
@@ -409,7 +420,7 @@ public struct SetWindow: View {
                 // rather than being dropped.
                 guard session.parSet == nil, session.anchorURL == nil, !session.isBusy else {
                     releaseQueueTicket()
-                    openWindow(value: model.makeRoute(opening: url))
+                    openClaimedElsewhere(url)
                     return
                 }
                 performOpen(url)
@@ -417,9 +428,10 @@ public struct SetWindow: View {
         }
     }
 
-    /// Settles and forgets this window's queue ticket (no-op without one). Settling an
-    /// already-settled ticket is harmless by contract.
+    /// Settles and forgets this window's queue ticket (no-op without one), and gives up its
+    /// open claim. Settling an already-settled ticket is harmless by contract.
     private func releaseQueueTicket() {
+        model.openingSets.release(owner: openerID)
         if let ticket = queueTicket {
             model.openQueue.settle(ticket)
             queueTicket = nil
@@ -449,10 +461,18 @@ public struct SetWindow: View {
         // A Finder-opened URL still waiting for this window moves to a window of its own.
         if let claimed = claimedURL {
             claimedURL = nil
-            openWindow(value: model.makeRoute(opening: claimed))
+            openClaimedElsewhere(claimed)
         }
         closeWhenExtracted = false
         performOpen(url)
+    }
+
+    /// A Finder-opened URL this window claimed but can no longer take gets a window of its
+    /// own, which inherits the claim on its set.
+    private func openClaimedElsewhere(_ url: URL) {
+        let route = model.makeRoute(opening: url)
+        model.openingSets.claim(url, owner: route.id)
+        openWindow(value: route)
     }
 
     /// The open body shared by user opens and the queued claimant path (which must keep its
@@ -540,9 +560,13 @@ public struct SetWindow: View {
                     "The set this window was showing can no longer be found (moved or deleted)."
                 )
             }
+            model.openingSets.release(owner: openerID)
             return
         }
-        guard route.mode == .extractArchive || route.mode == .verifyRepair else { return }
+        guard route.mode == .extractArchive || route.mode == .verifyRepair else {
+            model.openingSets.release(owner: openerID)
+            return
+        }
         if isFresh {
             // One-by-one multi-open (doc-01 §5.6): a fresh auto-run waits its turn unless
             // SimultaneousProcessing is on. Restored windows parse read-only and never queue.
@@ -854,14 +878,18 @@ struct OpenFilesClaimant: View {
         return openedSets
     }
 
-    /// Opens each item as it always has: the first into this window when it is pristine.
+    /// Opens each item as it always has, the first into this window when it is pristine —
+    /// but each set once: several files of one set open one window, and a set a window is
+    /// already opening or working on is left out (`OpeningSets`).
     private func openPlainly(_ urls: [URL], _ actions: WindowActions) {
-        var remaining = urls[...]
+        var remaining = model.openingSets.admit(urls)[...]
         if canClaim(), let first = remaining.popFirst() {
             openFirst(first)
         }
         for url in remaining {
-            actions.open(value: model.makeRoute(opening: url))
+            let route = model.makeRoute(opening: url)
+            model.openingSets.claim(url, owner: route.id)
+            actions.open(value: route)
         }
     }
 

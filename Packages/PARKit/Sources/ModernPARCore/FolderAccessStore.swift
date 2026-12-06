@@ -143,6 +143,43 @@ public final class OpenFilesRouter {
     }
 }
 
+/// The sets windows are opening or still working on, so that opening several files of one
+/// set (its index and volumes, several parts of a RAR) opens one window, not one per file
+/// that then verifies, repairs and post-processes the same set in turn. Finder's open does
+/// not arrive in one piece — the first file reaches a window's `onOpenURL`, the rest the app
+/// delegate — so a set is remembered from the moment a window takes it until that window's
+/// work ends (the moment its multi-open ticket settles) or it closes. Opening the set again
+/// after that opens it again.
+@MainActor
+public final class OpeningSets {
+    private var keyByOwner: [UUID: String] = [:]
+
+    public init() {}
+
+    /// The items of one open to act on: each set once (collapsed as the Finder service does),
+    /// leaving out sets a window is already opening or working on.
+    public func admit(
+        _ urls: [URL], isDirectory: (URL) -> Bool = FinderServiceRouting.isDirectory
+    ) -> [URL] {
+        let active = Set(keyByOwner.values)
+        return FinderServiceRouting.collapsingSets(urls, isDirectory: isDirectory).filter {
+            !active.contains(FinderServiceRouting.openKey(for: $0, isDirectory: isDirectory))
+        }
+    }
+
+    /// The window `owner` (its route id) is opening `url`.
+    public func claim(
+        _ url: URL, owner: UUID, isDirectory: (URL) -> Bool = FinderServiceRouting.isDirectory
+    ) {
+        keyByOwner[owner] = FinderServiceRouting.openKey(for: url, isDirectory: isDirectory)
+    }
+
+    /// The window's work on what it opened has ended, or it closed (a no-op without a claim).
+    public func release(owner: UUID) {
+        keyByOwner.removeValue(forKey: owner)
+    }
+}
+
 /// The app's single `OpenFilesRouter`.
 @MainActor
 public enum OpenFilesBroker {

@@ -16,6 +16,8 @@ public final class AppModel {
     public let openQueue = MultiOpenQueue()
     /// Puts overlapping open actions in order (v1.3).
     public let folderOpens = FolderOpenSequencer()
+    /// Sets a window is opening or working on: further files of one open leave them out.
+    public let openingSets = OpeningSets()
     public var par2Engine: any PAR2Engine
     /// The PAR2 creator (EmbeddedEngine in the app; nil in previews). Injected behind the
     /// protocol so Core/UI stay engine-module-free. (ROADMAP Phase 6)

@@ -55,6 +55,29 @@ public enum FinderServiceRouting {
         return targets.isEmpty ? .failure(.nothingToVerify) : .success(targets)
     }
 
+    /// What one open delivers: each set's items collapsed to the one `verifyTargets` would
+    /// pick, everything else as it is, in order. Unlike `verifyTargets` nothing is left out.
+    public static func collapsingSets(
+        _ urls: [URL], isDirectory: (URL) -> Bool = FinderServiceRouting.isDirectory
+    ) -> [URL] {
+        var groups: [String: [URL]] = [:]
+        var order: [String] = []
+        for url in unique(urls) {
+            let key = openKey(for: url, isDirectory: isDirectory)
+            if groups[key] == nil { order.append(key) }
+            groups[key, default: []].append(url)
+        }
+        return order.compactMap { groups[$0].flatMap(representative) }
+    }
+
+    /// The set an opened item belongs to (its folder and set name, as `verifyTargets` groups
+    /// a selection), or for anything that is not part of a set, the item itself.
+    public static func openKey(
+        for url: URL, isDirectory: (URL) -> Bool = FinderServiceRouting.isDirectory
+    ) -> String {
+        groupKey(for: url, isDirectory: isDirectory) ?? "item:" + url.standardizedFileURL.path
+    }
+
     /// "Create PAR2 Set with ModernPAR": every selected item, exactly as a drag-and-drop of
     /// the same selection onto a create window would deliver them — `CreateModel` then walks
     /// selected folders and applies the common-folder rule (with its notes).
