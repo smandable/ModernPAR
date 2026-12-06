@@ -197,4 +197,69 @@ struct Par1HardeningTests {
         #expect(try contents(of: folder) == ["a.bin", "set.p01", "set.par"])
         #expect(try Data(contentsOf: folder.appendingPathComponent("set.p01")) == volume)
     }
+
+    // MARK: - Damaged index
+
+    /// Flips one bit of "one.dat" in the five-file index, leaving the set hash intact.
+    func garbleOneName(in folder: URL) throws {
+        let index = folder.appendingPathComponent("fivefiles.par")
+        var data = try Data(contentsOf: index)
+        let name = "one.dat".data(using: .utf16LittleEndian)!
+        let range = try #require(data.range(of: name))
+        data[range.lowerBound] ^= 0x01  // "one.dat" → "nne.dat"
+        try data.write(to: index)
+    }
+
+    /// An index whose control hash fails has names that cannot be trusted: with no intact
+    /// copy of the roster, a file that is intact under its real name is not renamed to match
+    /// one of them, and the run says why nothing was repaired.
+    @Test func anIndexFailingItsControlHashDoesNotRenameIntactFiles() async throws {
+        let folder = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try garbleOneName(in: folder)
+        for volume in ["fivefiles.p01", "fivefiles.p02", "fivefiles.p03"] {
+            try FileManager.default.removeItem(at: folder.appendingPathComponent(volume))
+        }
+        let before = try contents(of: folder)
+
+        let events = try await run(anchor: "fivefiles.par", in: folder, autoRepair: true)
+        #expect(
+            FileManager.default.fileExists(atPath: folder.appendingPathComponent("one.dat").path))
+        #expect(
+            !FileManager.default.fileExists(atPath: folder.appendingPathComponent("nne.dat").path))
+        #expect(finalStatus(events) == .cannotRestore)
+        #expect(logs(events).contains { $0.contains("cannot be trusted") })
+        #expect(try contents(of: folder) == before)
+    }
+
+    /// With an intact parity volume beside the damaged index, the volume's roster is used:
+    /// every file checks out under its real name and nothing is renamed.
+    @Test func aDamagedIndexTakesItsNamesFromAnIntactVolume() async throws {
+        let folder = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try garbleOneName(in: folder)
+        let before = try contents(of: folder)
+
+        let events = try await run(anchor: "fivefiles.par", in: folder, autoRepair: true)
+        #expect(finalStatus(events) == .allFilesOK)
+        #expect(logs(events).contains { $0.contains("read from fivefiles.p01 instead") })
+        #expect(try contents(of: folder) == before)
+    }
+
+    /// The intact volume's roster also drives a repair: a damaged file is rebuilt under its
+    /// real name, never the garbled one.
+    @Test func aDamagedIndexStillRepairsByTheIntactRoster() async throws {
+        let folder = try stage("five-files")
+        defer { try? FileManager.default.removeItem(at: folder) }
+        try garbleOneName(in: folder)
+        let target = folder.appendingPathComponent("one.dat")
+        let original = try Data(contentsOf: target)
+        try FileManager.default.removeItem(at: target)
+
+        let events = try await run(anchor: "fivefiles.par", in: folder, autoRepair: true)
+        #expect(finalStatus(events) == .restoredSuccessfully)
+        #expect(try Data(contentsOf: target) == original)
+        #expect(
+            !FileManager.default.fileExists(atPath: folder.appendingPathComponent("nne.dat").path))
+    }
 }

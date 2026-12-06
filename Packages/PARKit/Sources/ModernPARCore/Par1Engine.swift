@@ -128,8 +128,11 @@ public final class Par1Engine: PAR2Engine, Sendable {
         }
 
         // Renamed detection: a non-roster file in the folder whose MD5 matches a bad
-        // entry's roster MD5 ("is a match for" — same semantics as the PAR2 path).
-        try detectRenames(set: set, outcomes: &outcomes, token: token)
+        // entry's roster MD5 ("is a match for" — same semantics as the PAR2 path). Never
+        // against names that may be garbled: the "match" would be the file's real name.
+        if set.namesTrusted {
+            try detectRenames(set: set, outcomes: &outcomes, token: token)
+        }
 
         // ── Verdict ─────────────────────────────────────────────────────────────────────
         // The recovery indices are positions among IN-SET files in roster order — that is
@@ -145,6 +148,8 @@ public final class Par1Engine: PAR2Engine, Sendable {
         var decoder: Par1RS.Decoder?
         if badInSet.isEmpty {
             recoverable = true
+        } else if !set.namesTrusted {
+            recoverable = false
         } else if badInSet.count <= set.volumes.count {
             var position = 0
             var missingPositions: [Int] = []
@@ -189,7 +194,13 @@ public final class Par1Engine: PAR2Engine, Sendable {
         }
 
         guard recoverable else {
-            if badInSet.count > set.volumes.count {
+            if !set.namesTrusted {
+                continuation.yield(.docStatusChanged(.cannotRestore))
+                continuation.yield(
+                    .logLine(
+                        "Cannot restore: the PAR file is damaged, so the names of the files to rebuild are not known. Nothing was renamed or rebuilt; an intact copy of the .par or of a parity volume would allow a repair."
+                    ))
+            } else if badInSet.count > set.volumes.count {
                 let needed = badInSet.count - set.volumes.count
                 continuation.yield(.docStatusChanged(.needMoreFiles(count: needed)))
                 continuation.yield(
@@ -501,17 +512,44 @@ private struct Par1SetContext {
     let roster: [Par1FileEntry]
     let rows: [Row]
     let volumes: [Volume]
+    /// False when the roster came from a file whose control hash fails and no intact copy
+    /// was found: its names may be garbled, so nothing is renamed or rebuilt by them.
+    let namesTrusted: Bool
 
     init(anchor: URL, continuation: AsyncStream<EngineEvent>.Continuation) throws {
         // Streamed: a `.pNN` anchor is as large as the largest protected file.
-        let archive = try Par1Parser.parse(fileURL: anchor)
-        guard archive.controlHashVerified || archive.setHashVerified else {
-            continuation.yield(.docStatusChanged(.notValid))
-            continuation.yield(
-                .logLine("The PAR file's control hash does not match — the file is damaged."))
-            throw EngineError.launchFailed("damaged PAR1 index")
+        let anchorArchive = try Par1Parser.parse(fileURL: anchor)
+        let folder = anchor.deletingLastPathComponent()
+        self.folder = folder
+        // The control hash is the only check that covers the names (the set hash covers just
+        // the protected files' checksums): one flipped bit in a name would have a repair
+        // rename an intact file to the garbled name. A damaged anchor's roster is replaced by
+        // an intact sibling's; with none, its names are used for checking only.
+        var archive = anchorArchive
+        var namesTrusted = true
+        if !anchorArchive.controlHashVerified {
+            if let sibling = Par1SetContext.intactSibling(
+                of: anchor, setHash: anchorArchive.setHash, in: folder)
+            {
+                archive = sibling.archive
+                continuation.yield(
+                    .logLine(
+                        "\(anchor.lastPathComponent) is damaged; its file list was read from \(sibling.url.lastPathComponent) instead."
+                    ))
+            } else if anchorArchive.setHashVerified {
+                namesTrusted = false
+                continuation.yield(
+                    .logLine(
+                        "\(anchor.lastPathComponent) is damaged and no other file of the set is intact, so the file names it lists cannot be trusted. Files are checked, but none will be renamed or rebuilt."
+                    ))
+            } else {
+                continuation.yield(.docStatusChanged(.notValid))
+                continuation.yield(
+                    .logLine("The PAR file's control hash does not match — the file is damaged."))
+                throw EngineError.launchFailed("damaged PAR1 index")
+            }
         }
-        self.folder = anchor.deletingLastPathComponent()
+        self.namesTrusted = namesTrusted
         self.roster = archive.files
         self.rows = archive.files.enumerated().map { index, file in
             var indexLE = Data(count: 8)
@@ -595,6 +633,29 @@ private struct Par1SetContext {
                 ))
             throw EngineError.launchFailed("PAR1 roster names a PAR file of the set")
         }
+    }
+
+    /// The first other file of the set (same set hash) whose control hash and set hash both
+    /// verify — the index first, then the lowest volume — for its roster. Index and volumes
+    /// carry the identical file list.
+    static func intactSibling(
+        of anchor: URL, setHash: MD5Digest, in folder: URL
+    ) -> (url: URL, archive: Par1Archive)? {
+        let siblings =
+            (try? FileManager.default.contentsOfDirectory(
+                at: folder, includingPropertiesForKeys: [.isRegularFileKey])) ?? []
+        var best: (url: URL, archive: Par1Archive)?
+        for url in siblings.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+            guard url.lastPathComponent != anchor.lastPathComponent, isParArtifact(url),
+                (try? url.resourceValues(forKeys: [.isRegularFileKey]))?.isRegularFile == true,
+                let archive = try? Par1Parser.parse(fileURL: url),
+                archive.setHash == setHash, archive.controlHashVerified, archive.setHashVerified
+            else { continue }
+            if best.map({ archive.volumeNumber < $0.archive.volumeNumber }) ?? true {
+                best = (url, archive)
+            }
+        }
+        return best
     }
 
     struct VolumeProbe {
