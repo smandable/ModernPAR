@@ -538,7 +538,9 @@ int DiskFile::ResolveContained(const std::string &path, bool followfinal, bool c
       return refuse("it is not a plain path inside the set's folder", EINVAL);
   }
 
-  int hops = 0;
+  int hops = 0;    // links followed
+  int made = 0;    // folders created (one per missing component, plus a race or two)
+  int retries = 0; // components that changed between fstatat and openat
   leaf.clear();
   while (!queue.empty())
   {
@@ -580,7 +582,7 @@ int DiskFile::ResolveContained(const std::string &path, bool followfinal, bool c
         leaf = part;
         break;
       }
-      if (error == ENOENT && create && ++hops <= 32)
+      if (error == ENOENT && create && ++made <= 4096)
       {
         if (mkdirat(folder, part.c_str(), S_IRWXU | S_IRGRP | S_IXGRP | S_IROTH | S_IXOTH) != 0 && errno != EEXIST)
           return refuse("a folder on the way could not be created", errno);
@@ -639,7 +641,7 @@ int DiskFile::ResolveContained(const std::string &path, bool followfinal, bool c
     if (next < 0)
     {
       int error = errno;
-      if ((error == ELOOP || error == ENOTDIR) && ++hops <= 32)
+      if ((error == ELOOP || error == ENOTDIR) && ++retries <= 32)
       {
         queue.push_front(part); // changed since fstatat: look again
         continue;

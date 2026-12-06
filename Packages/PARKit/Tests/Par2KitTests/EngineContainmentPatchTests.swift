@@ -372,12 +372,16 @@ struct EngineContainmentPatchTests {
         #expect(isLink(x))
     }
 
-    @Test func aRepairStillMakesTheFoldersAMissingMemberNeeds() async throws {
-        let staged = try stage("make-folders", members: ["sub/deeper/x.bin"])
+    /// Depth 40 is more folders than the walk follows links (32): making folders has its own,
+    /// much larger bound.
+    @Test(arguments: [2, 40])
+    func aRepairStillMakesTheFoldersAMissingMemberNeeds(depth: Int) async throws {
+        let path = (1...depth).map { "d\($0)" }.joined(separator: "/") + "/x.bin"
+        let staged = try stage("make-folders", members: [path])
         defer { try? FileManager.default.removeItem(at: staged.root) }
-        let x = staged.folder.appendingPathComponent("sub/deeper/x.bin")
+        let x = staged.folder.appendingPathComponent(path)
         let original = try Data(contentsOf: x)
-        try FileManager.default.removeItem(at: staged.folder.appendingPathComponent("sub"))
+        try FileManager.default.removeItem(at: staged.folder.appendingPathComponent("d1"))
 
         let result = await shim(anchor: staged.par, repair: true, run: Run())
         #expect(result == PAR2SHIM_SUCCESS)
