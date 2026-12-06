@@ -17,19 +17,9 @@ public struct SetWindow: View {
     /// Armed when the automatic post-process chain starts and `AutoCloseDocument` is on —
     /// the window closes once that extraction ends green. (doc-01 §5.1)
     @State private var closeWhenExtracted = false
-    /// This window's place in the one-by-one multi-open queue (nil when processing
-    /// simultaneously or the window wasn't a fresh auto-run). (doc-01 §5.6)
-    @State private var queueTicket: MultiOpenQueue.Ticket?
-    /// A Finder-opened URL this pristine window claimed but has not opened yet (its queue
-    /// ticket is still waiting behind another window's run). Set synchronously at claim
-    /// time, so the window stops looking pristine before the next delivery arrives.
-    @State private var claimedURL: URL?
-    /// The last `postProcessReady` generation whose post-processing decision has finished.
-    /// The decision can show a destination panel, modally, and the queue must not settle
-    /// while it is up (see `QueueSettlement`).
-    @State private var postProcessDecided = 0
-    /// This window's identity in `AppModel.openingSets` when its route has none.
-    @State private var fallbackOpenerID = UUID()
+    /// This window's claim on the set it opens and its place in the one-by-one multi-open
+    /// queue (doc-01 §5.6): see `WindowOpenPlace`.
+    @State private var placeSlot = WindowOpenPlace.Slot()
     /// Table selection — powers Edit ▸ Copy (file names) and Select All Non-OK.
     @State private var selection: Set<UUID> = []
     /// The "verify/repair finished" notification, one per pipeline.
@@ -46,6 +36,12 @@ public struct SetWindow: View {
 
     let route: SessionRoute?
     public init(route: SessionRoute?) { self.route = route }
+
+    /// A window showing `session` (the tests drive a window's session directly).
+    init(route: SessionRoute?, session: OperationSession) {
+        self.route = route
+        _session = State(initialValue: session)
+    }
 
     public var body: some View {
         if route?.mode == .createSet {
@@ -70,7 +66,8 @@ public struct SetWindow: View {
         .background(
             // Never claims an open into itself: every opened URL gets its own window.
             OpenFilesClaimant(
-                model: model, route: route, canClaim: { false }, openFirst: { _ in }))
+                model: model, route: route, owner: place.owner, canClaim: { false },
+                openFirst: { _ in }))
     }
 
     // The window's view is built in stages, each a property of its own. As one modifier
@@ -81,7 +78,7 @@ public struct SetWindow: View {
             .toolbar { windowToolbar }
             .background(
                 OpenFilesClaimant(
-                    model: model, route: route, canClaim: { canClaimOpen },
+                    model: model, route: route, owner: place.owner, canClaim: { canClaimOpen },
                     openFirst: { claimFirstOpen($0) }))
     }
 
@@ -287,7 +284,7 @@ public struct SetWindow: View {
         guard generation > 0 else { return }
         // Decided once this returns, destination panel and all: the queue may settle now.
         defer {
-            postProcessDecided = generation
+            place.postProcessDecided(generation)
             settleAfterRun()
         }
         guard model.settings.autoPostProcess else {
@@ -312,22 +309,15 @@ public struct SetWindow: View {
     /// post-process chain or a wrong-password retry fired by this same event has set the
     /// session busy again by then, and the queue keeps waiting. Settling twice is harmless.
     private func settleAfterRun() {
-        let ticket = queueTicket
-        Task { @MainActor in
-            guard
-                QueueSettlement.mayRelease(
-                    isBusy: session.isBusy, awaitingFolderGrant: session.awaitingFolderGrant,
-                    postProcessReady: session.postProcessReady,
-                    postProcessDecided: postProcessDecided)
-            else { return }
-            model.openingSets.release(owner: openerID)
-            if let ticket { model.openQueue.settle(ticket) }
-        }
+        let place = place
+        let session = session
+        Task { @MainActor in place.settleIfDone(after: session) }
     }
 
-    /// This window's identity in `AppModel.openingSets`: its route's id, which a window
-    /// opened for a Finder-opened file was claimed under before it appeared.
-    private var openerID: UUID { route?.id ?? fallbackOpenerID }
+    /// This window's claim and queue place (`WindowOpenPlace`), owned by its route's id.
+    private var place: WindowOpenPlace {
+        placeSlot.place(owner: route?.id, openingSets: model.openingSets, queue: model.openQueue)
+    }
 
     private var otherSetsQuestion: String {
         let count = (pendingOtherSets?.anchors.count ?? 0) + 1
@@ -409,7 +399,7 @@ public struct SetWindow: View {
     /// body's modifier chain too slow to type-check on the CI toolchain.
     private func windowClosed() {
         session.cancel()
-        releaseQueueTicket()
+        place.release()
         let scopes = scopes
         let session = session
         let release: @MainActor @Sendable () async -> Void = {
@@ -421,7 +411,7 @@ public struct SetWindow: View {
     /// Whether this window may take a Finder-opened URL into itself: it was opened empty (no
     /// route payload), shows nothing, runs nothing, and has not already claimed a URL.
     private var canClaimOpen: Bool {
-        route?.anchorBookmark == nil && route?.folderBookmark == nil && claimedURL == nil
+        route?.anchorBookmark == nil && route?.folderBookmark == nil && place.waitingURL == nil
             && session.parSet == nil && session.anchorURL == nil && !session.isBusy
     }
 
@@ -430,36 +420,13 @@ public struct SetWindow: View {
     /// multi-open would run their pipelines concurrently under one-by-one mode.
     /// (doc-01 §5.6; Phase 7 review)
     private func claimFirstOpen(_ url: URL) {
-        model.openingSets.claim(url, owner: openerID)
-        if model.settings.simultaneousProcessing {
-            openUserInitiated(url)
-        } else {
-            claimedURL = url
-            // Keep the ticket while it is still queued, so closing or taking over the window
-            // withdraws it instead of leaving it to fire against a window that is gone.
-            queueTicket = model.openQueue.enqueue { ticket in
-                queueTicket = ticket
-                claimedURL = nil
-                // Taken over while the claim waited its turn: the URL gets its own window
-                // rather than being dropped.
-                guard session.parSet == nil, session.anchorURL == nil, !session.isBusy else {
-                    releaseQueueTicket()
-                    openClaimedElsewhere(url)
-                    return
-                }
-                performOpen(url)
-            }
-        }
-    }
-
-    /// Settles and forgets this window's queue ticket (no-op without one), and gives up its
-    /// open claim. Settling an already-settled ticket is harmless by contract.
-    private func releaseQueueTicket() {
-        model.openingSets.release(owner: openerID)
-        if let ticket = queueTicket {
-            model.openQueue.settle(ticket)
-            queueTicket = nil
-        }
+        let session = session
+        place.takeFirstOpen(
+            url, simultaneous: model.settings.simultaneousProcessing,
+            // Taken over while the claim waited its turn: the URL gets its own window rather
+            // than being dropped.
+            isFree: { session.parSet == nil && session.anchorURL == nil && !session.isBusy },
+            open: { performOpen($0) }, handOff: { openClaimedElsewhere($0) })
     }
 
     /// The window's pane state overrides the persisted default once the user toggles it.
@@ -480,12 +447,10 @@ public struct SetWindow: View {
     private func openUserInitiated(_ url: URL) {
         // The user took this window over — withdraw any queued auto-run so it can never
         // fire later and cancel this run, and drop a stale auto-close from prior content.
-        // (Phase 7 review)
-        releaseQueueTicket()
-        // A Finder-opened URL still waiting for this window moves to a window of its own.
-        if let claimed = claimedURL {
-            claimedURL = nil
-            openClaimedElsewhere(claimed)
+        // (Phase 7 review) A Finder-opened URL still waiting for this window moves to a
+        // window of its own.
+        if let waiting = place.takeOver(with: url) {
+            openClaimedElsewhere(waiting)
         }
         closeWhenExtracted = false
         performOpen(url)
@@ -534,7 +499,7 @@ public struct SetWindow: View {
             guard ensureFolderGrant() else { return }  // declined: runEnded settles the queue
             guard let run = ExtractionRunSupport.makeRun(model: model) else {
                 // Cancelled destination panel: nothing will run — release the queue.
-                releaseQueueTicket()
+                place.release()
                 return
             }
             session.requestExtract(
@@ -609,11 +574,11 @@ public struct SetWindow: View {
                     "The set this window was showing can no longer be found (moved or deleted)."
                 )
             }
-            model.openingSets.release(owner: openerID)
+            place.release()
             return
         }
         guard route.mode == .extractArchive || route.mode == .verifyRepair else {
-            model.openingSets.release(owner: openerID)
+            place.release()
             return
         }
         if isFresh {
@@ -628,11 +593,10 @@ public struct SetWindow: View {
                         setInFolder.folder, anchor: setInFolder.anchor,
                         thenVerifyUsing: model.par2Engine, autoRepair: autoRepair)
                 } else {
-                    queueTicket = model.openQueue.enqueue { ticket in
-                        queueTicket = ticket
+                    place.enqueue {
                         guard session.parSet == nil, session.anchorURL == nil, !session.isBusy
                         else {
-                            releaseQueueTicket()
+                            place.withdraw()
                             return
                         }
                         session.open(
@@ -647,14 +611,13 @@ public struct SetWindow: View {
             } else {
                 // Kept while queued so closing the window withdraws the auto-run (an unheld
                 // ticket would fire later against the closed window's session).
-                queueTicket = model.openQueue.enqueue { ticket in
-                    queueTicket = ticket
+                place.enqueue {
                     // Re-check at FIRE time: the window sat idle while queued, and the user
                     // may have dropped/opened something into it — the delayed auto-run must
-                    // not cancel that work. (Phase 7 review)
+                    // not cancel that work, nor drop its claim. (Phase 7 review)
                     guard session.parSet == nil, session.anchorURL == nil, !session.isBusy
                     else {
-                        releaseQueueTicket()
+                        place.withdraw()
                         return
                     }
                     startFreshRun(url, mode: mode, autoRepair: autoRepair)
@@ -681,7 +644,7 @@ public struct SetWindow: View {
     private func startFreshRun(_ url: URL, mode: SessionRoute.Mode, autoRepair: Bool) {
         if mode == .extractArchive {
             guard let extractor = model.extractor(forArchiveAt: url) else {
-                releaseQueueTicket()
+                place.release()
                 return
             }
             session.stageArchive(url)
@@ -693,7 +656,7 @@ public struct SetWindow: View {
                 // arrive — the queue must be released here or every window behind this
                 // one waits forever. (Phase 7 review)
                 session.noteRestoredArchive(url)
-                releaseQueueTicket()
+                place.release()
                 return
             }
             session.requestExtract(
@@ -869,6 +832,8 @@ struct OpenFilesClaimant: View {
     @State private var token: OpenFilesRouter.Token?
     let model: AppModel
     let route: SessionRoute?
+    /// The window's identity in `OpeningSets` (`WindowOpenPlace.owner`).
+    let owner: UUID
     /// Whether the window can take an opened URL into itself right now (evaluated per
     /// delivery, so a claim made by the previous delivery is seen).
     let canClaim: () -> Bool
