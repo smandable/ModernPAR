@@ -107,7 +107,8 @@ final class Par1ChunkReader {
                 return try handle.read(upToCount: toRead)
             }
             guard let data, data.count == toRead else {
-                throw EngineError.engine(code: 4, message: "short read from a source file")
+                throw EngineError.engine(
+                    code: 4, message: "a file ended sooner than the set says it should")
             }
             chunk.replaceSubrange(0..<toRead, with: data)
             onData(data)

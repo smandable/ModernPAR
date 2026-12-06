@@ -256,10 +256,27 @@ public final class Par1Engine: PAR2Engine, Sendable {
 
         // ── Repair ──────────────────────────────────────────────────────────────────────
         continuation.yield(.docStatusChanged(.repairing))
-        try repair(
-            set: set, outcomes: outcomes, decoder: decoder,
-            badInSet: badInSet.map(\.offset),
-            pool: pool, token: token, continuation: continuation)
+        // A repair that fails is a failed repair of a valid set, whatever the cause — a disk
+        // that is full or read-only, a file that went away — never an invalid set.
+        var committing = false
+        do {
+            try repair(
+                set: set, outcomes: outcomes, decoder: decoder,
+                badInSet: badInSet.map(\.offset), committing: &committing,
+                pool: pool, token: token, continuation: continuation)
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch {
+            let reason = Par1RepairFailure.reason(for: error)
+            continuation.yield(.docStatusChanged(.cannotRestore))
+            continuation.yield(
+                .logLine(
+                    committing
+                        ? "The repair stopped part way: \(reason). The changes listed above were made."
+                        : "The repair could not finish: \(reason). Nothing in the folder was changed."
+                ))
+            throw EngineError.engine(code: 6, message: reason)
+        }
 
         let recoveredAny = !badInSet.isEmpty
         let renamedAny = renamedCount > 0
@@ -373,6 +390,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
         outcomes: [Par1FileOutcome],
         decoder: Par1RS.Decoder?,
         badInSet: [Int],
+        committing: inout Bool,
         pool: Par1FilePool,
         token: Par1CancelToken,
         continuation: AsyncStream<EngineEvent>.Continuation
@@ -393,7 +411,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
                     .logLine(
                         "Could not read \"\(rename.from)\" to rename it to \"\(rename.file.name)\": \(error.localizedDescription)"
                     ))
-                throw EngineError.engine(code: 1, message: "rename failed")
+                throw EngineError.engine(code: 1, message: "a misnamed file could not be renamed")
             }
         }
 
@@ -451,7 +469,8 @@ public final class Par1Engine: PAR2Engine, Sendable {
                         intactChunks: intactChunks, volumeChunks: volumeChunks,
                         chunkSize: length)
                 else {
-                    throw EngineError.engine(code: 2, message: "recovery chunk failed")
+                    throw EngineError.engine(
+                        code: 2, message: "the recovery data could not be combined")
                 }
                 for (writer, chunk) in zip(writers, recovered) {
                     try writer.append(chunk)
@@ -462,18 +481,19 @@ public final class Par1Engine: PAR2Engine, Sendable {
                         fraction: 0.5 + Double(offset) / Double(max(1, paddedSize)) * 0.5))
             }
             for (writer, file) in zip(writers, targets) where !writer.seal() {
-                continuation.yield(.docStatusChanged(.cannotRestore))
                 continuation.yield(
                     .logLine(
-                        "Recovered data for \"\(file.name)\" failed its checksum — the parity volumes do not match these files. Nothing was changed."
+                        "Recovered data for \"\(file.name)\" failed its checksum — the parity volumes do not match these files."
                     ))
-                throw EngineError.engine(code: 3, message: "recovered data failed verification")
+                throw EngineError.engine(
+                    code: 3, message: "the rebuilt data does not match the set's checksums")
             }
         }
         try token.checkCancelled()
         pool.closeAll()
 
         // ── 3. Commit ─────────────────────────────────────────────────────────────────
+        committing = true
         let manager = FileManager.default
         for rename in renames {
             let source = set.folder.appendingPathComponent(rename.from)
@@ -490,7 +510,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
                     .logLine(
                         "Could not rename \"\(rename.from)\" to \"\(rename.file.name)\": \(error.localizedDescription)"
                     ))
-                throw EngineError.engine(code: 1, message: "rename failed")
+                throw EngineError.engine(code: 1, message: "a misnamed file could not be renamed")
             }
         }
         // ANYTHING still occupying a repair target's roster path moves aside as a .1 backup
@@ -506,7 +526,8 @@ public final class Par1Engine: PAR2Engine, Sendable {
                     .logLine(
                         "Could not put the restored \"\(file.name)\" in place: \(error.localizedDescription)"
                     ))
-                throw EngineError.engine(code: 3, message: "restored file could not be placed")
+                throw EngineError.engine(
+                    code: 3, message: "a restored file could not be put in place")
             }
             continuation.yield(.logLine("Restored \"\(file.name)\"."))
         }
@@ -530,7 +551,7 @@ public final class Par1Engine: PAR2Engine, Sendable {
                 .logLine(
                     "Could not move the damaged \"\(url.lastPathComponent)\" aside: \(error.localizedDescription)"
                 ))
-            throw EngineError.engine(code: 5, message: "could not move a damaged file aside")
+            throw EngineError.engine(code: 5, message: "a damaged file could not be moved aside")
         }
         continuation.yield(
             .logLine(
@@ -825,6 +846,39 @@ private struct Par1FileOutcome {
 
     let file: Par1FileEntry
     var state: State
+}
+
+// MARK: - Failure reasons
+
+/// The plain reason a repair failed, for the log and the run's error.
+enum Par1RepairFailure {
+    static func reason(for error: Error) -> String {
+        if let engine = error as? EngineError, case .engine(_, let message) = engine {
+            return message
+        }
+        let nsError = error as NSError
+        var posix = (nsError.userInfo[NSUnderlyingErrorKey] as? NSError)
+            .flatMap { $0.domain == NSPOSIXErrorDomain ? Int32($0.code) : nil }
+        if nsError.domain == NSPOSIXErrorDomain { posix = Int32(nsError.code) }
+        switch (nsError.domain, nsError.code, posix) {
+        case (_, _, ENOSPC?), (NSCocoaErrorDomain, NSFileWriteOutOfSpaceError, _):
+            return "the disk is full"
+        case (_, _, EDQUOT?):
+            return "the disk quota is used up"
+        case (_, _, EROFS?), (NSCocoaErrorDomain, NSFileWriteVolumeReadOnlyError, _):
+            return "the disk is read-only"
+        case (_, _, EACCES?), (_, _, EPERM?), (NSCocoaErrorDomain, NSFileWriteNoPermissionError, _):
+            return "ModernPAR does not have permission to write in this folder"
+        case (NSCocoaErrorDomain, NSFileReadNoPermissionError, _):
+            return "ModernPAR does not have permission to read a file it needs"
+        case (NSCocoaErrorDomain, NSFileNoSuchFileError, _),
+            (NSCocoaErrorDomain, NSFileReadNoSuchFileError, _),
+            (_, _, ENOENT?):
+            return "a file it needs is no longer there"
+        default:
+            return nsError.localizedDescription
+        }
+    }
 }
 
 // MARK: - Recovered files

@@ -46,6 +46,13 @@ struct Par1HardeningTests {
         return status
     }
 
+    func failure(_ events: [EngineEvent]) -> EngineError? {
+        for event in events.reversed() {
+            if case .finished(.failure(let error)) = event { return error }
+        }
+        return nil
+    }
+
     func logs(_ events: [EngineEvent]) -> [String] {
         events.compactMap {
             if case .logLine(let line) = $0 { return line } else { return nil }
@@ -450,7 +457,19 @@ struct Par1HardeningTests {
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: folder.path)
 
         let events = try await run(anchor: "fivefiles.par", in: folder, autoRepair: true)
-        #expect(finalStatus(events) != .restoredSuccessfully)
+        // A valid set that cannot be written to is a failed repair, with the reason — not
+        // an invalid set.
+        #expect(finalStatus(events) == .cannotRestore)
+        #expect(
+            logs(events).contains {
+                $0.contains("could not finish")
+                    && $0.contains("does not have permission to write in this folder")
+                    && $0.contains("Nothing in the folder was changed")
+            })
+        #expect(
+            failure(events)
+                == .engine(
+                    code: 6, message: "ModernPAR does not have permission to write in this folder"))
         #expect(!logs(events).contains { $0.contains("aside") })
         #expect(try contents(of: folder) == before)
         #expect(try Data(contentsOf: target) == damaged)
