@@ -4,6 +4,12 @@ All notable changes to ModernPAR are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Fixed
+- The Log line about the CPU core limit named the setting by its old label, "Limit PAR2
+  processing"; it now says "Limit the CPU cores PAR2 uses", as Settings ▸ Other does.
+
 ## [2.0.0] — 2026-12-06
 
 The biggest update since 1.0: new features, a reworked interface and many safety fixes for

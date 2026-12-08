@@ -1,6 +1,6 @@
 import Foundation
 
-/// The "Limit PAR2 processing to N CPU cores" preference as the PAR2 engines read it: a
+/// The "Limit the CPU cores PAR2 uses" preference as the PAR2 engines read it: a
 /// thread count (0 = all cores, turbo's default) that `Settings` publishes on the main actor
 /// and each engine run reads when it STARTS, on whatever thread starts it. The engines are
 /// built once at launch, so a change applies to the next verify, repair or create without

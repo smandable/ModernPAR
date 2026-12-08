@@ -4,7 +4,7 @@ import Testing
 
 @testable import Par2Kit
 
-/// The "Limit PAR2 processing to N CPU cores" preference reaches turbo for all three PAR2
+/// The "Limit the CPU cores PAR2 uses" preference reaches turbo for all three PAR2
 /// operations, is read when each run starts — not when it is queued — (one engine, built
 /// once, follows the setting), and a limited run still produces the right result.
 struct CPUCoreLimitTests {
@@ -111,7 +111,7 @@ struct CPUCoreLimitTests {
             ])
         // The par output says what the limit does to each run: nothing for a verify at 2 or
         // more (turbo reads two files at a time regardless), the compute pool otherwise.
-        #expect(!logLines(verify).contains { $0.contains("Limit PAR2 processing") })
+        #expect(!logLines(verify).contains { $0.contains("Limit the CPU cores PAR2 uses") })
         #expect(logLines(repair).contains { $0.hasPrefix("A repair computes on 3 of the ") })
         #expect(logLines(create).contains { $0.hasPrefix("Computing recovery data on 3 of the ") })
     }
@@ -134,7 +134,7 @@ struct CPUCoreLimitTests {
         #expect(calls.all.map(\.threads) == [0, 1, 0])
         #expect(reached(.allFilesOK, in: oneCore))
         // No limit, no note: the default run's output is unchanged.
-        #expect(!logLines(unlimited).contains { $0.contains("Limit PAR2 processing") })
+        #expect(!logLines(unlimited).contains { $0.contains("Limit the CPU cores PAR2 uses") })
         #expect(logLines(oneCore).contains { $0.hasPrefix("Reading one file at a time") })
     }
 
@@ -174,7 +174,7 @@ struct CPUCoreLimitTests {
         for run in [EngineRunSupport.LimitedRun.verify, .verifyAndRepair, .create] {
             #expect(note(0, run, 10) == nil)
         }
-        let source = " (Settings ▸ Other ▸ Limit PAR2 processing)."
+        let source = " (Settings ▸ Other ▸ Limit the CPU cores PAR2 uses)."
         // A verify reads two files at a time unless the limit is 1.
         #expect(note(1, .verify, 10) == "Reading one file at a time" + source)
         #expect(note(2, .verify, 10) == nil)
