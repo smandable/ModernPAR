@@ -346,7 +346,7 @@ enum EngineRunSupport {
 
     static func threadLimitNote(_ threads: UInt32, run: LimitedRun, cores: Int) -> String? {
         guard threads > 0 else { return nil }
-        let source = "(Settings ▸ Other ▸ Limit PAR2 processing)"
+        let source = "(Settings ▸ Other ▸ Limit the CPU cores PAR2 uses)"
         switch run {
         case .verify:
             return threads == 1 ? "Reading one file at a time \(source)." : nil

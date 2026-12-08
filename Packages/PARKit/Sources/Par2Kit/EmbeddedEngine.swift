@@ -17,7 +17,7 @@ public final class EmbeddedEngine: PAR2Engine, Sendable {
     /// Engine-level master switch ANDed with `route.autoRepair`. Verify-only callers (e.g.
     /// restored windows, where auto-repair must not fire without consent) use the route flag.
     private let repairsAutomatically: Bool
-    /// The "Limit PAR2 processing to N CPU cores" preference (0 = all cores, turbo's
+    /// The "Limit the CPU cores PAR2 uses" preference (0 = all cores, turbo's
     /// default). Read when each run STARTS — verify, repair and create alike — so a change
     /// in Settings applies to the next run without rebuilding the engine.
     let threadLimit: EngineThreadLimit

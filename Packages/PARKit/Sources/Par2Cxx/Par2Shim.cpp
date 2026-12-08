@@ -176,9 +176,9 @@ std::string resolveBasePath(const char *base_path, const std::string &parfilenam
 }
 
 /* turbo hashes up to _FILE_THREADS files at once on top of its `nthreads` compute threads.
- * A caller that limits the run to fewer cores than that (the "Limit PAR2 processing to N
- * CPU cores" preference) gets the file threads capped too, so a one-core run reads one file
- * at a time. 0 = automatic: the CLI's defaults for both. */
+ * A caller that limits the run to fewer cores than that (the "Limit the CPU cores PAR2
+ * uses" preference) gets the file threads capped too, so a one-core run reads one file at
+ * a time. 0 = automatic: the CLI's defaults for both. */
 u32 fileThreadsFor(unsigned threads) {
     if (threads == 0 || threads >= _FILE_THREADS) {
         return _FILE_THREADS;

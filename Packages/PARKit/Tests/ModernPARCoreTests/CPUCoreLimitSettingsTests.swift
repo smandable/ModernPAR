@@ -3,7 +3,7 @@ import Testing
 
 @testable import ModernPARCore
 
-/// Settings ▸ Other ▸ "Limit PAR2 processing to N of the M CPU cores": off by default (all
+/// Settings ▸ Other ▸ "Limit the CPU cores PAR2 uses": off by default (all
 /// cores), persisted, clamped to this Mac's cores, and published to the box the PAR2 engines
 /// read at the start of every run.
 @MainActor
